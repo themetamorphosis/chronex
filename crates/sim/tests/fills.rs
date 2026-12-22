@@ -300,6 +300,38 @@ fn rule_8_short_filled_and_stopped_in_the_same_minute() {
     assert_eq!(summary(&run(terms(), &minutes, &act)), (110100, 110010, 90.0, What::Target, false));
 }
 
+/// Two minutes as they really were, with a spread that changes inside the minute. The stop loss is touched in both, and
+/// the other side was already past it when the order filled, counted with the spread at the open.
+#[test]
+fn rule_8_long_past_the_stop_loss_already_when_it_fills() {
+    // EUR/USD, 18 January 2024, 22:08. The ask opens at 1.08771 and falls to the limit 1.08752. 23 points lower is the
+    // bid, 1.08729, past the stop loss 1.08742. Out there: -$23.
+    let real = Minute {
+        time: START + 60,
+        bid: [108748, 108752, 108725, 108725],
+        ask: [108771, 108782, 108752, 108752],
+        volume: 1,
+    };
+    let before = Minute { time: START, bid: [108747; 4], ask: [108771; 4], volume: 1 };
+    let act = [(after(1), order(Buy, Limit, 108752, Some(108742), None))];
+    assert_eq!(summary(&run(terms(), &[before, real], &act)), (108752, 108729, -23.0, What::StopLoss, true));
+}
+
+#[test]
+fn rule_8_short_past_the_stop_loss_already_when_it_fills() {
+    // EUR/USD, 2 January 2024, 22:00. The bid opens at 1.09396 and rises to the limit 1.09422. The ask is 47 points
+    // higher, 1.09469, past the stop loss 1.09444. Out there: -$47.
+    let real = Minute {
+        time: START + 60,
+        bid: [109396, 109422, 109375, 109413],
+        ask: [109443, 109474, 109439, 109474],
+        volume: 1,
+    };
+    let before = Minute { time: START, bid: [109390; 4], ask: [109430; 4], volume: 1 };
+    let act = [(after(1), order(Sell, Limit, 109422, Some(109444), None))];
+    assert_eq!(summary(&run(terms(), &[before, real], &act)), (109422, 109469, -47.0, What::StopLoss, true));
+}
+
 /// 0.5 lots of gold is 50 ounces. A gold point is $0.001.
 fn gold(side: Side) -> f64 {
     let symbol = Symbol::find("XAU_USD").unwrap();
@@ -366,4 +398,16 @@ fn rule_10_long_commission_is_half_on_entry_and_half_on_exit() {
 fn rule_10_short_commission_is_half_on_entry_and_half_on_exit() {
     // In at the bid 1.10000, out at the ask 1.09900.
     commission(Sell, 109890);
+}
+
+/// The clock only stands where a minute ends. Halfway through one, the rest of it can't be told apart from the start.
+#[test]
+fn nothing_can_be_done_halfway_through_a_minute() {
+    let minutes = bid(&[FLAT, [110000, 110000, 109800, 109900], FLAT]);
+    let act = |time| [(time, order(Buy, Limit, 109900, None, None))];
+    let refused = play(&terms(), &minutes, &act(after(1) + 30), after(3)).unwrap_err();
+    assert!(refused.contains("whole minute"), "{refused}");
+    // Placed at the start of the minute it fills in it, placed at its end it doesn't.
+    assert_eq!(play(&terms(), &minutes, &act(after(1)), after(3)).unwrap().fills[0].time, after(2));
+    assert_eq!(play(&terms(), &minutes, &act(after(2)), after(3)).unwrap().fills, []);
 }

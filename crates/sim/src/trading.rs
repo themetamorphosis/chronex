@@ -196,7 +196,8 @@ pub struct Account {
     ids: u32,
 }
 
-/// The account at `now`. Actions must be in order of time; later ones than `now` are left out.
+/// The account at `now`. Actions must be in order of time; later ones than `now` are left out. Like the clock itself,
+/// they can only be where a minute ends.
 /// An action that isn't possible is an error with a sentence for the user.
 pub fn play(terms: &Terms, minutes: &[Minute], actions: &[(u32, Action)], now: u32) -> Result<Account, String> {
     let seen = visible(minutes, now);
@@ -214,6 +215,9 @@ pub fn play(terms: &Terms, minutes: &[Minute], actions: &[(u32, Action)], now: u
         ids: 0,
     };
     for (time, action) in actions.iter().take_while(|(time, _)| *time <= now) {
+        if time % 60 != 0 {
+            return Err(format!("An order can only be placed at a whole minute, and {time} isn't one."));
+        }
         // Rule 4: only the minutes from here on can fill what the action changes.
         let until = visible(seen, *time).len().max(done);
         account.watch(&seen[done..until]);
@@ -264,6 +268,14 @@ impl Account {
 
     fn slipped(&self, side: Side, price: i64) -> i64 {
         price + side.sign() * self.terms.slippage
+    }
+
+    /// What an order becomes a position at if it is filled at `price`. Rules 5 and 6: only a stop order slips.
+    pub fn entry(&self, order: &Order, price: i64) -> i64 {
+        match order.kind {
+            Pending::Limit => price,
+            Pending::Stop => self.slipped(order.side, price),
+        }
     }
 
     /// What it would bring if it closed at the last bid or ask, less the half of the commission that is already paid.
@@ -334,10 +346,8 @@ impl Account {
                 self.orders.push(order);
                 continue;
             };
-            let (what, entry) = match order.kind {
-                Pending::Limit => (What::Limit, price),
-                Pending::Stop => (What::Stop, self.slipped(order.side, price)),
-            };
+            let what = if order.kind == Pending::Limit { What::Limit } else { What::Stop };
+            let entry = self.entry(&order, price);
             let p = self.enter(order.id, order.side, order.units, time, entry, (order.stop, order.target), what);
             // Rule 8. The target has to wait for the next minute.
             let out = p.side.other();

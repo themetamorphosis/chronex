@@ -31,7 +31,9 @@ const axisOptions = ({ mode, invert }: Axis) => ({ mode: MODES[mode], invertScal
 export interface ChartHandle {
   saveImage: () => void;
   /** Moves the replay clock. Tells whether it moved. */
-  move: (clock: Clock, how: Move, room?: number, undo?: boolean) => Promise<boolean>;
+  move: (clock: Clock, how: Move, room?: number, undo?: string) => Promise<boolean>;
+  /** Loads the candles again. */
+  refresh: () => Promise<void>;
   tell: (problem?: string) => void;
 }
 
@@ -152,6 +154,7 @@ export function Chart({ view, appearance, selecting, onStart, trading, onOrder, 
   useImperativeHandle(ref, () => ({
     saveImage: () => saveImage(chart.current!, main.current!, `${format.ticker(view.symbol.symbol)}_${view.tf}`),
     move: async (clock, how, room, undo) => (await history.current?.move(clock, how, room, undo)) ?? false,
+    refresh: async () => history.current?.refresh(),
     tell: setProblem,
   }));
 

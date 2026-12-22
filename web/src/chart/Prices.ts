@@ -150,7 +150,7 @@ export class Prices {
     return { symbol, decimals, tf: view.tf, session: view.clock?.id, candles, newest, background: appearance.look.background, averaged };
   };
 
-  /** Changes symbol or interval. */
+  /** Changes symbol or interval. Without a newest candle there is no last price. */
   show(view: View, newest?: Candle) {
     this.view = view;
     const dated = isDated(view.tf);
@@ -159,7 +159,9 @@ export class Prices {
       timeScale: { timeVisible: !dated },
     });
     this.formatPrices();
+    this.newest = newest?.[0];
     if (newest) this.setLast(newest);
+    else this.lastPrice.set(undefined);
   }
 
   private setLast([time, , , , close]: Candle) {

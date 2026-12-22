@@ -823,6 +823,30 @@ button {
   height: 28px;
 }
 
+.replay-menu .menu form {
+  min-width: 140px;
+  padding: 4px 6px;
+}
+
+.replay-menu .menu input {
+  width: 100%;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--gap);
+  border-radius: 6px;
+  background: var(--bar);
+  color: inherit;
+  font: inherit;
+}
+
+.replay-menu .menu p {
+  margin: 4px 0 0;
+  width: 0;
+  min-width: 100%;
+  font-size: 12px;
+  white-space: normal;
+}
+
 .quotes {
   position: absolute;
   z-index: 8;
@@ -970,8 +994,15 @@ button {
   color: #ffffff;
 }
 
+/* A little later, so that nothing flickers with every step while playing. */
 .order-window .place:disabled {
   opacity: 0.4;
+  transition: opacity 0s 150ms;
+}
+
+.order-window .old {
+  visibility: hidden;
+  transition: visibility 0s 150ms;
 }
 
 .kinds .active {

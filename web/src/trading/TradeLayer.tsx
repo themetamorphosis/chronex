@@ -4,6 +4,7 @@ import * as format from "../format";
 import type { Trading } from "../replay/useReplay";
 import { keyOf, linesOf, moveTo, removal, type Line, type What } from "./lines";
 import type { TradeLines } from "./TradeLines";
+import { usePreview } from "./usePreview";
 
 /** Left of the labels: beside the order window, and far from the newest candles, which they would cover. */
 const ROOM = 300;
@@ -13,9 +14,6 @@ interface Drag {
   id: number;
   what: What;
   price: number;
-  /** How things would be with the line here, from the server, or why that isn't possible. */
-  account?: Account;
-  refused?: string;
 }
 
 interface Props {
@@ -31,14 +29,16 @@ interface Props {
 const ends = (name: string, at: Outcome | null | undefined) =>
   at ? `${name} ${format.money(at.profit, true)} · ${format.pips(at.pips)} · ${format.r(at.r)}` : name;
 
-function textOf({ id, what }: Line, { orders, positions }: Account) {
+/** Without money while that isn't known: `waiting` for the answer about where the line is now. */
+function textOf({ id, what }: Line, { orders, positions }: Account, waiting: boolean) {
   const p = positions.find((p) => p.id === id);
   const o = orders.find((o) => o.id === id);
   const it = p ?? o;
-  if (what === "stop") return ends("Stop loss", it?.at_stop);
-  if (what === "target") return ends("Target", it?.at_target);
+  if (what === "stop") return ends("Stop loss", waiting ? null : it?.at_stop);
+  if (what === "target") return ends("Target", waiting ? null : it?.at_target);
   if (p) return `${format.sideName(p.side)} ${format.lots(p.lots)} · ${format.money(p.profit, true)} · ${format.pips(p.pips)} · ${format.r(p.r)}`;
   if (!o) return "";
+  if (waiting) return `${format.sideName(o.side)} ${o.kind} ${format.lots(o.lots)}`;
   const risk = o.risk === null ? "" : ` · 1R = ${format.money(o.risk)}`;
   return `${format.sideName(o.side)} ${o.kind} ${format.lots(o.lots)}${risk} · ${format.price(o.away, 1)} pips away`;
 }
@@ -47,7 +47,9 @@ function textOf({ id, what }: Line, { orders, positions }: Account) {
 export function TradeLayer({ lines, box, trading, decimals, selecting }: Props) {
   const [drag, setDrag] = useState<Drag>();
   const labels = useRef<HTMLDivElement>(null);
-  const account = drag?.account ?? trading.account;
+  /** How things would be with the line here, or why that isn't possible. */
+  const { answer } = usePreview(trading, drag && moveTo(drag.id, drag.what, drag.price));
+  const account = answer?.account ?? trading.account;
   const shown = useMemo(() => linesOf(account, drag), [account, drag]);
 
   useLayoutEffect(() => lines.set(shown, trading.fills), [lines, shown, trading.fills]);
@@ -78,29 +80,13 @@ export function TradeLayer({ lines, box, trading, decimals, selecting }: Props) 
     press.stopPropagation();
     trading.pause();
     let price: number | undefined;
-    let next: number | undefined;
-    let [busy, ended] = [false, false];
-    /** One question at a time, and always about the newest place. */
-    const look = async () => {
-      if (busy) return;
-      busy = true;
-      while (next !== undefined && !ended) {
-        const asked = moveTo(id, what, next);
-        next = undefined;
-        const answer = await trading.preview(asked);
-        if (!ended) setDrag((old) => old && { ...old, account: answer.account, refused: answer.refused });
-      }
-      busy = false;
-    };
     const move = (e: MouseEvent) => {
       const at = lines.priceAt(e.clientY - box.current!.getBoundingClientRect().top);
       if (at === undefined || at <= 0) return;
-      price = next = Number(at.toFixed(decimals));
-      setDrag((old) => ({ ...old, id, what, price: price! }));
-      void look();
+      price = Number(at.toFixed(decimals));
+      setDrag({ id, what, price });
     };
     const end = () => {
-      ended = true;
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", drop);
       document.removeEventListener("keydown", escape);
@@ -142,11 +128,13 @@ export function TradeLayer({ lines, box, trading, decimals, selecting }: Props) 
         const it = account.positions.find((p) => p.id === id) ?? account.orders.find((o) => o.id === id);
         const [title, ask] = removal(id, what);
         const main = what === "entry" || what === "price";
-        const refused = drag?.refused !== undefined && drag.id === id && drag.what === what;
+        const refused = drag?.id === id && drag.what === what ? answer?.refused : undefined;
+        // Of the same trade, the other lines can depend on where this one is.
+        const waiting = drag?.id === id && !answer?.account;
         return (
           <div key={keyOf(line)} data-line={keyOf(line)} style={{ borderColor: color, color }}>
             <span className={what === "entry" ? "" : "grip"} onMouseDown={(e) => what !== "entry" && begin(id, what, e)}>
-              {refused ? drag.refused : textOf(line, account)}
+              {refused ?? textOf(line, account, waiting)}
             </span>
             {main && it?.stop_loss === null && (
               <button className="grip" title="Drag to set a stop loss" onMouseDown={(e) => begin(id, "stop", e)}>

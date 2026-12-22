@@ -74,8 +74,8 @@ struct Session {
     slippage: f64,
 }
 
-/// What went wrong: a mistake in the question (400), a move that needs a yes first (409), or the file with saved
-/// work failing (500).
+/// What went wrong: a mistake in the question (400), a move that needs a yes first (409), a session that isn't as the
+/// browser has it (412), or the file with saved work failing (500).
 struct Problem(StatusCode, String);
 
 impl From<String> for Problem {
@@ -266,7 +266,8 @@ impl Sessions {
         Ok(json!({ "id": number, "note": text, "tags": tags }))
     }
 
-    /// The trades as they are now, with everything that filled so far.
+    /// The trades as they are now, with everything that filled so far. The `revision` stands for the session exactly
+    /// like this. Sent along with a move or an order, that is refused with 412 if the session has changed since.
     fn account(&self, id: &str) -> Result<Value, Problem> {
         let db = self.db();
         let session = find(&db, id)?;
@@ -274,6 +275,7 @@ impl Sessions {
         let account = tv_sim::play(&session.terms(symbol), minutes, &actions(&db, session.id)?, session.now)?;
         Ok(json!({
             "now": session.now,
+            "revision": revision(&db, session.id, session.now)?,
             "account": orders::account(&account),
             "quotes": orders::quotes(&account),
             "filled": orders::fills(symbol, &account.fills),
@@ -302,6 +304,7 @@ impl Sessions {
             "candles": api::rows(symbol, &page.candles),
             "more_before": page.more_before,
             "more_after": page.more_after,
+            "now": session.now,
         }))
     }
 
@@ -315,7 +318,10 @@ impl Sessions {
     /// undoes trades, the answer is 409 with their number until the call is repeated with `undo: true`.
     fn go(&self, id: &str, body: Result<Json<Value>, JsonRejection>) -> Result<Value, Problem> {
         let body = object(body)?;
-        api::known_only(body.keys(), &["step", "back", "to", "session", "at", "price", "limit", "tf", "jump", "undo"])?;
+        api::known_only(
+            body.keys(),
+            &["step", "back", "to", "session", "at", "price", "limit", "tf", "jump", "undo", "revision"],
+        )?;
         let ways = ["step", "back", "to", "session", "price"].into_iter().filter(|way| body.contains_key(*way));
         if ways.count() != 1 {
             let text = "Give exactly one of \"step\", \"back\", \"to\", \"session\" or \"price\".";
@@ -337,6 +343,7 @@ impl Sessions {
         // Held until the new time is saved, so two moves at once can't both start from the same place.
         let db = self.db();
         let session = find(&db, id)?;
+        unchanged(&db, &session, body.get("revision"))?;
         let (symbol, minutes) = self.prices(&session.symbol)?;
         // A jump that finds nothing still has to look for fills on the way, as far as it searched.
         let (mut now, missed) = if let Some(step) = step {
@@ -368,9 +375,9 @@ impl Sessions {
             if time < now || missed.is_some() {
                 now = time;
                 account = tv_sim::play(&terms, minutes, &actions, now)?;
-                let reasons = account.fills.iter().filter(|f| f.time == time);
-                stopped = Some(reasons.map(|f| orders::reason(symbol, f)).collect::<Vec<_>>().join(" "));
             }
+            let reasons = account.fills.iter().filter(|f| f.time == time);
+            stopped = Some(reasons.map(|f| orders::reason(symbol, f)).collect::<Vec<_>>().join(" "));
         } else if let Some(text) = missed {
             return Err(text.into());
         }
@@ -385,10 +392,12 @@ impl Sessions {
             }
         }
         db.execute("UPDATE sessions SET now = ?1 WHERE id = ?2", params![now, session.id])?;
+        let revision = revision(&db, session.id, now)?;
         db.commit()?;
         let changed = tf.and_then(|tf| tv_sim::changed(minutes, session.now, now, tf, MOST));
         Ok(json!({
             "now": now,
+            "revision": revision,
             "candles": changed.map(|c| api::rows(symbol, &c)),
             "account": orders::account(&account),
             "quotes": orders::quotes(&account),
@@ -403,17 +412,25 @@ impl Sessions {
         let mut body = object(body)?;
         let preview = yes(&body, "preview")?;
         body.remove("preview");
-        match self.place(id, &body, preview) {
+        let expected = body.remove("revision");
+        match self.place(id, &body, expected.as_ref(), preview) {
             Err(Problem(StatusCode::BAD_REQUEST, text)) if preview => Ok(json!({ "refused": text })),
             result => result,
         }
     }
 
-    fn place(&self, id: &str, body: &Map<String, Value>, preview: bool) -> Result<Value, Problem> {
+    fn place(
+        &self,
+        id: &str,
+        body: &Map<String, Value>,
+        expected: Option<&Value>,
+        preview: bool,
+    ) -> Result<Value, Problem> {
         let ask = orders::read(body)?;
         // Held until it is saved, so the clock can't move in between.
         let db = self.db();
         let session = find(&db, id)?;
+        unchanged(&db, &session, expected)?;
         let (symbol, minutes) = self.prices(&session.symbol)?;
         let terms = session.terms(symbol);
         let mut actions = actions(&db, session.id)?;
@@ -432,6 +449,8 @@ impl Sessions {
             db.commit()?;
         }
         Ok(json!({
+            "now": session.now,
+            "revision": revision(&db, session.id, session.now)?,
             "account": orders::account(&account),
             "quotes": orders::quotes(&account),
             "filled": orders::fills(symbol, &account.fills[before.fills.len()..]),
@@ -493,6 +512,25 @@ fn actions(db: &Connection, session: i64) -> Result<Vec<(u32, Action)>, Problem>
         Ok((time, serde_json::from_str(&text).map_err(damaged)?))
     })
     .collect()
+}
+
+/// Its time and its last action. Actions are only added at the end or removed from it, and the number of a removed one
+/// is never used again. So the last one tells which ones there are.
+fn revision(db: &Connection, session: i64, now: u32) -> Result<String, Problem> {
+    let query = "SELECT COALESCE(MAX(id), 0) FROM actions WHERE session = ?1";
+    let last: i64 = db.query_row(query, [session], |row| row.get(0))?;
+    Ok(format!("{now}.{last}"))
+}
+
+/// Refuses if the browser sent the revision it knows and the session has another one by now.
+fn unchanged(db: &Connection, session: &Session, expected: Option<&Value>) -> Result<(), Problem> {
+    let Some(expected) = expected else { return Ok(()) };
+    let expected = expected.as_str().ok_or_else(|| format!("\"revision\" must be text, not {expected}."))?;
+    if expected == revision(db, session.id, session.now)? {
+        return Ok(());
+    }
+    let text = "This session was changed somewhere else, so nothing was done. This is how it is now.";
+    Err(Problem(StatusCode::PRECONDITION_FAILED, text.to_string()))
 }
 
 fn notes(db: &Connection, session: i64) -> Result<Notes, Problem> {

@@ -56,6 +56,8 @@ export class History {
   private shapedNewest: Candle[] = [];
   private moreBefore = false;
   private moreAfter = false;
+  /** Nothing in these candles is from after this time. Outside a replay there is no such time. */
+  private until = Infinity;
 
   private place: Place;
   /** Where the chart was put for `place`. While it's still there, the user hasn't moved it. */
@@ -114,7 +116,12 @@ export class History {
 
   /** Back to the newest candle at the usual zoom. */
   reset() {
-    if (this.view) void this.open(this.view, START);
+    if (this.wanted) void this.open(this.wanted, START);
+  }
+
+  /** Loads the same candles again. */
+  async refresh() {
+    if (this.wanted) await this.open({ ...this.wanted, goto: undefined });
   }
 
   /** Which prices are on screen, if the user chose them. */
@@ -124,17 +131,22 @@ export class History {
     return scale.options().autoScale ? undefined : (scale.getVisibleRange() ?? undefined);
   }
 
-  /** Changes symbol or interval. The old candles stay on screen until the new ones are here. */
+  /**
+   * Changes symbol or interval, or starts or ends a replay. The old candles stay on screen until the new ones are here,
+   * but never one that the replay doesn't show yet.
+   */
   async open(view: View, start?: Place) {
     this.opening?.abort();
     this.wanted = view;
+    if (view.clock !== this.view?.clock) this.stopPaging();
+    if (view.clock) this.hideAfter(view.clock.now);
     const { signal } = (this.opening = new AbortController());
     const load = () => this.load(view, signal, start);
     // The replay clock stands still meanwhile, so all answers are of the same time.
     await (view.clock ? view.clock.turn(load) : load());
   }
 
-  private async load(view: View, signal: AbortSignal, start?: Place) {
+  private async load(view: View, signal: AbortSignal, start?: Place): Promise<void> {
     if (signal.aborted) return;
     const ask = (range: { before?: number; after?: number; limit: number }) =>
       getCandles(view.symbol.symbol, view.tf, range, signal, view.clock?.id);
@@ -156,6 +168,13 @@ export class History {
         ]);
       }
       if (signal.aborted) return;
+      const { clock } = view;
+      if (clock && [newest, older, newer].some((page) => page && page.now !== clock.now)) {
+        // Another tab moved it. These may be later than the time on screen.
+        await clock.read();
+        this.hideAfter(clock.now);
+        return this.load(view, signal, start);
+      }
       if (goto && "range" in goto) place.bars = countIn(newest.candles, goto.range);
       this.stopPaging();
       this.view = view;
@@ -163,11 +182,33 @@ export class History {
       this.newest = newest.candles.slice(-NEWEST);
       this.moreBefore = older.more_before;
       this.moreAfter = newer?.more_after ?? false;
+      this.until = clock?.now ?? Infinity;
       this.show(place, Math.max(older.candles.length - 1, 0));
       this.events.onProblem(undefined);
     } catch (e) {
       if (!signal.aborted) this.events.onProblem((e as Error).message);
     }
+  }
+
+  /** Takes the candles away that weren't over yet at `now`, until the ones of that time are loaded. */
+  private hideAfter(now: number) {
+    if (!this.view || this.until <= now) return;
+    this.until = now;
+    const { tf } = this.view;
+    const seen = (list: Candle[]) => list.slice(0, list.findLastIndex(([time]) => endOf(time, tf) <= now) + 1);
+    const place = this.whereAmI();
+    // While it is moving, the chart doesn't know yet where it will be.
+    const at = this.moving === undefined ? this.position() : undefined;
+    const old = this.candles.length;
+    this.candles = seen(this.candles);
+    const removed = old - this.candles.length;
+    if (removed) this.moreAfter = false;
+    this.newest = this.moreAfter ? seen(this.newest) : this.candles.slice(-NEWEST);
+    this.prices.show(this.view, this.newest.at(-1));
+    this.draw();
+    this.place = place;
+    if (removed && at) this.moveTo(at.position + removed, at.spacing);
+    this.point();
   }
 
   /** With `bars`, that many candles fill the width. */
@@ -273,6 +314,8 @@ export class History {
   /** Loads more candles until there are enough on both sides of the visible part. */
   private async fill() {
     if (this.paging || this.retry !== undefined || this.moving !== undefined) return;
+    // These candles are about to be replaced, and a replay must not be followed by ones without its limit.
+    if (this.view?.clock !== this.wanted?.clock) return;
     const { signal } = (this.paging = new AbortController());
     try {
       const { clock } = this.view!;
@@ -298,27 +341,35 @@ export class History {
     const range = side === "older" ? { before: this.candles[0][0] } : { after: this.candles.at(-1)![0] };
     const page = await getCandles(symbol.symbol, tf, { ...range, limit: PAGE }, signal, clock?.id);
     if (signal.aborted) return;
+    if (clock && page.now !== clock.now) {
+      await clock.read();
+      void this.refresh();
+      return;
+    }
     this.add(side, page);
     this.events.onProblem(undefined);
   }
 
   /**
    * Moves the replay clock and shows what changed. Tells whether the clock moved. With `room`, a jump: the chart goes
-   * to the newest candle and leaves that many pixels beside it. Going back over trades throws until `undo` says yes.
+   * to the newest candle and leaves that many pixels beside it. Going back over trades throws until `undo` says yes:
+   * it is the revision that was asked about. If that isn't the session's any more, it throws too.
    */
-  async move(clock: Clock, how: Move, room?: number, undo = false) {
+  async move(clock: Clock, how: Move, room?: number, undo?: string) {
     try {
       let complete = true;
       let stopped: string | null = null;
-      const moved = await clock.turn(async () => {
+      const moved = await clock.send(async (revision) => {
         const jump = room !== undefined;
-        const { candles, stopped: why, ...rest } = await moveSession(clock.id, { ...how, ...(!jump && { tf: this.view!.tf }), ...(undo && { undo }) });
-        const { now } = rest;
+        const more = { ...(!jump && { tf: this.view!.tf }), ...(undo ? { undo: true, revision: undo } : { revision }) };
+        const { candles, stopped: why, ...rest } = await moveSession(clock.id, { ...how, ...more });
         stopped = why;
         const before = clock.now;
-        clock.set(now, rest);
+        clock.set(rest);
         complete = !jump && candles !== null && this.view!.clock === clock && this.change(candles);
-        return now !== before;
+        if (complete) this.until = clock.now;
+        else if (this.wanted?.clock === clock) this.hideAfter(clock.now);
+        return clock.now !== before;
       });
       if (this.wanted?.clock !== clock) return false;
       if (complete) this.events.onProblem(undefined);
@@ -328,7 +379,7 @@ export class History {
       if (stopped && this.wanted?.clock === clock) this.events.onProblem(stopped);
       return moved;
     } catch (e) {
-      if (e instanceof Refusal && e.status === 409) throw e;
+      if (e instanceof Refusal && (e.status === 409 || (undo && e.status === 412))) throw e;
       if (this.wanted?.clock === clock) this.events.onProblem((e as Error).message);
       return false;
     }

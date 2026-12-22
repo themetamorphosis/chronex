@@ -1,11 +1,11 @@
 # `make verify` must pass before a step is accepted. Each step adds its own tests to it.
 MAKEFLAGS += --jobs=4 --output-sync=target
-.PHONY: verify format lint test build screen intervals looks axis dates replay jumps trading results drawings replay-speed audit
+.PHONY: verify format lint test build screen intervals looks axis dates replay jumps trading results late drawings replay-speed audit
 
 # Runs a cargo tool if it's installed. Missing ones are named at the end of verify, never skipped quietly.
 has = cargo $(1) --version >/dev/null 2>&1
 
-verify: format lint test build screen intervals looks axis dates replay jumps trading results drawings scrolling-EUR_USD scrolling-XAU_USD replay-speed audit
+verify: format lint test build screen intervals looks axis dates replay jumps trading results late drawings scrolling-EUR_USD scrolling-XAU_USD replay-speed audit
 	@$(call has,fmt) || echo "NOT CHECKED: Rust formatting (rustfmt isn't installed)"
 	@$(call has,clippy) || echo "NOT CHECKED: Rust lint (clippy isn't installed)"
 	@$(call has,audit) || echo "NOT CHECKED: known security holes in Rust packages (cargo-audit isn't installed)"
@@ -56,12 +56,17 @@ results: build
 	node web/tests/results.units.test.mjs
 	node web/tests/results.test.mjs
 
+late: build
+	node web/tests/late.units.test.mjs
+	node web/tests/late.test.mjs
+	node web/tests/hole.test.mjs
+
 drawings: build
 	node web/tests/drawings.units.test.mjs
 	node web/tests/drawings.test.mjs
 
 # It measures time, so it waits until nothing else keeps the computer busy.
-replay-speed: format lint test build screen intervals looks axis dates replay jumps trading results drawings scrolling-EUR_USD scrolling-XAU_USD
+replay-speed: format lint test build screen intervals looks axis dates replay jumps trading results late drawings scrolling-EUR_USD scrolling-XAU_USD
 	node web/tests/replay.speed.test.mjs
 
 scrolling-%: build

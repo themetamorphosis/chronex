@@ -143,7 +143,7 @@ pub fn quotes(account: &Account) -> Value {
 
 /// `risk` is the money between the entry and the stop loss, for a position its first one: that is 1R.
 /// `at_stop` and `at_target` are what the trade brings if it closes there. An order's `away` is how many pips the
-/// price still has to go.
+/// price still has to go, and its outcomes count from where it would really fill, with slippage.
 pub fn account(account: &Account) -> Value {
     let symbol = &account.terms.symbol;
     let p = |points: i64| price(symbol, points);
@@ -157,15 +157,15 @@ pub fn account(account: &Account) -> Value {
     };
     let (bid, ask) = account.bid_ask();
     let orders = account.orders.iter().map(|o| {
-        let risk = risk(o.price, o.stop, o.units);
+        let (risk, entry) = (risk(o.price, o.stop, o.units), account.entry(o, o.price));
         let now = if o.side == Side::Buy { ask } else { bid };
         json!({
             "id": o.id, "side": o.side, "kind": o.kind, "price": p(o.price), "placed": o.placed,
             "units": o.units, "lots": lots(symbol, o.units),
             "stop_loss": o.stop.map(p), "target": o.target.map(p), "risk": risk,
             "away": pips(symbol, Side::Buy, now, o.price).abs(),
-            "at_stop": at(o.side, o.units, o.price, o.stop, What::StopLoss, risk),
-            "at_target": at(o.side, o.units, o.price, o.target, What::Target, risk),
+            "at_stop": at(o.side, o.units, entry, o.stop, What::StopLoss, risk),
+            "at_target": at(o.side, o.units, entry, o.target, What::Target, risk),
         })
     });
     let positions = account.positions.iter().map(|o| {

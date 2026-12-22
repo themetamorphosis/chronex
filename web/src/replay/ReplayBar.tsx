@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { byLength, GROUPS, label, length } from "../intervals";
+import { byLength, GROUPS, HELP, label, length, parse } from "../intervals";
 import { SESSIONS } from "../sessions";
 import { useDismiss } from "../toolbar/useDismiss";
 import { SPEEDS } from "./Clock";
@@ -14,7 +14,16 @@ const SELECT = "M14 4v20M18 9h5v10h-5M10 9H5v10h5";
 
 type Item = [title: string, choose: () => void, checked?: boolean];
 
-function Menu({ title, pressed, shown, items }: { title: string; pressed?: boolean; shown: ReactNode; items: Item[] }) {
+interface MenuProps {
+  title: string;
+  pressed?: boolean;
+  shown: ReactNode;
+  items: Item[];
+  /** Something to type above the items. */
+  typed?: (close: () => void) => ReactNode;
+}
+
+function Menu({ title, pressed, shown, items, typed }: MenuProps) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useDismiss(box, open, () => setOpen(false));
@@ -25,6 +34,7 @@ function Menu({ title, pressed, shown, items }: { title: string; pressed?: boole
       </button>
       {open && (
         <div className="menu" role="menu">
+          {typed?.(() => setOpen(false))}
           {items.map(([name, choose, checked]) => (
             <button
               key={name}
@@ -42,6 +52,35 @@ function Menu({ title, pressed, shown, items }: { title: string; pressed?: boole
         </div>
       )}
     </div>
+  );
+}
+
+/** Any step size shorter than the chart's candles, typed like an interval. */
+function OwnStep({ tf, onPick }: { tf: string; onPick: (step: string) => void }) {
+  const [text, setText] = useState("");
+  const [problem, setProblem] = useState<string>();
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        const step = parse(text);
+        if (!step) setProblem(HELP);
+        else if (length(step) >= length(tf)) setProblem(`The step must be smaller than ${label(tf)}`);
+        else onPick(step);
+      }}
+    >
+      <input
+        aria-label="Own step size"
+        autoFocus
+        value={text}
+        placeholder="7m, 2h"
+        onChange={(e) => {
+          setText(e.target.value);
+          setProblem(undefined);
+        }}
+      />
+      {problem && <p>{problem}</p>}
+    </form>
   );
 }
 
@@ -94,6 +133,15 @@ export function ReplayBar({ replay, tf }: { replay: Replay; tf: string }) {
           <Menu
             title="Step size"
             shown={step ? label(step) : "Auto"}
+            typed={(close) => (
+              <OwnStep
+                tf={tf}
+                onPick={(size) => {
+                  close();
+                  replay.pickStep(size);
+                }}
+              />
+            )}
             items={[
               ["Auto", () => replay.pickStep(undefined), !step],
               ...sizes.sort(byLength).map((size): Item => [label(size), () => replay.pickStep(size), size === step]),

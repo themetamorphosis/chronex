@@ -192,6 +192,7 @@ Each has a test, for long and short.
 6. A stop or stop loss fills at its price, or at the minute's open if that is **worse** (a gap), plus slippage.
 7. Stop loss and target touched in the same minute: **the stop loss counts**. The trade is marked "unclear".
 8. A pending order that fills in a minute that also touches its stop loss: closed at the stop loss, marked "unclear".
+   If the other side is already past the stop loss when the order fills, it closes at that price.
    The target can't be hit in the minute the order filled.
 9. Money is USD: price difference x units. 1 lot is 100,000 euros or 100 ounces of gold.
 10. Commission is per lot for the whole trade: half on entry, half on exit. With 7, a trade of 1 lot costs $7. Swap is not counted; the results page says so.
@@ -239,9 +240,9 @@ Show a dash when a number can't be worked out, never `NaN` or `Infinity`.
 | `GET /api/candles?symbol&tf&before&after&limit` | Candles oldest first, `[time,o,h,l,c,volume]`, plus `more_before`, `more_after`. At most 5000 |
 | `POST /api/sessions` | Name, symbol, start time, balance, commission, slippage |
 | `GET /api/sessions`, `GET/DELETE /api/sessions/{id}` | List, open, delete |
-| `GET /api/sessions/{id}/candles?tf&before&limit&symbol` | Same as candles, cut off at `now`. `symbol` is for the watchlist; without it, the session's own |
-| `POST /api/sessions/{id}/move` | `{step:"5m"}`, `{back:"5m"}`, `{to:time}`, `{price, limit}` or `{session:"london"}`. Returns `now`, changed candles, account, what filled |
-| `GET /api/sessions/{id}/account` | Balance, positions, orders, last bid and ask, and everything that filled |
+| `GET /api/sessions/{id}/candles?tf&before&limit&symbol` | Same as candles, cut off at `now`. `symbol` is for the watchlist; without it, the session's own. Also returns `now` |
+| `POST /api/sessions/{id}/move` | `{step:"5m"}`, `{back:"5m"}`, `{to:time}`, `{price, limit}` or `{session:"london"}`. Returns `now`, `revision`, changed candles, account, what filled |
+| `GET /api/sessions/{id}/account` | `now`, `revision`, balance, positions, orders, last bid and ask, and everything that filled |
 | `POST /api/sessions/{id}/orders` | Place, change, cancel, close, part close, reverse. With `preview: true` it only tells what would happen |
 | `PATCH /api/sessions/{id}` | `{name}`: rename |
 | `GET /api/sessions/{id}/results?zone&asia&london&new_york` | Statistics, splits, equity curve and trades. The settings are the timezone and session starts for the splits |
@@ -250,6 +251,9 @@ Show a dash when a number can't be worked out, never `NaN` or `Infinity`.
 | `GET/PUT/DELETE /api/drawings` | Per symbol. `PUT {symbol, drawings}` adds or replaces by id, `DELETE {symbol, ids}` removes |
 | `GET /api/drawings/places?symbol&tf&times&session` | How many candles start at or before each time, cut off at the session's `now`. Keeps a line in place while one end isn't loaded |
 | `GET/PUT /api/settings` | One JSON object |
+
+`revision` stands for the session exactly as it is. The browser sends the one it shows with every move and order. If the session has changed since, for
+example in another tab, nothing is done and the answer is 412. Then the browser first shows the session as it is now.
 
 Times are unix seconds, UTC. Mistakes return 400 with a sentence a person can understand. While a session is open the browser uses only its session calls.
 

@@ -23,7 +23,8 @@ const signed = (value: number | undefined, decimals: number, unit = "") => {
 
 /** The right panel: both symbols, and below them the day range and performance of the one on the chart. */
 export function Watchlist({ symbols, current, session, now, onPick }: Props) {
-  const [stats, setStats] = useState<Record<string, ReturnType<typeof statsOf>>>({});
+  /** `time` is the replay time they are of. */
+  const [loaded, setLoaded] = useState<{ time?: number; stats: Record<string, ReturnType<typeof statsOf>> }>({ stats: {} });
   const [problem, setProblem] = useState<string>();
 
   /** Loads them again, or does so later if that is already going on. */
@@ -39,17 +40,17 @@ export function Watchlist({ symbols, current, session, now, onPick }: Props) {
       busy = true;
       while (again && !request.signal.aborted) {
         again = false;
-        const asked = latest.current;
         try {
           const all = await Promise.all(
             symbols.map(async ({ symbol }) => {
-              const { candles } = await getCandles(symbol, "D", { limit: DAYS }, request.signal, session);
-              return [symbol, statsOf(candles)] as const;
+              const { candles, now } = await getCandles(symbol, "D", { limit: DAYS }, request.signal, session);
+              return { symbol, now, stats: statsOf(candles) };
             }),
           );
           // After a step back these can be too new to show.
-          if (asked !== undefined && latest.current !== undefined && asked > latest.current) continue;
-          setStats(Object.fromEntries(all));
+          const time = session === undefined ? undefined : Math.max(...all.map(({ now }) => now!));
+          if (time !== undefined && latest.current !== undefined && time > latest.current) continue;
+          setLoaded({ time, stats: Object.fromEntries(all.map(({ symbol, stats }) => [symbol, stats])) });
           setProblem(undefined);
         } catch (e) {
           if (!request.signal.aborted) setProblem((e as Error).message);
@@ -64,6 +65,8 @@ export function Watchlist({ symbols, current, session, now, onPick }: Props) {
     refresh.current?.();
   }, [symbols, session, now]);
 
+  // Later than the replay is now: gone at once, whenever the ones of this time come.
+  const stats = loaded.time !== undefined && now !== undefined && loaded.time > now ? {} : loaded.stats;
   const shown = stats[current.symbol];
   const price = (value: number) => format.price(value, current.decimals);
   return (

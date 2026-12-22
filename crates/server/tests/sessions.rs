@@ -199,9 +199,13 @@ fn no_answer_has_a_minute_after_now() {
         assert_eq!([&moved["quotes"]["bid"], &moved["quotes"]["ask"]], [&json!(quotes[0]), &json!(quotes[1])]);
         assert_eq!(moved["quotes"].as_object().unwrap().len(), 3);
         let account = ok(server.get(&format!("{url}/account")));
-        let known = json!({ "now": now, "account": untouched(), "quotes": moved["quotes"], "filled": [] });
+        let revision = format!("{now}.0");
+        let known = json!({
+            "now": now, "account": untouched(), "quotes": moved["quotes"], "filled": [], "revision": revision,
+        });
         assert_eq!(account, known);
-        assert_eq!(moved.as_object().unwrap().len(), 6, "something new in the answer: check it here too");
+        assert_eq!(moved["revision"], revision);
+        assert_eq!(moved.as_object().unwrap().len(), 7, "something new in the answer: check it here too");
         assert_eq!((&moved["account"], &moved["filled"], &moved["stopped"]), (&untouched(), &json!([]), &Value::Null));
         let expected = rows(symbol, &whole(5000).candles);
         match moved["candles"].as_array() {
@@ -225,6 +229,7 @@ fn no_answer_has_a_minute_after_now() {
             "candles": rows(symbol, &page.candles),
             "more_before": page.more_before,
             "more_after": page.more_after,
+            "now": now,
         });
         assert!(found == expected, "{chart}{before} at {now}");
         compared += page.candles.len();
@@ -268,6 +273,7 @@ fn the_other_symbol_is_cut_off_at_the_same_time() {
             let page = tv_core::candles(&past, tf.parse().unwrap(), None, None, 400);
             let expected = json!({
                 "candles": rows(&gold, &page.candles), "more_before": page.more_before, "more_after": page.more_after,
+                "now": now,
             });
             let found = ok(server.get(&format!("/api/sessions/1/candles?symbol=XAU_USD&tf={tf}&limit=400")));
             assert!(found == expected, "{tf} at {now}");
@@ -329,7 +335,7 @@ fn moving_past_the_ends() {
     assert_eq!(
         go(json!({ "to": START + 60 })),
         json!({
-            "now": START + 60, "candles": null, "account": untouched(), "filled": [], "stopped": null,
+            "now": START + 60, "revision": format!("{}.0", START + 60), "candles": null, "account": untouched(), "filled": [], "stopped": null,
             "quotes": { "bid": 1.07112, "ask": 1.07113, "spread": 0.1 },
         })
     );
