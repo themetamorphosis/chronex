@@ -32,7 +32,10 @@ pub fn serve(history: &Path, web: &Path, port: u16) -> Result<(), String> {
     }
 
     if !web.join("index.html").is_file() {
-        return Err(format!("The page isn't built yet: {} has no index.html. Run: npm --prefix web run build", web.display()));
+        return Err(format!(
+            "The page isn't built yet: {} has no index.html. Run: npm --prefix web run build",
+            web.display()
+        ));
     }
 
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
@@ -114,9 +117,8 @@ mod tests {
     const START: u32 = 1_707_917_400;
 
     fn ask(path: &str) -> (StatusCode, Value) {
-        let minutes = (0..10)
-            .map(|i| Minute { time: START + i * 60, bid: [107112; 4], ask: [107113; 4], volume: 1 })
-            .collect();
+        let minutes =
+            (0..10).map(|i| Minute { time: START + i * 60, bid: [107112; 4], ask: [107113; 4], volume: 1 }).collect();
         let app = router(Arc::new(vec![(SYMBOLS[0], minutes)]));
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let reply = app.oneshot(Request::get(path).body(Body::empty()).unwrap()).await.unwrap();

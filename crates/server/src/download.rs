@@ -139,7 +139,7 @@ fn fetch_all(
     let stop = AtomicBool::new(false);
     let empty = Mutex::new(Vec::new());
     let problem = Mutex::new(None);
-    let done = Mutex::new(0);
+    let done = Mutex::new(0usize);
 
     std::thread::scope(|scope| {
         for _ in 0..AT_ONCE {
@@ -160,7 +160,7 @@ fn fetch_all(
                     }
                     let mut done = done.lock().unwrap();
                     *done += 1;
-                    if *done % 20 == 0 || *done == days.len() {
+                    if (*done).is_multiple_of(20) || *done == days.len() {
                         println!("{}: {done} of {} days", symbol.name, days.len());
                     }
                 }
@@ -183,7 +183,8 @@ fn fetch_all(
 fn check_empty_days(empty: &[NaiveDate], missing: &[NaiveDate]) -> Result<(), String> {
     let mut in_a_row = 0;
     for day in missing {
-        let follows = in_a_row > 0 && empty.contains(&(*day - Days::new(if day.weekday() == Weekday::Sun { 2 } else { 1 })));
+        let follows =
+            in_a_row > 0 && empty.contains(&(*day - Days::new(if day.weekday() == Weekday::Sun { 2 } else { 1 })));
         in_a_row = match (empty.contains(day), follows) {
             (false, _) => 0,
             (true, false) => 1,
@@ -351,11 +352,15 @@ mod tests {
     fn unpacks_a_file_made_by_another_program() {
         // Made with Python's lzma module: (60, open 110001, close 110003, low 110000, high 110005, volume 1.5)
         let packed = &[
-            93, 0, 0, 128, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 104, 13, 95, 196, 27, 40, 247, 244, 154, 105, 210, 37, 196, 216, 53, 220, 255, 96, 198, 96, 161, 63, 255, 153, 179, 0, 0,
+            93, 0, 0, 128, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 104, 13, 95, 196, 27, 40, 247, 244, 154,
+            105, 210, 37, 196, 216, 53, 220, 255, 96, 198, 96, 161, 63, 255, 153, 179, 0, 0,
         ];
         let records = unpack(packed).unwrap();
         assert_eq!(records.len(), 1);
-        assert_eq!((records[0].second, records[0].prices, records[0].volume), (60, [110001, 110005, 110000, 110003], 1.5));
+        assert_eq!(
+            (records[0].second, records[0].prices, records[0].volume),
+            (60, [110001, 110005, 110000, 110003], 1.5)
+        );
         assert!(unpack(&packed[..packed.len() - 8]).is_err());
         assert!(unpack(b"<html>busy</html>").is_err());
     }

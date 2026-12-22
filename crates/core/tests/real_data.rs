@@ -13,9 +13,8 @@ fn load(id: &str) -> (Symbol, Vec<Minute>) {
 static EUR: LazyLock<(Symbol, Vec<Minute>)> = LazyLock::new(|| load("EUR_USD"));
 static XAU: LazyLock<(Symbol, Vec<Minute>)> = LazyLock::new(|| load("XAU_USD"));
 
-const ALL: [&str; 18] = [
-    "1m", "2m", "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h", "D", "W", "1M", "3M", "6M", "12M",
-];
+const ALL: [&str; 18] =
+    ["1m", "2m", "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h", "D", "W", "1M", "3M", "6M", "12M"];
 
 #[test]
 fn golden_full_candles() {

@@ -16,9 +16,7 @@ impl std::str::FromStr for Timeframe {
 
     /// `1m` to `1440m`, `1h` to `4h`, `D`, `W`, `1M`, `3M`, `6M`, `12M`. `1D` and `1W` work too.
     fn from_str(text: &str) -> Result<Self, String> {
-        let unknown = || {
-            format!("Unknown timeframe \"{text}\". Use 1m to 1440m, 1h to 4h, D, W, 1M, 3M, 6M or 12M.")
-        };
+        let unknown = || format!("Unknown timeframe \"{text}\". Use 1m to 1440m, 1h to 4h, D, W, 1M, 3M, 6M or 12M.");
         match text {
             "D" | "1D" => return Ok(Self::Day),
             "W" | "1W" => return Ok(Self::Week),
