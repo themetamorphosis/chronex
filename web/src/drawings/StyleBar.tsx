@@ -5,13 +5,17 @@ import type { Drawings } from "./Drawings";
 import { Icon, LOCKED, TRASH, UNLOCKED } from "./Icon";
 import type { Side } from "../api";
 import { DASHES, inkOf, isAccount, isRisk, WIDTHS, type Dash, type Drawing, type Fill, type Point, type Style, type Tool } from "./model";
-import { styleOf, toolOf } from "./tools";
+import { standardOf, styleOf, toolOf } from "./tools";
+import { LevelSettings } from "./LevelSettings";
+import { TextSettings } from "./TextSettings";
 
 const COLORS = ["auto", "#000000", "#e6474e", "#f7931a", "#089981", "#2962ff", "#9c27b0", "#9c9c9c"];
 /** The first two are those of a new position, the third is that of a new rectangle. */
 const FILLS = ["#ffffff", "#808080", "#90b8f4", "#000000", "#e6474e", "#f7931a", "#089981", "#2962ff", "#9c27b0"];
 const GEAR = "M9 5.5h10l5 8.5-5 8.5H9L4 14zM17.5 14a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0";
 const DASH_NAMES: Record<Dash, string> = { solid: "Solid line", dashed: "Dashed line", dotted: "Dotted line" };
+const LEVELS_ICON = "M5 7.5h18M5 12h18M5 16.5h18M5 21h18";
+const WORDS_ICON = "M7 9.5v-3h14v3M14 6.5v15M11 21.5h6";
 const DASH_LINES: Record<Dash, string | undefined> = { solid: undefined, dashed: "5 3", dotted: "1.5 2.5" };
 
 const Line = ({ width = 1, dash = "solid" }: { width?: number; dash?: Dash }) => (
@@ -21,8 +25,8 @@ const Line = ({ width = 1, dash = "solid" }: { width?: number; dash?: Dash }) =>
 );
 
 /** A button that opens something below it. */
-function Popup({ title, face, kind, children }: { title: string; face: ReactNode; kind: "menu" | "dialog"; children: (close: () => void) => ReactNode }) {
-  const [open, setOpen] = useState(false);
+function Popup({ title, face, kind, shown = false, children }: { title: string; face: ReactNode; kind: "menu" | "dialog"; shown?: boolean; children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(shown);
   const box = useRef<HTMLDivElement>(null);
   const close = () => setOpen(false);
   useDismiss(box, open, close);
@@ -119,7 +123,28 @@ export function StyleBar({ drawings, drawing, background, decimals, zone, onPosi
     <div className="style-bar" role="toolbar" aria-label={tool.title}>
       {style.fill && <FillPopup title={side ? "Target color" : "Background"} fill={style.fill} onChange={(fill) => change({ fill })} />}
       {style.stop && <FillPopup title="Stop color" fill={style.stop} onChange={(stop) => change({ stop })} />}
-      {tool.lines && style.width > 0 && (
+      {tool.text && (
+        // A new one is there to be typed in.
+        <Popup title="Text" kind="dialog" face={<Icon path={WORDS_ICON} />} shown={!style.text && !drawings.isLocked(drawing)}>
+          {(close) => <TextSettings text={style.text!} size={style.size!} fixed={drawings.isLocked(drawing)} onDone={change} onClose={close} />}
+        </Popup>
+      )}
+      {style.levels && (
+        <Popup title="Levels" kind="dialog" face={<Icon path={LEVELS_ICON} />}>
+          {(close) => (
+            <LevelSettings
+              levels={style.levels!}
+              standard={standardOf(drawing.tool).levels!}
+              fixed={drawings.isLocked(drawing)}
+              onDone={(levels) => {
+                close();
+                if (levels) change({ levels });
+              }}
+            />
+          )}
+        </Popup>
+      )}
+      {(tool.text || (tool.lines && style.width > 0 && !style.levels)) && (
         <Popup
           title="Color"
           kind="menu"

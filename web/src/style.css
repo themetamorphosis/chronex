@@ -1748,3 +1748,62 @@ button {
   text-align: center;
   pointer-events: none;
 }
+
+/* Fibonacci levels, and the words of a text or note. */
+.level-settings ul {
+  max-height: 50vh;
+  margin: 0 0 8px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.level-settings li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 0;
+}
+
+.level-settings fieldset {
+  display: block;
+}
+
+.level-settings input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+}
+
+.level-settings input[type="color"] {
+  width: 36px;
+  padding: 2px;
+}
+
+.level-settings li button,
+.level-buttons button {
+  width: auto;
+  padding: 0 8px;
+}
+
+.level-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.text-settings textarea {
+  display: block;
+  width: 260px;
+  margin-bottom: 8px;
+  padding: 6px;
+  border: 1px solid var(--faint);
+  border-radius: 6px;
+  background: var(--bar);
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+
+.text-settings select {
+  margin: 0 8px 8px 0;
+  font: inherit;
+}

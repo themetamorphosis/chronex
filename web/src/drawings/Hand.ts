@@ -207,6 +207,8 @@ export class Hand {
       if (drawings.draft) return this.follow(at);
       this.painter.hover = this.isInside(at) ? this.point(at) : undefined;
       this.painter.repaint();
+    } else {
+      this.painter.under(this.isInside(at) ? at : undefined);
     }
   }
 

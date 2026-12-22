@@ -4,6 +4,7 @@ import type { Drawings } from "./Drawings";
 import { clip, direction, distance } from "./geometry";
 import { FONT } from "../chart/look";
 import { inkOf, textOn, type Box, type Drawing, type Handle, type Market, type Note, type Pixel, type Point, type Style, type Tool } from "./model";
+import { drawLabel, drawPin, onLabel, onPin } from "./labels";
 import { PARTS, priceOf, type Part } from "./moment";
 import { Places, type Loaded } from "./places";
 import { styleOf, toolOf } from "./tools";
@@ -43,6 +44,8 @@ export class Painter implements ISeriesPrimitive<Time> {
   readonly places: Places;
   private chart?: SeriesAttachedParameter<Time>;
   private labels: ISeriesPrimitiveAxisView[] = [];
+  /** The drawing under the mouse. */
+  private over?: string;
 
   constructor(
     readonly shown: () => Shown | undefined,
@@ -192,12 +195,18 @@ export class Painter implements ISeriesPrimitive<Time> {
     if (!tool || points.includes(undefined)) return undefined;
     const pixels = points as Pixel[];
     const style = styleOf(drawing);
+    const { selected, draft } = this.drawings;
+    const ink = inkOf(style, this.shown()?.background ?? "#ffffff");
+    const open = drawing.id === selected || drawing.id === draft?.id || drawing.id === this.over;
+    const shapes = tool.shapes?.(pixels, { points: drawing.points, style }, { y: this.y, text: this.text, ink, open });
     return {
       tool,
       style,
       pixels,
-      lines: (style.width && tool.lines?.(pixels, this.area())) || [],
-      boxes: tool.boxes?.(pixels, style) ?? [],
+      lines: (style.width && [...(tool.lines?.(pixels, this.area()) ?? []), ...(shapes?.lines ?? [])]) || [],
+      boxes: [...(tool.boxes?.(pixels, style) ?? []), ...(shapes?.boxes ?? [])],
+      texts: shapes?.texts ?? [],
+      pin: shapes?.pin,
       handles: tool.handles?.(pixels) ?? (pixels as Handle[]),
     };
   }
@@ -216,9 +225,19 @@ export class Painter implements ISeriesPrimitive<Time> {
     }
     const drawing = visible.findLast((d) => {
       const form = this.formOf(d);
-      return form?.lines.some((line) => distance(at, line) <= REACH + form.style.width / 2) || form?.boxes.some((box) => box.fill.opacity > 0 && isIn(at, box));
+      if (!form) return false;
+      if (form.texts.some((label) => onLabel(at, label)) || (form.pin && onPin(at, form.pin.at))) return true;
+      return form.lines.some(([from, to]) => distance(at, [from, to]) <= REACH + form.style.width / 2) || form.boxes.some((box) => box.fill.opacity > 0 && isIn(at, box));
     });
     return drawing && { drawing };
+  }
+
+  /** Some drawings show more while the mouse is on them. */
+  under(at?: Pixel) {
+    const id = at && this.hit(at)?.drawing.id;
+    if (id === this.over) return;
+    this.over = id;
+    this.chart?.requestUpdate();
   }
 
   hitTest(x: number, y: number) {
@@ -241,8 +260,10 @@ export class Painter implements ISeriesPrimitive<Time> {
             context.strokeStyle = inkOf(style, background);
             context.lineWidth = style.width;
             context.setLineDash(DASHED[style.dash](style.width));
-            if (found.tool.freehand) this.stroke(context, found.lines, width, height);
-            else for (const [from, to] of found.lines) {
+            if (found.tool.freehand) this.stroke(context, found.lines.map(([from, to]) => [from, to]), width, height);
+            else for (const [from, to, color, dash] of found.lines) {
+              context.strokeStyle = color ?? inkOf(style, background);
+              context.setLineDash(DASHED[dash ?? style.dash](style.width));
               const start = sharp(from, style.width);
               const part = clip([start, sharp(to, style.width)], width, height);
               if (!part) continue;
@@ -254,6 +275,8 @@ export class Painter implements ISeriesPrimitive<Time> {
               context.stroke();
             }
             context.setLineDash([]);
+            if (found.pin) drawPin(context, found.pin.at, found.pin.color);
+            found.texts.forEach((label) => drawLabel(context, label));
             if (id !== this.drawings.selected && id !== this.drawings.draft?.id) continue;
             found.handles.forEach((p) => this.handle(context, p, background));
             found.tool.notes?.(found.pixels, { points: drawing.points, style }, this.shown()!).forEach((note) => write(context, note));

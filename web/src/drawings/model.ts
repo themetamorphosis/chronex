@@ -31,7 +31,21 @@ export interface Style {
   /** Of a position: the money there is, and how much of it may be lost, in %. */
   account?: number;
   risk?: number;
+  /** Of a Fibonacci. */
+  levels?: Level[];
+  /** Of a text or note: what it says, and how large. */
+  text?: string;
+  size?: number;
 }
+
+export interface Level {
+  value: number;
+  /** #rrggbb */
+  color: string;
+  on: boolean;
+}
+export const MOST_LEVELS = 24;
+export const MOST_TEXT = 1000;
 
 /** As the server keeps it. Never changed, only replaced by another one with the same id. */
 export interface Drawing {
@@ -63,6 +77,38 @@ export interface Note {
   above: boolean;
   lines: string[];
   color: string;
+}
+
+/** Words drawn on the chart. */
+export interface Label {
+  /** Which part of them this is, says `align` and `valign`. */
+  at: Pixel;
+  align: "left" | "center" | "right";
+  valign: "top" | "middle" | "bottom";
+  lines: string[];
+  color: string;
+  size: number;
+  /** On a plate of its color. */
+  plate?: boolean;
+}
+
+/** What a tool draws that needs more than its points on the screen. */
+export interface Shapes {
+  /** Each with its own color. */
+  lines?: [from: Pixel, to: Pixel, color?: string, dash?: Dash][];
+  boxes?: Box[];
+  texts?: Label[];
+  pin?: { at: Pixel; color: string };
+}
+
+export interface View {
+  /** Null where the axis has no place for the price. */
+  y: (price: number) => number | null;
+  text: (price: number) => string;
+  /** The color of the drawing. */
+  ink: string;
+  /** While it is selected, being made or under the mouse. */
+  open: boolean;
 }
 
 export interface Handle extends Pixel {
@@ -102,6 +148,9 @@ export interface Tool {
   lines?: (points: Pixel[], area: { width: number; height: number }) => [from: Pixel, to: Pixel][];
   /** Behind the candles. A click inside selects it too. */
   boxes?: (points: Pixel[], style: Style) => Box[];
+  shapes?: (points: Pixel[], drawing: Pick<Drawing, "points" | "style">, view: View) => Shapes;
+  /** It is there to say something, so it is selected once placed, to be typed in. */
+  text?: boolean;
   notes?: (points: Pixel[], drawing: Pick<Drawing, "points" | "style">, market: Market) => Note[];
   /** Where it can be taken hold of, if that isn't at its points. */
   handles?: (points: Pixel[]) => Handle[];
@@ -131,6 +180,11 @@ const isFill = (fill: Partial<Fill> | undefined) =>
   fill === undefined || (isColor(fill?.color) && fill.color !== "auto" && fill.opacity! >= 0 && fill.opacity! <= 100);
 export const isAccount = (account: unknown) => typeof account === "number" && account > 0 && account <= 1e12;
 export const isRisk = (risk: unknown) => typeof risk === "number" && risk > 0 && risk <= 100;
+export const isLevels = (levels: unknown) =>
+  Array.isArray(levels) &&
+  levels.length >= 1 &&
+  levels.length <= MOST_LEVELS &&
+  levels.every((it: Partial<Level>) => typeof it?.value === "number" && Math.abs(it.value) <= 100 && isColor(it.color) && it.color !== "auto" && typeof it.on === "boolean");
 export const isStyle = (style: Partial<Style> | undefined): style is Style =>
   isColor(style?.color) &&
   (WIDTHS.includes(style!.width!) || (style!.width === 0 && style!.fill !== undefined)) &&
@@ -138,4 +192,7 @@ export const isStyle = (style: Partial<Style> | undefined): style is Style =>
   isFill(style!.fill) &&
   isFill(style!.stop) &&
   (style!.account === undefined || isAccount(style!.account)) &&
-  (style!.risk === undefined || isRisk(style!.risk));
+  (style!.risk === undefined || isRisk(style!.risk)) &&
+  (style!.levels === undefined || isLevels(style!.levels)) &&
+  (style!.text === undefined || (typeof style!.text === "string" && style!.text.length <= MOST_TEXT)) &&
+  (style!.size === undefined || (style!.size >= 8 && style!.size <= 72));

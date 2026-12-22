@@ -1,15 +1,19 @@
 import { STANDARD, type Drawing, type Style, type Tool } from "../model";
 import { brush } from "./brush";
+import { fibExtension, fibRetracement } from "./fibonacci";
 import { horizontalRay } from "./horizontalRay";
 import { longPosition, shortPosition } from "./position";
 import { rectangle } from "./rectangle";
+import { noteTool, textTool } from "./text";
 import { trendLine } from "./trendLine";
 
 /** In groups, as the left bar shows them. */
 export const GROUPS: { title: string; tools: Tool[] }[] = [
   { title: "Trend lines", tools: [trendLine, horizontalRay] },
+  { title: "Fibonacci", tools: [fibRetracement, fibExtension] },
   { title: "Positions", tools: [longPosition, shortPosition] },
   { title: "Brush and shapes", tools: [brush, rectangle] },
+  { title: "Text and notes", tools: [textTool, noteTool] },
 ];
 
 export const TOOLS = GROUPS.flatMap((group) => group.tools);

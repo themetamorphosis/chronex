@@ -132,7 +132,8 @@ export class Drawings {
     const before = this.book?.get(draft.id);
     if (before?.points.every((p, i) => p.time === draft.points[i].time && p.price === draft.points[i].price)) return this.tell();
     if (!before) {
-      if (this.options.keep) this.selected = undefined;
+      // What is to be typed in is selected also while the tool is kept.
+      if (this.options.keep) this.selected = toolOf(draft.tool)?.text ? draft.id : undefined;
       else [this.selected, this.tool] = [draft.id, undefined];
     }
     this.do([{ before, after: draft }]);
@@ -160,7 +161,9 @@ export class Drawings {
     if (before && this.list.at(-1) !== before) this.do([{ before, after: { ...before, order: this.front() } }]);
   }
   saveAsDefault({ tool, style }: Drawing) {
-    this.set({ styles: { ...this.options.styles, [tool]: style } });
+    // The look of it, not what it says.
+    const { text: _, ...look } = style;
+    this.set({ styles: { ...this.options.styles, [tool]: look } });
   }
   remove(list: readonly Drawing[]) {
     this.draft = this.selected = undefined;
