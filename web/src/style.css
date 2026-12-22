@@ -88,6 +88,7 @@ button {
 
 .left {
   grid-area: left;
+  position: relative;
 }
 
 .right {
@@ -1538,6 +1539,66 @@ button {
   width: max-content;
 }
 
+.draw-choice {
+  position: relative;
+}
+
+.draw-choice button:first-child {
+  padding-right: 36px;
+}
+
+.draw-choice .star {
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+.draw-choice .star svg {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+
+.draw-choice:hover .star {
+  opacity: 1;
+}
+
+.draw-choice .active + .star {
+  color: inherit;
+}
+
+/* At the bottom of the left bar. */
+.favorites-switch {
+  position: absolute;
+  bottom: 8px;
+}
+
+.favorites-bar {
+  position: absolute;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  height: 38px;
+  border-radius: 6px;
+  background: var(--bar);
+  box-shadow: 0 0 0 1px var(--edge), 0 2px 4px rgb(0 0 0 / 20%);
+}
+
+.favorites-grip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 38px;
+  color: #9c9c9c;
+  cursor: grab;
+}
+
+.favorites-grip:active {
+  cursor: grabbing;
+}
+
 .undo-redo {
   display: flex;
   margin-left: 8px;
@@ -1560,6 +1621,7 @@ button {
   box-shadow: 0 0 0 1px var(--edge), 0 2px 4px rgb(0 0 0 / 20%);
 }
 
+.favorites-bar .tool[aria-pressed="true"],
 .style-bar .tool[aria-pressed="true"] {
   background: #222222;
   color: #ffffff;
@@ -1591,6 +1653,7 @@ button {
 }
 
 .swatches i {
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 15%);
   width: 20px;
   height: 20px;
   border-radius: 4px;
@@ -1603,6 +1666,34 @@ button {
   padding: 0;
   border: 0;
   background: none;
+}
+
+.opacity {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.swatches .opacity input {
+  width: 56px;
+  height: 20px;
+}
+
+.place-order {
+  height: 28px;
+  margin: 2px 2px 2px 6px;
+  padding: 0 12px;
+  border-radius: 6px;
+  background: var(--text);
+  color: var(--bar);
+  white-space: nowrap;
+}
+
+.drawing-settings .refused {
+  max-width: 300px;
+  margin-bottom: 8px;
 }
 
 .drawing-settings {
@@ -1634,7 +1725,7 @@ button {
   font: inherit;
 }
 
-.drawing-settings input + input {
+.drawing-settings input[type="datetime-local"] {
   width: 190px;
 }
 

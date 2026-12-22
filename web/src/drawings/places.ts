@@ -78,7 +78,23 @@ export class Places {
     const start = at(by);
     if (!Number.isInteger(near ? place + by : number + by)) return start;
     const into = Math.max(time - at(0), 0);
-    return Math.max(Math.min(start + into, endOf(start, tf) - 60), start);
+    return Math.max(Math.min(start + into, endOf(start, tf) - 1), start);
+  }
+
+  /** Like `placeOf`, but also where inside its candle a time is, which counts from the candle's left edge. */
+  exactPlaceOf(time: number): number {
+    const place = this.placeOf(time);
+    const now = this.loaded();
+    if (!now || !Number.isInteger(place)) return place;
+    const start = this.timeAt(place);
+    return place - 0.5 + Math.min(Math.max((time - start) / (endOf(start, now.tf) - start), 0), 1);
+  }
+
+  exactTimeAt(place: number): number {
+    const candle = Math.round(place);
+    const start = this.timeAt(candle);
+    const end = endOf(start, this.loaded()!.tf);
+    return Math.min(Math.round(start + (place - candle + 0.5) * (end - start)), end - 1);
   }
 
   private counted(now: Loaded, time: number): number | undefined {

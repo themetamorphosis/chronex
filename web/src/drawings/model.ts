@@ -1,3 +1,5 @@
+import type { Candle } from "../api";
+
 /** Real unix seconds, UTC, and a price. Never pixels or candle numbers, so it means the same on every timeframe. */
 export interface Point {
   readonly time: number;
@@ -8,11 +10,27 @@ export const DASHES = ["solid", "dashed", "dotted"] as const;
 export type Dash = (typeof DASHES)[number];
 export const WIDTHS = [1, 2, 3, 4];
 
+/** The inside of a box. */
+export interface Fill {
+  /** #rrggbb */
+  color: string;
+  /** From 0, nothing to see, to 100, nothing behind it to see. */
+  opacity: number;
+}
+
 export interface Style {
   /** #rrggbb, or `auto`: the standard color of drawn lines, light on a dark background. */
   color: string;
+  /** 0 is no line at all, which only something with a fill can have. */
   width: number;
   dash: Dash;
+  /** Of a rectangle, or of the part of a position up to its target. */
+  fill?: Fill;
+  /** Of the part of a position up to its stop loss. */
+  stop?: Fill;
+  /** Of a position: the money there is, and how much of it may be lost, in %. */
+  account?: number;
+  risk?: number;
 }
 
 /** As the server keeps it. Never changed, only replaced by another one with the same id. */
@@ -31,20 +49,70 @@ export interface Pixel {
   y: number;
 }
 
+export interface Box {
+  from: Pixel;
+  to: Pixel;
+  fill: Fill;
+}
+
+/** A text beside a selected drawing. */
+export interface Note {
+  /** The middle of its edge nearest to the drawing. */
+  at: Pixel;
+  /** Whether it lies above that. */
+  above: boolean;
+  lines: string[];
+  color: string;
+}
+
+export interface Handle extends Pixel {
+  square?: boolean;
+}
+
+/** What a tool may know about the prices. */
+export interface Market {
+  decimals: number;
+  /** Oldest first, never empty. */
+  candles: Candle[];
+  /** The start of the newest candle there is, which may not be loaded. */
+  newest: number;
+}
+
 /** All there is to a tool. The base does the rest: placing, moving, selecting, undoing and saving. */
 export interface Tool {
   name: string;
   title: string;
   /** Named as in `useKeys`. */
-  key: string;
+  key?: string;
   /** Drawn in 28 x 28. */
   icon: string;
   /** How many points are placed. */
   points: number;
-  /** Shows the price of its first point on the axis. */
-  label?: boolean;
+  /** Where it doesn't look like `STANDARD`. */
+  style?: Partial<Style>;
+  /** Drawn by moving with the button down. Its points also have a place inside their candle. */
+  freehand?: boolean;
+  /** Which way a trade goes that could be made of it. */
+  side?: "buy" | "sell";
+  /** All points from the only one that is placed. `at` gives a point some pixels to the right of it and below it. */
+  make?: (first: Point, at: (right: number, down: number) => Point, decimals: number) => Point[];
+  /** Prices to show on the axis. Without a color, in the color of the line. */
+  labels?: (points: readonly Point[], style: Style) => { price: number; color?: string }[];
   /** What is drawn, and where a click selects it. */
-  lines: (points: Pixel[], area: { width: number; height: number }) => [from: Pixel, to: Pixel][];
+  lines?: (points: Pixel[], area: { width: number; height: number }) => [from: Pixel, to: Pixel][];
+  /** Behind the candles. A click inside selects it too. */
+  boxes?: (points: Pixel[], style: Style) => Box[];
+  notes?: (points: Pixel[], drawing: Pick<Drawing, "points" | "style">, market: Market) => Note[];
+  /** Where it can be taken hold of, if that isn't at its points. */
+  handles?: (points: Pixel[]) => Handle[];
+  /** All points after a handle was dragged, if that changes more than the point with its number. */
+  drag?: (points: readonly Point[], handle: number, to: Point, decimals: number) => Point[];
+  /** The corner across from a handle: Shift then makes a square. */
+  across?: (points: readonly Point[], handle: number) => Point | undefined;
+  /** What can be typed in for each point. Without it, price and time of all. An empty list: nothing. */
+  rows?: { name: string; price?: boolean; time?: boolean }[];
+  /** Why these typed points can't be. */
+  refuse?: (points: readonly Point[]) => string | undefined;
 }
 
 /** SPEC.md 1.1. */
@@ -56,8 +124,18 @@ const brightness = (color: string) => {
 };
 export const inkOf = ({ color }: Style, background: string) => (color !== "auto" ? color : brightness(background) < 128 ? "#b8b8b8" : "#464646");
 /** Readable on this color. */
-export const textOn = (color: string) => (brightness(color) < 150 ? "#ffffff" : "#000000");
+export const textOn = (color: string) => (brightness(color) < 125 ? "#ffffff" : "#000000");
 
 const isColor = (color: unknown) => color === "auto" || (typeof color === "string" && /^#[0-9a-f]{6}$/.test(color));
+const isFill = (fill: Partial<Fill> | undefined) =>
+  fill === undefined || (isColor(fill?.color) && fill.color !== "auto" && fill.opacity! >= 0 && fill.opacity! <= 100);
+export const isAccount = (account: unknown) => typeof account === "number" && account > 0 && account <= 1e12;
+export const isRisk = (risk: unknown) => typeof risk === "number" && risk > 0 && risk <= 100;
 export const isStyle = (style: Partial<Style> | undefined): style is Style =>
-  isColor(style?.color) && WIDTHS.includes(style!.width!) && DASHES.includes(style!.dash!);
+  isColor(style?.color) &&
+  (WIDTHS.includes(style!.width!) || (style!.width === 0 && style!.fill !== undefined)) &&
+  DASHES.includes(style!.dash!) &&
+  isFill(style!.fill) &&
+  isFill(style!.stop) &&
+  (style!.account === undefined || isAccount(style!.account)) &&
+  (style!.risk === undefined || isRisk(style!.risk));

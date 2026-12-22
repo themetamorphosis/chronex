@@ -1,8 +1,10 @@
+import { Star } from "../toolbar/Star";
 import { useRef, useState, type ReactNode } from "react";
 import { useDismiss } from "../toolbar/useDismiss";
 import { useKeys } from "../toolbar/useKeys";
 import { useDrawings, type Drawings } from "./Drawings";
 import { Icon, LOCKED, TRASH, UNLOCKED } from "./Icon";
+import type { Tool } from "./model";
 import { GROUPS, toolOf, TOOLS } from "./tools";
 
 const CURSOR = "M14 4.5v7M14 16.5v7M4.5 14h7M16.5 14h7M14 14h.01";
@@ -11,6 +13,10 @@ const KEEP = "M13 20.5l-6.5 1.5L8 15.5l8.5-8.5a2 2 0 0 1 2.8 0l1.7 1.7a2 2 0 0 1
 const EYE = "M4.5 14S8 8 14 8s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6zM17 14a3 3 0 1 1-6 0 3 3 0 0 1 6 0";
 const HIDDEN = `${EYE}M6 22L22 6`;
 
+const STAR = "M14 5.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z";
+
+/** With its key, if it has one. */
+export const nameOf = ({ title, key }: Tool) => (key ? `${title} (${key})` : title);
 const shortcut = (key: string) => key.replaceAll("+", " + ");
 
 interface ButtonProps {
@@ -56,18 +62,14 @@ function Group({ title, arrow, button, children }: { title: string; arrow?: bool
 }
 
 /** `onTool` is called when a tool is chosen, before the chart listens to it. */
-export function LeftBar({ drawings, onTool }: { drawings: Drawings; onTool: () => void }) {
+export function LeftBar({ drawings, onTool }: { drawings: Drawings; onTool: () => unknown }) {
   useDrawings(drawings);
-  /** The last used tool of each group is the one on its button. */
-  const [last, setLast] = useState<Record<string, string>>({});
   const { options, tool, list } = drawings;
   const pick = (name: string) => {
     onTool();
-    const group = GROUPS.find((group) => group.tools.some((tool) => tool.name === name))!;
-    setLast({ ...last, [group.title]: name });
     drawings.pick(name);
   };
-  useKeys(Object.fromEntries(TOOLS.map(({ key, name }) => [key, () => pick(name)])));
+  useKeys(Object.fromEntries(TOOLS.flatMap(({ key, name }) => (key ? [[key, () => pick(name)]] : []))));
 
   return (
     <>
@@ -75,7 +77,7 @@ export function LeftBar({ drawings, onTool }: { drawings: Drawings; onTool: () =
         <Button title="Cursor" icon={CURSOR} on={!tool} onClick={() => drawings.pick()} />
       </div>
       {GROUPS.map(({ title, tools }) => {
-        const shown = toolOf(last[title]) ?? tools[0];
+        const shown = toolOf(drawings.last[title] ?? "") ?? tools[0];
         return (
           <Group
             key={title}
@@ -83,7 +85,7 @@ export function LeftBar({ drawings, onTool }: { drawings: Drawings; onTool: () =
             arrow
             button={() => (
               <Button
-                title={`${shown.title} (${shown.key})`}
+                title={nameOf(shown)}
                 icon={shown.icon}
                 on={tool === shown.name}
                 onClick={() => (tool === shown.name ? drawings.pick() : pick(shown.name))}
@@ -92,11 +94,14 @@ export function LeftBar({ drawings, onTool }: { drawings: Drawings; onTool: () =
           >
             {(close) =>
               tools.map(({ name, title, key, icon }) => (
-                <button key={name} role="menuitemradio" aria-checked={tool === name} className={tool === name ? "active" : ""} onClick={() => (close(), pick(name))}>
-                  <Icon path={icon} />
-                  {title}
-                  <kbd>{shortcut(key)}</kbd>
-                </button>
+                <div key={name} className="draw-choice">
+                  <button role="menuitemradio" aria-checked={tool === name} className={tool === name ? "active" : ""} onClick={() => (close(), pick(name))}>
+                    <Icon path={icon} />
+                    {title}
+                    <kbd>{key && shortcut(key)}</kbd>
+                  </button>
+                  <Star on={options.favorites.includes(name)} onClick={() => drawings.toggleFavorite(name)} />
+                </div>
               ))
             }
           </Group>
@@ -137,6 +142,9 @@ export function LeftBar({ drawings, onTool }: { drawings: Drawings; onTool: () =
           </button>
         )}
       </Group>
+      <div className="favorites-switch">
+        <Button title="Favorites bar" icon={STAR} on={options.bar && options.favorites.length > 0} disabled={!options.favorites.length} onClick={() => drawings.set({ bar: !options.bar })} />
+      </div>
     </>
   );
 }

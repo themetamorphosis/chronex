@@ -2,9 +2,9 @@ import { useSyncExternalStore } from "react";
 import { deleteDrawings, getDrawings, saveDrawings } from "../api";
 import { recall, remember } from "../memory";
 import { Book, type Change } from "./Book";
-import { STANDARD, type Drawing, type Point, type Style } from "./model";
+import { type Drawing, type Point, type Style } from "./model";
 import { optionsOf, type Options } from "./options";
-import { toolOf } from "./tools";
+import { groupOf, standardOf, toolOf } from "./tools";
 
 /** Everything about drawings that is the same for the chart, the left bar and the top bar. */
 export class Drawings {
@@ -16,6 +16,8 @@ export class Drawings {
   draft?: Drawing;
   options: Options = optionsOf(recall().drawing);
   problem?: string;
+  /** The last used tool of each group. */
+  readonly last: Record<string, string> = {};
 
   private books = new Map<string, Book>();
   private listeners = new Set<() => void>();
@@ -85,12 +87,19 @@ export class Drawings {
     this.tell();
   }
 
+  /** A new one comes last. */
+  toggleFavorite(tool: string) {
+    const { favorites } = this.options;
+    this.set({ favorites: favorites.includes(tool) ? favorites.filter((name) => name !== tool) : [...favorites, tool] });
+  }
+
   /** Without a tool: back to the cursor. */
   pick(tool?: string) {
     if (tool === this.tool && !this.draft) return;
     this.tool = tool;
     this.draft = undefined;
     if (tool) {
+      this.last[groupOf(tool).title] = tool;
       this.selected = undefined;
       // You want to see what you draw.
       if (this.options.hideAll) return this.set({ hideAll: false });
@@ -111,7 +120,7 @@ export class Drawings {
 
   /** A new one in front of all others. */
   start(tool: string, points: Point[]): Drawing {
-    return { id: crypto.randomUUID(), tool, points, style: this.options.styles[tool] ?? STANDARD, locked: false, order: this.front() };
+    return { id: crypto.randomUUID(), tool, points, style: { ...standardOf(tool), ...this.options.styles[tool] }, locked: false, order: this.front() };
   }
   private front = () => (this.list.at(-1)?.order ?? 0) + 1;
 

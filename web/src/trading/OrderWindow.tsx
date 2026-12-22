@@ -10,6 +10,8 @@ export interface Draft {
   side: Side;
   kind: Kind;
   price?: number;
+  stop?: number;
+  target?: number;
 }
 
 interface Props extends Draft {
@@ -30,8 +32,9 @@ export function OrderWindow({ trading, decimals, onPlaced, onClose, ...start }: 
   const [kind, setKind] = useState(start.kind);
   const [price, setPrice] = useState(start.price?.toFixed(decimals) ?? "");
   const [size, setSize] = useState(() => recall().size ?? { value: "0.1", unit: "lots" as SizeUnit });
-  const [stop, setStop] = useState({ value: "", unit: "pips" as LevelUnit });
-  const [target, setTarget] = useState({ value: "", unit: "pips" as LevelUnit });
+  const levelOf = (price?: number) => ({ value: price?.toFixed(decimals) ?? "", unit: (price === undefined ? "pips" : "price") as LevelUnit });
+  const [stop, setStop] = useState(() => levelOf(start.stop));
+  const [target, setTarget] = useState(() => levelOf(start.target));
   /** Why placing it failed, for as long as nothing changes. */
   const [failed, setFailed] = useState<string>();
   const [busy, setBusy] = useState(false);

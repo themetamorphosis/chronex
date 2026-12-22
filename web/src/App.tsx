@@ -5,6 +5,7 @@ import type { View } from "./chart/History";
 import { lookOf, type Look, type ThemeName } from "./chart/look";
 import type { ChartType } from "./chart/types";
 import { Drawings } from "./drawings/Drawings";
+import { FavoritesBar } from "./drawings/FavoritesBar";
 import { LeftBar } from "./drawings/LeftBar";
 import { UndoRedo } from "./drawings/UndoRedo";
 import * as format from "./format";
@@ -115,6 +116,8 @@ export function App() {
     goTo(trade.opened - 60);
   };
   const { trading } = replay;
+  /** A tool was chosen, so a click on the chart no longer chooses where the replay starts. */
+  const onTool = () => replay.selecting && replay.stopSelecting();
   const count = trading ? trading.account.positions.length + trading.account.orders.length : 0;
   const listing = trading !== undefined && (panel ?? count > 0);
   const togglePanel = () => {
@@ -204,7 +207,7 @@ export function App() {
           </>
         )}
       </header>
-      <aside className="left bar">{view && <LeftBar drawings={drawings} onTool={() => replay.selecting && replay.stopSelecting()} />}</aside>
+      <aside className="left bar">{view && <LeftBar drawings={drawings} onTool={onTool} />}</aside>
       {view ? (
         <Chart
           ref={chart}
@@ -216,6 +219,7 @@ export function App() {
           onOrder={(draft) => setOrdering((old) => ({ ...draft, clock: view.clock, count: (old?.count ?? 0) + 1 }))}
           drawings={drawings}
         >
+          <FavoritesBar drawings={drawings} onTool={onTool} />
           {replay.open && <ReplayBar replay={replay} tf={view.tf} />}
           {trading && ordering && ordering.clock === view.clock && (
             <OrderWindow
@@ -223,6 +227,8 @@ export function App() {
               side={ordering.side}
               kind={ordering.kind}
               price={ordering.price}
+              stop={ordering.stop}
+              target={ordering.target}
               trading={trading}
               decimals={view.symbol.decimals}
               onPlaced={() => {

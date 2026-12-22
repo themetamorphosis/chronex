@@ -27,6 +27,24 @@ export function clip([a, b]: Line, width: number, height: number, room = 10): Li
   return [at(from), at(to)];
 }
 
+/** The numbers of the points that matter: leaving out the others moves the line no more than `most`. */
+export function simplify(points: Pixel[], most: number): number[] {
+  const keep = new Set([0, points.length - 1]);
+  const parts = [[0, points.length - 1]];
+  for (let part = parts.pop(); part; part = parts.pop()) {
+    const [from, to] = part;
+    let [far, at] = [most, 0];
+    for (let i = from + 1; i < to; i++) {
+      const away = distance(points[i], [points[from], points[to]]);
+      if (away > far) [far, at] = [away, i];
+    }
+    if (!at) continue;
+    keep.add(at);
+    parts.push([from, at], [at, to]);
+  }
+  return [...keep].sort((a, b) => a - b);
+}
+
 /** Which of the eight directions from `from` is nearest: -1, 0 or 1 to the right and down. */
 export function direction(from: Pixel, to: Pixel): [right: number, down: number] {
   const angle = (Math.round(Math.atan2(to.y - from.y, to.x - from.x) / (Math.PI / 4)) * Math.PI) / 4;

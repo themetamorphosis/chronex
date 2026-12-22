@@ -2,10 +2,11 @@ import type { IPrimitivePaneView, ISeriesPrimitive, ISeriesPrimitiveAxisView, Lo
 import { getPlaces } from "../api";
 import type { Drawings } from "./Drawings";
 import { clip, direction, distance } from "./geometry";
-import { inkOf, textOn, type Drawing, type Pixel, type Point, type Style } from "./model";
+import { FONT } from "../chart/look";
+import { inkOf, textOn, type Box, type Drawing, type Handle, type Market, type Note, type Pixel, type Point, type Style, type Tool } from "./model";
 import { PARTS, priceOf, type Part } from "./moment";
 import { Places, type Loaded } from "./places";
-import { toolOf } from "./tools";
+import { styleOf, toolOf } from "./tools";
 
 const BLUE = "#2962ff";
 /** How close the mouse must be, in pixels. */
@@ -21,8 +22,7 @@ const DASHED: Record<Style["dash"], (width: number) => number[]> = {
 };
 
 /** What the chart tells about its candles. */
-export interface Shown extends Loaded {
-  decimals: number;
+export interface Shown extends Loaded, Market {
   background: string;
   /** Whether the candles are averaged. Then what is drawn isn't what really happened. */
   averaged: boolean;
@@ -62,11 +62,14 @@ export class Painter implements ISeriesPrimitive<Time> {
   }
 
   repaint() {
-    this.labels = this.visible().flatMap((drawing) => (toolOf(drawing.tool)?.label ? [this.label(drawing)] : []));
+    this.labels = this.visible().flatMap((drawing) => {
+      const style = styleOf(drawing);
+      return (toolOf(drawing.tool)?.labels?.(drawing.points, style) ?? []).map(({ price, color }) => this.label(price, color ? { ...style, color } : style));
+    });
     this.chart?.requestUpdate();
   }
 
-  private label({ points: [{ price }], style }: Drawing): ISeriesPrimitiveAxisView {
+  private label(price: number, style: Style): ISeriesPrimitiveAxisView {
     const ink = () => inkOf(style, this.shown()?.background ?? "#ffffff");
     return {
       coordinate: () => this.y(price) ?? -100,
@@ -99,6 +102,50 @@ export class Painter implements ISeriesPrimitive<Time> {
     return y === null ? undefined : { x: this.x(this.places.placeOf(time)), y };
   }
 
+  /** Between two candles as well: for what is drawn by hand. */
+  private exactPixelOf({ time, price }: Point): Pixel | undefined {
+    const y = this.y(price);
+    return y === null ? undefined : { x: this.x(this.places.exactPlaceOf(time)), y };
+  }
+
+  exactPointAt({ x, y }: Pixel): Point | undefined {
+    const price = this.chart?.series.coordinateToPrice(y);
+    if (!this.shown() || price === null || price === undefined || price <= 0) return undefined;
+    const first = this.x(0);
+    return { time: this.places.exactTimeAt((x - first) / (this.x(1) - first)), price };
+  }
+
+  /** All points of a tool that is placed with one click. */
+  make(tool: Tool, first: Point): Point[] | undefined {
+    const start = this.pixelOf(first);
+    const shown = this.shown();
+    if (!start || !shown) return undefined;
+    const place = this.places.placeOf(first.time);
+    const at = (right: number, down: number) => ({
+      time: right ? this.places.timeAt(Math.round(place + Math.max(right / (this.x(1) - this.x(0)), 1))) : first.time,
+      price: this.priceAt(start.y + down) ?? first.price,
+    });
+    return tool.make!(first, at, shown.decimals);
+  }
+
+  /** The points of a drawing that is moved by this many candles and pixels. */
+  moved({ tool: name, points }: Drawing, by: number, down: number): Point[] {
+    const tool = toolOf(name);
+    const lower = (point: Point) => {
+      // In pixels, so that it keeps its form on a logarithmic axis.
+      const y = down ? this.y(point.price) : null;
+      if (y === null) return point.price;
+      return (tool?.freehand ? this.chart!.series.coordinateToPrice(y + down) : this.priceAt(y + down)) ?? point.price;
+    };
+    // The distances of a trade are what it is about, so those stay exactly the same.
+    const step = tool?.side && lower(points[0]) - points[0].price;
+    const decimals = this.shown()?.decimals ?? 5;
+    return points.map((point) => ({
+      time: this.places.shift(point.time, by),
+      price: Math.max(step === undefined ? lower(point) : Number((point.price + step).toFixed(decimals)), 10 ** -decimals),
+    }));
+  }
+
   /** The candle at x, also where there are none. */
   placeAt = (x: number) => this.chart?.chart.timeScale().coordinateToLogical(x) ?? undefined;
 
@@ -109,13 +156,13 @@ export class Painter implements ISeriesPrimitive<Time> {
     return Math.max(Number(price.toFixed(decimals)), 10 ** -decimals);
   }
 
-  /** The point under the mouse. `from` holds it at 45 degrees seen from there. */
-  pointAt({ x, y }: Pixel, magnet?: "weak" | "strong", from?: Point): Point | undefined {
+  /** The point under the mouse. `from` holds it at 45 degrees seen from there, or with `square` only on the slanting lines. */
+  pointAt({ x, y }: Pixel, magnet?: "weak" | "strong", from?: Point, square = false): Point | undefined {
     const place = this.placeAt(x);
     if (place === undefined || !this.shown()) return undefined;
     const start = from && this.pixelOf(from);
     if (start) {
-      const [right, down] = direction(start, { x, y });
+      const [right, down] = square ? [x < start.x ? -1 : 1, y < start.y ? -1 : 1] : direction(start, { x, y });
       if (right === 0) return point(from.time, this.priceAt(y));
       const time = this.places.timeAt(place);
       if (down === 0) return { time, price: from.price };
@@ -139,11 +186,20 @@ export class Painter implements ISeriesPrimitive<Time> {
     return found;
   }
 
-  private linesOf(drawing: Drawing) {
-    const points = drawing.points.map((p) => this.pixelOf(p));
-    if (points.includes(undefined)) return undefined;
+  private formOf(drawing: Drawing) {
+    const tool = toolOf(drawing.tool);
+    const points = drawing.points.map((p) => (tool?.freehand ? this.exactPixelOf(p) : this.pixelOf(p)));
+    if (!tool || points.includes(undefined)) return undefined;
     const pixels = points as Pixel[];
-    return { pixels, lines: toolOf(drawing.tool)?.lines(pixels, this.area()) ?? [] };
+    const style = styleOf(drawing);
+    return {
+      tool,
+      style,
+      pixels,
+      lines: (style.width && tool.lines?.(pixels, this.area())) || [],
+      boxes: tool.boxes?.(pixels, style) ?? [],
+      handles: tool.handles?.(pixels) ?? (pixels as Handle[]),
+    };
   }
 
   /** What a click here takes hold of. The front one wins, and the handles of the selected one before all. */
@@ -152,11 +208,16 @@ export class Painter implements ISeriesPrimitive<Time> {
     const { current } = this.drawings;
     const visible = this.visible();
     if (current && visible.includes(current)) {
-      const far = this.linesOf(current)?.pixels.map((p) => Math.hypot(p.x - at.x, p.y - at.y)) ?? [];
+      const form = this.formOf(current);
+      // The ends of what was drawn by hand only show that it is selected.
+      const far = form && !form.tool.freehand ? form.handles.map((p) => Math.hypot(p.x - at.x, p.y - at.y)) : [];
       const nearest = Math.min(...far);
       if (nearest <= HANDLE_REACH) return { drawing: current, handle: far.indexOf(nearest) };
     }
-    const drawing = visible.findLast((d) => this.linesOf(d)?.lines.some((line) => distance(at, line) <= REACH + d.style.width / 2));
+    const drawing = visible.findLast((d) => {
+      const form = this.formOf(d);
+      return form?.lines.some((line) => distance(at, line) <= REACH + form.style.width / 2) || form?.boxes.some((box) => box.fill.opacity > 0 && isIn(at, box));
+    });
     return drawing && { drawing };
   }
 
@@ -173,13 +234,15 @@ export class Painter implements ISeriesPrimitive<Time> {
         target.useMediaCoordinateSpace(({ context, mediaSize: { width, height } }) => {
           const background = this.shown()?.background ?? "#ffffff";
           for (const drawing of this.visible()) {
-            const { id, style } = drawing;
-            const found = this.linesOf(drawing);
+            const { id } = drawing;
+            const found = this.formOf(drawing);
             if (!found) continue;
+            const { style } = found;
             context.strokeStyle = inkOf(style, background);
             context.lineWidth = style.width;
             context.setLineDash(DASHED[style.dash](style.width));
-            for (const [from, to] of found.lines) {
+            if (found.tool.freehand) this.stroke(context, found.lines, width, height);
+            else for (const [from, to] of found.lines) {
               const start = sharp(from, style.width);
               const part = clip([start, sharp(to, style.width)], width, height);
               if (!part) continue;
@@ -191,7 +254,9 @@ export class Painter implements ISeriesPrimitive<Time> {
               context.stroke();
             }
             context.setLineDash([]);
-            if (id === this.drawings.selected || id === this.drawings.draft?.id) found.pixels.forEach((p) => this.handle(context, p, background));
+            if (id !== this.drawings.selected && id !== this.drawings.draft?.id) continue;
+            found.handles.forEach((p) => this.handle(context, p, background));
+            found.tool.notes?.(found.pixels, { points: drawing.points, style }, this.shown()!).forEach((note) => write(context, note));
           }
           const hover = this.drawings.tool && !this.drawings.draft && this.hover && this.pixelOf(this.hover);
           if (hover) this.handle(context, hover, background);
@@ -199,10 +264,47 @@ export class Painter implements ISeriesPrimitive<Time> {
     }),
   };
 
-  private handle(context: CanvasRenderingContext2D, at: Pixel, background: string) {
+  /** Behind the candles, as in the user's setup. */
+  private readonly back: IPrimitivePaneView = {
+    zOrder: () => "bottom",
+    renderer: () => ({
+      draw: (target) =>
+        target.useMediaCoordinateSpace(({ context, mediaSize: { width, height } }) => {
+          for (const drawing of this.visible())
+            for (const { from, to, fill } of this.formOf(drawing)?.boxes ?? []) {
+              const [left, right] = [from.x, to.x].sort((a, b) => a - b).map((x) => Math.round(Math.min(Math.max(x, 0), width)));
+              const [top, bottom] = [from.y, to.y].sort((a, b) => a - b).map((y) => Math.round(Math.min(Math.max(y, 0), height)));
+              context.globalAlpha = fill.opacity / 100;
+              context.fillStyle = fill.color;
+              context.fillRect(left, top, right - left, bottom - top);
+            }
+          context.globalAlpha = 1;
+        }),
+    }),
+  };
+
+  /** One line through all of them, so that the corners are round and there are no gaps. */
+  private stroke(context: CanvasRenderingContext2D, lines: [Pixel, Pixel][], width: number, height: number) {
+    context.lineDashOffset = 0;
+    context.lineJoin = "round";
+    context.beginPath();
+    let end: Pixel | undefined;
+    for (const line of lines) {
+      const part = clip(line, width, height);
+      if (!part) continue;
+      if (!end || end.x !== part[0].x || end.y !== part[0].y) context.moveTo(part[0].x, part[0].y);
+      context.lineTo(part[1].x, part[1].y);
+      end = part[1];
+    }
+    context.stroke();
+    context.lineJoin = "miter";
+  }
+
+  private handle(context: CanvasRenderingContext2D, at: Handle, background: string) {
     const { x, y } = sharp(at, 1);
     context.beginPath();
-    context.arc(x, y, HANDLE, 0, 2 * Math.PI);
+    if (at.square) context.roundRect(x - HANDLE, y - HANDLE, 2 * HANDLE, 2 * HANDLE, 3);
+    else context.arc(x, y, HANDLE, 0, 2 * Math.PI);
     context.fillStyle = background;
     context.fill();
     context.strokeStyle = BLUE;
@@ -210,9 +312,29 @@ export class Painter implements ISeriesPrimitive<Time> {
     context.stroke();
   }
 
-  private readonly views = [this.view];
+  private readonly views = [this.back, this.view];
   paneViews = () => this.views;
   priceAxisViews = () => this.labels;
+}
+
+const isIn = ({ x, y }: Pixel, { from, to }: Box) =>
+  x >= Math.min(from.x, to.x) && x <= Math.max(from.x, to.x) && y >= Math.min(from.y, to.y) && y <= Math.max(from.y, to.y);
+
+const LINE = 12;
+/** A text on a small plate. */
+function write(context: CanvasRenderingContext2D, { at, above, lines, color }: Note) {
+  context.font = `12px ${FONT}`;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  const width = Math.ceil(Math.max(...lines.map((line) => context.measureText(line).width))) + 8;
+  const height = lines.length * LINE + 8;
+  const [left, top] = [Math.round(at.x - width / 2), Math.round(above ? at.y - height : at.y)];
+  context.beginPath();
+  context.roundRect(left, top, width, height, 4);
+  context.fillStyle = color;
+  context.fill();
+  context.fillStyle = textOn(color);
+  lines.forEach((line, i) => context.fillText(line, left + width / 2, top + 4 + LINE * (i + 0.5) + 0.5));
 }
 
 const rank = (part: Part) => (part === "high" || part === "low" ? 0 : 1);

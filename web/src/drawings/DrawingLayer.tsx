@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import type { SymbolInfo } from "../api";
+import type { Side, SymbolInfo } from "../api";
 import type { Prices } from "../chart/Prices";
 import { useDismiss } from "../toolbar/useDismiss";
 import { isTyping } from "../toolbar/useKeys";
@@ -22,10 +22,12 @@ interface Props {
   zone: string;
   /** Whether a click means something else right now. */
   resting: boolean;
+  /** Opens the order window with the prices of a drawn position. Only while replaying. */
+  onPosition?: (side: Side, prices: { entry: number; target: number; stop: number }) => void;
 }
 
 /** Connects the drawings with the chart, the mouse and the keyboard. */
-export function DrawingLayer({ drawings, prices, box, symbol, zone, resting }: Props) {
+export function DrawingLayer({ drawings, prices, box, symbol, zone, resting, onPosition }: Props) {
   useDrawings(drawings);
   const painter = useRef<Painter>(null);
   const hand = useRef<Hand>(null);
@@ -76,19 +78,12 @@ export function DrawingLayer({ drawings, prices, box, symbol, zone, resting }: P
 
   const { current, draft, problem } = drawings;
   const asked = menu && current?.id === menu.id ? current : undefined;
-  const copy = ({ id, points }: Drawing) => {
-    const draws = painter.current!;
-    const lower = points.map((point) => {
-      const y = draws.pixelOf(point)?.y;
-      return { ...point, price: (y === undefined ? undefined : draws.priceAt(y + COPY)) ?? point.price };
-    });
-    drawings.copy(id, lower);
-  };
+  const copy = (drawing: Drawing) => drawings.copy(drawing.id, painter.current!.moved(drawing, 0, COPY));
 
   return (
     <>
       {current && !draft && (
-        <StyleBar key={current.id} drawings={drawings} drawing={current} background={prices.shown()?.background ?? "#ffffff"} decimals={symbol.decimals} zone={zone} />
+        <StyleBar key={current.id} drawings={drawings} drawing={current} background={prices.shown()?.background ?? "#ffffff"} decimals={symbol.decimals} zone={zone} onPosition={onPosition} />
       )}
       {menu && asked && (
         <DrawingMenu

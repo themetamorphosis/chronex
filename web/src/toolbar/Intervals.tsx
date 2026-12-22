@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { byLength, GROUPS, HELP, isDated, label, parse } from "../intervals";
+import { Star } from "./Star";
 import { useDismiss } from "./useDismiss";
 
 interface Props {
@@ -83,16 +84,7 @@ function IntervalMenu({ current, favorites, onPick, onFavorites }: Props) {
                 <button className={tf === current ? "pick active" : "pick"} onClick={() => onPick(tf)}>
                   {label(tf)}
                 </button>
-                <button
-                  className="star"
-                  aria-pressed={favorites.includes(tf)}
-                  title={favorites.includes(tf) ? "Remove from favorites" : "Add to favorites"}
-                  onClick={() => toggle(tf)}
-                >
-                  <svg width="10" height="10" viewBox="0 0 12 12" stroke="currentColor" strokeLinejoin="round">
-                    <path d="M6 1l1.5 3.2 3.5.4-2.6 2.4.7 3.5L6 8.8l-3.1 1.7.7-3.5L1 4.6l3.5-.4z" />
-                  </svg>
-                </button>
+                <Star on={favorites.includes(tf)} onClick={() => toggle(tf)} />
               </div>
             ))}
           </div>

@@ -4,7 +4,7 @@ import { DrawingLayer } from "../drawings/DrawingLayer";
 import type { Drawings } from "../drawings/Drawings";
 import * as format from "../format";
 import { recall, remember, type Axis } from "../memory";
-import type { Move } from "../api";
+import type { Move, Side } from "../api";
 import type { Clock } from "../replay/Clock";
 import type { Trading } from "../replay/useReplay";
 import { useKeys } from "../toolbar/useKeys";
@@ -165,6 +165,13 @@ export function Chart({ view, appearance, selecting, onStart, trading, onOrder, 
       () => onOrder({ side, kind, price }),
     ]);
 
+  const placePosition = (side: Side, { entry, target, stop }: { entry: number; target: number; stop: number }) => {
+    const { bid, ask } = trading!.quotes;
+    // At exactly the current price no order can wait.
+    const kind = fitting(entry, bid, ask).find((order) => order.side === side)?.kind ?? "market";
+    onOrder({ side, kind, price: entry, target, stop });
+  };
+
   return (
     <main ref={main} className="chart" style={{ background: appearance.look.background }}>
       <div
@@ -187,7 +194,7 @@ export function Chart({ view, appearance, selecting, onStart, trading, onOrder, 
       />
       {pointed && <Legend {...pointed} />}
       {pointed && (
-        <DrawingLayer drawings={drawings} prices={drawn.current!} box={box} symbol={pointed.symbol} zone={appearance.zone} resting={selecting} />
+        <DrawingLayer drawings={drawings} prices={drawn.current!} box={box} symbol={pointed.symbol} zone={appearance.zone} resting={selecting} onPosition={trading && placePosition} />
       )}
       {pointed && trading && (
         <>

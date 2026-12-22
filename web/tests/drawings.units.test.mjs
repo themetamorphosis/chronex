@@ -8,7 +8,7 @@ const { Places } = await source("drawings/places.ts");
 const { Book } = await source("drawings/Book.ts");
 const { clip, direction, distance } = await source("drawings/geometry.ts");
 const { within } = await source("drawings/moment.ts");
-const { optionsOf } = await source("drawings/options.ts");
+const { FAVORITES, optionsOf } = await source("drawings/options.ts");
 const { inkOf, STANDARD } = await source("drawings/model.ts");
 
 const at = (text) => Date.parse(text) / 1000;
@@ -222,7 +222,7 @@ test("the minute of a high or low, damaged options, and a color for each backgro
   const minutes = [[60, 2, 5, 1, 3], [120, 3, 6, 2, 4], [180, 4, 6, 1, 5]];
   assert.deepEqual(["open", "high", "low", "close"].map((part) => within(minutes, part, { high: 6, low: 1 }[part])[0]), [60, 120, 60, 180]);
   assert.equal(within(minutes, "high", 7), undefined);
-  const standard = { magnet: true, strength: "weak", keep: false, lockAll: false, hideAll: false, styles: {} };
+  const standard = { magnet: true, strength: "weak", keep: false, lockAll: false, hideAll: false, styles: {}, favorites: FAVORITES, bar: true, barAt: undefined };
   assert.deepEqual(optionsOf(undefined), standard);
   const damaged = { magnet: 0, strength: "huge", keep: "yes", styles: { "trend-line": { color: "red", width: 1, dash: "solid" }, nothing: STANDARD } };
   assert.deepEqual(optionsOf(damaged), standard);

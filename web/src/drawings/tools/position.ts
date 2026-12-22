@@ -1,0 +1,142 @@
+import type { Drawing, Market, Point, Tool } from "../model";
+
+/** How large a new one is, in pixels: its width, and from the entry to each side. */
+const WIDTH = 140;
+const HEIGHT = 80;
+/** From a box to the text beside it. */
+const ROOM = 14;
+/** Of the entry on the price axis (measured in the user's screenshot, corrected like SPEC.md 1.1). */
+const ENTRY = "#dbdbdb";
+
+/** The points: the entry at the left edge, the target, the stop loss, and the right edge. */
+const [LEFT, TARGET, STOP, RIGHT] = [0, 1, 2, 3];
+
+/** What it would bring. The account is in dollars, as both symbols are. */
+export function figures({ points, style }: Pick<Drawing, "points" | "style">) {
+  const [entry, target, stop] = points.map((p) => p.price);
+  const [reward, loss] = [Math.abs(target - entry), Math.abs(stop - entry)];
+  const account = style.account!;
+  const units = (account * style.risk!) / 100 / loss;
+  return { reward, loss, units, ratio: reward / loss, atTarget: account + units * reward, atStop: account - units * loss };
+}
+
+/**
+ * How far the price is from the entry, or was when it touched the stop loss or target. Undefined if the candles for
+ * that aren't loaded. This only describes the drawing: real trades are worked out by the server.
+ */
+export function result(points: readonly Point[], long: boolean, { candles, newest }: Market) {
+  const [entry, target, stop] = points.map((p) => p.price);
+  const last = candles[candles.length - 1];
+  if (last[0] !== newest || candles[0][0] > points[LEFT].time) return undefined;
+  const sign = long ? 1 : -1;
+  // The candle with the entry in it is the last one that starts before.
+  const first = candles.findLastIndex(([time]) => time <= points[LEFT].time);
+  let entered = false;
+  for (let i = first; i < candles.length && (entered || candles[i][0] <= points[RIGHT].time); i++) {
+    const [, , high, low] = candles[i];
+    if (!entered) {
+      // What came first inside this candle isn't known, so the outcome is looked for from the next one on.
+      entered = low <= entry && high >= entry;
+      continue;
+    }
+    // Both in one candle: the stop loss counts, as everywhere (SPEC.md 5.1).
+    if (long ? low <= stop : high >= stop) return { closed: true, difference: (stop - entry) * sign };
+    if (long ? high >= target : low <= target) return { closed: true, difference: (target - entry) * sign };
+  }
+  return { closed: false, difference: (last[4] - entry) * sign };
+}
+
+/** 1979.78 and 750, as TradingView writes them. */
+const plain = (value: number, most: number) => value.toLocaleString("en-US", { maximumFractionDigits: most, useGrouping: false }).replace("-", "\u2212");
+
+function position(long: boolean): Tool {
+  const name = long ? "Long position" : "Short position";
+  const sign = long ? 1 : -1;
+  /** At least one step on the right side of the entry. */
+  const beyond = (entry: number, price: number, side: number, decimals: number) =>
+    Number((side > 0 ? Math.max(price, entry + 10 ** -decimals) : Math.min(price, entry - 10 ** -decimals)).toFixed(decimals));
+
+  return {
+    name: long ? "long-position" : "short-position",
+    title: name,
+    icon: long
+      ? "M9.5 6.5H24M6.5 17H24M9.5 22H24M9.5 6.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M9.5 22a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M14 9.5v5h3"
+      : "M9.5 6.5H24M6.5 11H24M9.5 22H24M9.5 6.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M9.5 22a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M17 14.5c-.6-.9-3.2-.8-3.2.6 0 1.6 3.4.8 3.4 2.5 0 1.5-2.9 1.6-3.6.5",
+    points: 1,
+    // The user's own colors (measured, corrected like SPEC.md 1.1).
+    style: { fill: { color: "#ffffff", opacity: 100 }, stop: { color: "#808080", opacity: 20 }, account: 10_000, risk: 1 },
+    side: long ? "buy" : "sell",
+    make: (first, at, decimals) => {
+      const [up, down, right] = [at(0, -HEIGHT).price, at(0, HEIGHT).price, at(WIDTH, 0).time];
+      // On an axis that is upside down, up is a lower price.
+      const [high, low] = [Math.max(up, down), Math.min(up, down)];
+      const { time, price } = first;
+      return [
+        first,
+        { time, price: beyond(price, long ? high : low, sign, decimals) },
+        { time, price: beyond(price, long ? low : high, -sign, decimals) },
+        { time: right, price },
+      ];
+    },
+    labels: (points, style) => [
+      { price: points[STOP].price, color: style.stop!.color },
+      { price: points[LEFT].price, color: ENTRY },
+      { price: points[TARGET].price, color: style.fill!.color },
+    ],
+    boxes: ([left, target, stop, right], style) => [
+      { from: left, to: { x: right.x, y: target.y }, fill: style.fill! },
+      { from: left, to: { x: right.x, y: stop.y }, fill: style.stop! },
+    ],
+    notes: ([left, target, stop, right], { points, style }, market) => {
+      const { decimals } = market;
+      const { reward, loss, units, ratio, atTarget, atStop } = figures({ points, style });
+      const now = result(points, long, market);
+      const side = (name: string, by: number, amount: number) =>
+        `${name}: ${by.toFixed(decimals)} (${((by / points[LEFT].price) * 100).toFixed(3)}%) ${(by * 10 ** (decimals - 1)).toFixed(1)}, Amount: ${plain(amount, 2)}`;
+      const pnl = now && `${now.closed ? "Closed" : "Open"} PnL: ${now.difference < 0 ? "\u2212" : ""}${Math.abs(now.difference).toFixed(decimals)}, `;
+      const x = (left.x + right.x) / 2;
+      const up = target.y < left.y;
+      const beside = (y: number, above: boolean) => ({ at: { x, y: y + (above ? -ROOM : ROOM) }, above });
+      return [
+        { ...beside(target.y, up), lines: [side("Target", reward, atTarget)], color: style.fill!.color },
+        {
+          ...beside(left.y, up),
+          lines: [`${pnl ?? ""}Qty: ${plain(units, units < 1000 ? 2 : 0)}`, `Risk/reward ratio: ${plain(ratio, 2)}`],
+          color: (now && now.difference >= 0 ? style.fill! : style.stop!).color,
+        },
+        { ...beside(stop.y, !up), lines: [side("Stop", loss, atStop)], color: style.stop!.color },
+      ];
+    },
+    handles: ([left, target, stop, right]) => [
+      left,
+      { x: left.x, y: target.y, square: true },
+      { x: left.x, y: stop.y, square: true },
+      { x: right.x, y: left.y, square: true },
+    ],
+    drag: (points, handle, to, decimals) => {
+      const [left, target, stop, right] = points;
+      const moved = [...points];
+      if (handle === TARGET) moved[TARGET] = { ...target, price: beyond(left.price, to.price, sign, decimals) };
+      if (handle === STOP) moved[STOP] = { ...stop, price: beyond(left.price, to.price, -sign, decimals) };
+      if (handle === RIGHT && to.time > left.time) moved[RIGHT] = { ...right, time: to.time };
+      if (handle === LEFT) {
+        const time = to.time < right.time ? to.time : left.time;
+        const price = beyond(stop.price, beyond(target.price, to.price, -sign, decimals), sign, decimals);
+        moved[LEFT] = time === to.time && price === to.price ? to : { time, price };
+        moved[TARGET] = { ...target, time };
+        moved[STOP] = { ...stop, time };
+        moved[RIGHT] = { ...right, price };
+      }
+      return moved;
+    },
+    rows: [{ name: "Entry", price: true, time: true }, { name: "Target", price: true }, { name: "Stop loss", price: true }, { name: "Right edge", time: true }],
+    refuse: ([left, target, stop, right]) => {
+      if ((target.price - left.price) * sign <= 0 || (stop.price - left.price) * sign >= 0)
+        return long ? "The target must be above the entry and the stop loss below it." : "The target must be below the entry and the stop loss above it.";
+      return right.time <= left.time ? "The right edge must be later than the entry." : undefined;
+    },
+  };
+}
+
+export const longPosition = position(true);
+export const shortPosition = position(false);

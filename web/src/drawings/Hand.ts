@@ -1,4 +1,5 @@
 import type { Drawings } from "./Drawings";
+import { simplify } from "./geometry";
 import type { Pixel, Point } from "./model";
 import { momentOf } from "./moment";
 import type { Painter } from "./Painter";
@@ -6,6 +7,10 @@ import { toolOf } from "./tools";
 
 /** Moving less than this while the button is down is still a click. */
 const STILL = 4;
+/** Drawing by hand: how far apart points are at least, how much leaving some out may show, and how many there can be. */
+const APART = 2;
+const ROUGH = 0.6;
+const MOST_POINTS = 9000;
 
 /** What the mouse is doing with its button down. */
 interface Grip {
@@ -64,9 +69,9 @@ export class Hand {
   }
 
   /** Control turns the magnet on or off for a moment, Shift holds the line at 45 degrees. */
-  private point(at: Pixel, from?: Point) {
+  private point(at: Pixel, from?: Point, square?: boolean) {
     const { magnet, strength } = this.drawings.options;
-    return this.painter.pointAt(at, magnet !== this.keys.ctrlKey ? strength : undefined, this.keys.shiftKey ? from : undefined);
+    return this.painter.pointAt(at, magnet !== this.keys.ctrlKey ? strength : undefined, this.keys.shiftKey ? from : undefined, square);
   }
 
   private press = (e: MouseEvent) => {
@@ -96,18 +101,12 @@ export class Hand {
     const place = this.painter.placeAt(at.x) ?? 0;
     const move = (to: Pixel) => {
       if (handle !== undefined) {
-        const moved = this.point(to, points[handle ? handle - 1 : 1]);
-        return moved && put(points.map((p, i) => (i === handle ? moved : p)));
+        const { drag, across } = toolOf(drawing.tool)!;
+        const moved = this.point(to, drag ? across?.(points, handle) : points[handle ? handle - 1 : 1], drag !== undefined);
+        if (!moved) return;
+        return put(drag ? drag(points, handle, moved, this.painter.shown()!.decimals) : points.map((p, i) => (i === handle ? moved : p)));
       }
-      const by = (this.painter.placeAt(to.x) ?? place) - place;
-      // In pixels, so that it keeps its form on a logarithmic axis.
-      const down = to.y - at.y;
-      const moved = points.map((p) => {
-        const y = this.painter.pixelOf(p)?.y;
-        const price = down && y !== undefined ? this.painter.priceAt(y + down) : undefined;
-        return { time: this.painter.places.shift(p.time, by), price: price ?? p.price };
-      });
-      put(moved);
+      put(this.painter.moved(drawing, (this.painter.placeAt(to.x) ?? place) - place, to.y - at.y));
     };
     this.grip = { ...still, move, drop: () => this.finish() };
   };
@@ -123,12 +122,15 @@ export class Hand {
   private place(at: Pixel) {
     const { drawings } = this;
     const tool = toolOf(drawings.tool!)!;
+    if (tool.freehand) return this.scribble(at, tool.name);
     const last = tool.points - 1;
     if (!drawings.draft) {
       const point = this.point(at);
       if (!point) return;
       this.placing = 0;
-      drawings.sketch(drawings.start(tool.name, Array(tool.points).fill(point)));
+      const points = tool.make ? this.painter.make(tool, point) : Array(tool.points).fill(point);
+      if (!points) return;
+      drawings.sketch(drawings.start(tool.name, points));
     } else {
       this.follow(at);
     }
@@ -152,9 +154,39 @@ export class Hand {
     this.grip = grip;
   }
 
+  /** With the button down, until it's let go. */
+  private scribble(at: Pixel, tool: string) {
+    const { drawings, painter } = this;
+    const first = painter.exactPointAt(at);
+    if (!first) return;
+    const [pixels, points] = [[at], [first]];
+    this.grip = {
+      from: at,
+      moved: false,
+      move: (to) => {
+        const last = pixels[pixels.length - 1];
+        const point = Math.hypot(to.x - last.x, to.y - last.y) >= APART && points.length < MOST_POINTS && painter.exactPointAt(to);
+        if (!point) return;
+        pixels.push(to);
+        points.push(point);
+        drawings.sketch(drawings.draft ? { ...drawings.draft, points: [...points] } : drawings.start(tool, [...points]));
+      },
+      drop: () => {
+        if (!drawings.draft) return;
+        drawings.sketch({ ...drawings.draft, points: simplify(pixels, ROUGH).map((i) => points[i]) });
+        this.finish();
+      },
+    };
+  }
+
   private follow(at: Pixel) {
     const { draft } = this.drawings;
-    const point = draft && this.point(at, draft.points[this.placing - 1]);
+    const tool = draft && toolOf(draft.tool)!;
+    const point = draft && this.point(at, draft.points[this.placing - 1], tool!.across !== undefined);
+    if (point && tool!.make) {
+      const points = this.painter.make(tool!, point);
+      return points && this.drawings.sketch({ ...draft, points });
+    }
     // What comes after it isn't placed yet.
     if (point) this.drawings.sketch({ ...draft, points: draft.points.map((p, i) => (i >= this.placing ? point : p)) });
   }
