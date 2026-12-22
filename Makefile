@@ -95,3 +95,10 @@ verify replay-speed: fibonacci
 fibonacci: build
 	node web/tests/fibonacci.units.test.mjs
 	node web/tests/fibonacci.test.mjs
+
+# Step 14, group 4: channel, shapes, path and highlighter.
+.PHONY: shapes
+verify replay-speed: shapes
+shapes: build
+	node web/tests/shapes.units.test.mjs
+	node web/tests/shapes.test.mjs

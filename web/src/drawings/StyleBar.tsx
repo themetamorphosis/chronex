@@ -19,7 +19,7 @@ const WORDS_ICON = "M7 9.5v-3h14v3M14 6.5v15M11 21.5h6";
 const DASH_LINES: Record<Dash, string | undefined> = { solid: undefined, dashed: "5 3", dotted: "1.5 2.5" };
 
 const Line = ({ width = 1, dash = "solid" }: { width?: number; dash?: Dash }) => (
-  <svg width="28" height="28" viewBox="0 0 28 28" stroke="currentColor" strokeWidth={width} strokeDasharray={DASH_LINES[dash]}>
+  <svg width="28" height="28" viewBox="0 0 28 28" stroke="currentColor" strokeWidth={Math.min(width, 14)} strokeDasharray={DASH_LINES[dash]}>
     <path d="M4 14h20" />
   </svg>
 );
@@ -177,7 +177,7 @@ export function StyleBar({ drawings, drawing, background, decimals, zone, onPosi
         <Popup title={style.fill ? "Border" : "Thickness"} kind="menu" face={<Line width={style.width || 1} dash={style.width ? "solid" : "dotted"} />}>
           {(close) => (
             <div className="menu" role="menu" aria-label="Thickness">
-              {(style.fill ? [0, ...WIDTHS] : WIDTHS).map((width) => (
+              {(style.fill ? [0, ...WIDTHS] : (tool.widths ?? WIDTHS)).map((width) => (
                 <button
                   key={width}
                   role="menuitemradio"
@@ -193,7 +193,7 @@ export function StyleBar({ drawings, drawing, background, decimals, zone, onPosi
           )}
         </Popup>
       )}
-      {tool.lines && style.width > 0 && (
+      {tool.lines && style.width > 0 && !tool.widths && (
         <Popup title="Line style" kind="menu" face={<Line dash={style.dash} />}>
           {(close) => (
             <div className="menu" role="menu" aria-label="Line style">

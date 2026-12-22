@@ -9,6 +9,8 @@ export interface Point {
 export const DASHES = ["solid", "dashed", "dotted"] as const;
 export type Dash = (typeof DASHES)[number];
 export const WIDTHS = [1, 2, 3, 4];
+/** Of a highlighter. */
+const WIDE = [10, 20, 30, 40];
 
 /** The inside of a box. */
 export interface Fill {
@@ -92,11 +94,18 @@ export interface Label {
   plate?: boolean;
 }
 
+/** The inside of any other shape. */
+export interface Area {
+  points: Pixel[];
+  fill: Fill;
+}
+
 /** What a tool draws that needs more than its points on the screen. */
 export interface Shapes {
   /** Each with its own color. */
   lines?: [from: Pixel, to: Pixel, color?: string, dash?: Dash][];
   boxes?: Box[];
+  areas?: Area[];
   texts?: Label[];
   pin?: { at: Pixel; color: string };
 }
@@ -140,6 +149,14 @@ export interface Tool {
   style?: Partial<Style>;
   /** Drawn by moving with the button down. Its points also have a place inside their candle. */
   freehand?: boolean;
+  /** Takes points until the last one is clicked again. `points` is how many it needs. */
+  open?: boolean;
+  /** Its lines follow each other, and are drawn in one stroke. */
+  joined?: boolean;
+  /** Where the thicknesses aren't `WIDTHS`. */
+  widths?: number[];
+  /** How little of what is behind it its lines hide, from 0 to 1. */
+  alpha?: number;
   /** Which way a trade goes that could be made of it. */
   side?: "buy" | "sell";
   /** All points from the only one that is placed. `at` gives a point some pixels to the right of it and below it. */
@@ -195,7 +212,7 @@ export const isLevels = (levels: unknown) =>
   levels.every((it: Partial<Level>) => typeof it?.value === "number" && Math.abs(it.value) <= 100 && isColor(it.color) && it.color !== "auto" && typeof it.on === "boolean");
 export const isStyle = (style: Partial<Style> | undefined): style is Style =>
   isColor(style?.color) &&
-  (WIDTHS.includes(style!.width!) || (style!.width === 0 && style!.fill !== undefined)) &&
+  (WIDTHS.includes(style!.width!) || WIDE.includes(style!.width!) || (style!.width === 0 && style!.fill !== undefined)) &&
   DASHES.includes(style!.dash!) &&
   isFill(style!.fill) &&
   isFill(style!.stop) &&

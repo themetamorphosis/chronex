@@ -1,6 +1,11 @@
 import { STANDARD, type Drawing, type Style, type Tool } from "../model";
 import { arrow } from "./arrow";
 import { brush } from "./brush";
+import { parallelChannel } from "./channel";
+import { ellipse } from "./ellipse";
+import { highlighter } from "./highlighter";
+import { path } from "./path";
+import { triangle } from "./triangle";
 import { crossLine } from "./crossLine";
 import { extendedLine } from "./extendedLine";
 import { horizontalLine } from "./horizontalLine";
@@ -16,10 +21,10 @@ import { verticalLine } from "./verticalLine";
 
 /** In groups, as the left bar shows them. */
 export const GROUPS: { title: string; tools: Tool[] }[] = [
-  { title: "Trend lines", tools: [trendLine, ray, infoLine, extendedLine, arrow, horizontalLine, horizontalRay, verticalLine, crossLine] },
+  { title: "Trend lines", tools: [trendLine, ray, infoLine, extendedLine, arrow, horizontalLine, horizontalRay, verticalLine, crossLine, parallelChannel] },
   { title: "Fibonacci", tools: [fibRetracement, fibExtension] },
   { title: "Positions", tools: [longPosition, shortPosition] },
-  { title: "Brush and shapes", tools: [brush, rectangle] },
+  { title: "Brush and shapes", tools: [brush, highlighter, rectangle, ellipse, triangle, path] },
   { title: "Text and notes", tools: [textTool, noteTool] },
 ];
 
