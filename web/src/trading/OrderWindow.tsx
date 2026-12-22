@@ -4,6 +4,8 @@ import * as format from "../format";
 import { recall, remember, SIZE_UNITS, type SizeUnit } from "../memory";
 import type { Trading } from "../replay/useReplay";
 import { usePreview } from "./usePreview";
+import { Icon } from "../Icon";
+import * as icons from "../icons";
 
 /** What the window starts with. */
 export interface Draft {
@@ -108,9 +110,7 @@ export function OrderWindow({ trading, decimals, onPlaced, onClose, ...start }: 
       <header>
         <h2>Order</h2>
         <button type="button" className="tool" title="Close order window" onClick={onClose}>
-          <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.2">
-            <path d="M8.5 8.5l11 11M19.5 8.5l-11 11" />
-          </svg>
+          <Icon path={icons.CLOSE} />
         </button>
       </header>
       <div className="sides">

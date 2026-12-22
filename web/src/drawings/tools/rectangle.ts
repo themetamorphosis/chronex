@@ -1,4 +1,5 @@
 import type { Point, Tool } from "../model";
+import { RECTANGLE } from "../../icons";
 
 /** For each handle the point it takes its time from and the one it takes its price from. The last four are edges. */
 const HANDLES: [time?: number, price?: number][] = [[0, 0], [1, 1], [1, 0], [0, 1], [0], [1], [undefined, 0], [undefined, 1]];
@@ -7,7 +8,7 @@ export const rectangle: Tool = {
   name: "rectangle",
   title: "Rectangle",
   key: "Alt+Shift+R",
-  icon: "M9 7h10M9 21h10M7.5 8.5v11M20.5 8.5v11M9 7a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M22 7a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M9 21a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M22 21a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0",
+  icon: RECTANGLE,
   points: 2,
   // On the chart's own background that is #e0e8f4 (SPEC.md 1.1), and it fits other backgrounds too.
   style: { width: 0, fill: { color: "#90b8f4", opacity: 20 } },

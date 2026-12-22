@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { Side, SymbolInfo } from "../api";
 import type { Prices } from "../chart/Prices";
-import { useDismiss } from "../toolbar/useDismiss";
+import { ContextMenu } from "../toolbar/ContextMenu";
 import { isTyping } from "../toolbar/useKeys";
 import { useDrawings, type Drawings } from "./Drawings";
 import { Hand } from "./Hand";
@@ -95,40 +95,20 @@ export function DrawingLayer({ drawings, prices, box, symbol, zone, resting, onZ
         <StyleBar key={current.id} drawings={drawings} drawing={current} background={prices.shown()?.background ?? "#ffffff"} decimals={symbol.decimals} zone={zone} onPosition={onPosition} />
       )}
       {menu && asked && (
-        <DrawingMenu
-          at={menu}
-          up={menu.y > box.current!.clientHeight / 2}
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
           onClose={() => setMenu(undefined)}
-          items={[
-            ["Copy", () => copy(asked)],
-            ["Bring to front", () => drawings.bringToFront(asked.id)],
-            ["Save as default", () => drawings.saveAsDefault(asked)],
+          groups={[
+            [
+              { title: "Copy", choose: () => copy(asked) },
+              { title: "Bring to front", choose: () => drawings.bringToFront(asked.id) },
+              { title: "Save as default", choose: () => drawings.saveAsDefault(asked) },
+            ],
           ]}
         />
       )}
       {problem && <p className="drawing-problem">{problem}</p>}
     </>
-  );
-}
-
-interface MenuProps {
-  at: Pixel;
-  /** Opens upwards, for the lower half of the chart. */
-  up: boolean;
-  items: [title: string, choose: () => void][];
-  onClose: () => void;
-}
-
-function DrawingMenu({ at, up, items, onClose }: MenuProps) {
-  const box = useRef<HTMLDivElement>(null);
-  useDismiss(box, true, onClose);
-  return (
-    <div ref={box} className="menu candle-menu" role="menu" style={{ left: at.x, top: at.y, transform: up ? "translateY(-100%)" : undefined }}>
-      {items.map(([title, choose]) => (
-        <button key={title} role="menuitem" onClick={() => (onClose(), choose())}>
-          {title}
-        </button>
-      ))}
-    </div>
   );
 }

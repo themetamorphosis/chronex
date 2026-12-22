@@ -1,4 +1,5 @@
 import type { Pixel, Tool } from "../model";
+import { ELLIPSE } from "../../icons";
 
 const PARTS = 120;
 
@@ -20,7 +21,7 @@ export function ellipseOf([a, b, c]: Pixel[]) {
 export const ellipse: Tool = {
   name: "ellipse",
   title: "Ellipse",
-  icon: "M23 14c0 4-4 7-9 7s-9-3-9-7 4-7 9-7 9 3 9 7z",
+  icon: ELLIPSE,
   points: 3,
   style: { fill: { color: "#90b8f4", opacity: 20 } },
   joined: true,

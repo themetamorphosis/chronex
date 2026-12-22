@@ -1,4 +1,5 @@
 import type { Level, Shapes, Tool } from "../model";
+import { FIB_EXTENSION, FIB_RETRACEMENT } from "../../icons";
 
 /** As TradingView starts them. The hidden ones are there to be switched on. */
 const level = (value: number, color: string, on = true): Level => ({ value, color, on });
@@ -63,12 +64,12 @@ export const fibRetracement = fibonacci(
   "fib-retracement",
   "Fib retracement",
   2,
-  "M4.5 6.5h19M4.5 11.5h19M4.5 16.5h19M9.5 22h14M9.5 22a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0",
+  FIB_RETRACEMENT,
   "Alt+F",
 );
 export const fibExtension = fibonacci(
   "fib-extension",
   "Trend-based fib extension",
   3,
-  "M4.5 6.5h19M4.5 11h19M5 23l6-7.5 4 4.5 8-5M6 23a1 1 0 1 1-2 0 1 1 0 0 1 2 0M12 15.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0M16 20a1 1 0 1 1-2 0 1 1 0 0 1 2 0",
+  FIB_EXTENSION,
 );

@@ -3,6 +3,8 @@ import { crosshairTime } from "../format";
 import { useDismiss } from "../toolbar/useDismiss";
 import { shifted } from "../zones";
 import type { Replay } from "./useReplay";
+import { Icon } from "../Icon";
+import * as icons from "../icons";
 
 /** In the top bar. With an earlier session of this symbol it asks whether to go on with that one. */
 export function ReplayButton({ replay, zone }: { replay: Replay; zone: string }) {
@@ -12,9 +14,7 @@ export function ReplayButton({ replay, zone }: { replay: Replay; zone: string })
   return (
     <div ref={box} className="replay-button">
       <button title="Replay" aria-pressed={replay.open} aria-haspopup="menu" aria-expanded={offer !== undefined} onClick={() => void replay.toggle()}>
-        <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round">
-          <path d="M13 8.5v11L6 14zM22 8.5v11L15 14z" />
-        </svg>
+        <Icon path={icons.REPLAY} />
         Replay
       </button>
       {offer && (

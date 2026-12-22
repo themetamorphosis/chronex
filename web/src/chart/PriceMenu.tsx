@@ -44,7 +44,7 @@ export function PriceMenu({ axis, auto, onToggle, onClose, onAxis, onAuto }: Pro
   return (
     <div ref={box} className="price-menu">
       <button className="corner" title="Price axis" aria-haspopup="menu" aria-expanded={open} onClick={onToggle}>
-        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.2">
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeLinejoin="round">
           <path d="M5.2 2.5h7.6L16.5 9l-3.7 6.5H5.2L1.5 9z" />
           <circle cx="9" cy="9" r="2.5" />
         </svg>

@@ -2,6 +2,8 @@ import { useRef, useState } from "react";
 import type { SymbolInfo } from "../api";
 import * as format from "../format";
 import { useDismiss } from "./useDismiss";
+import { Icon } from "../Icon";
+import * as icons from "../icons";
 
 interface Props {
   symbols: SymbolInfo[];
@@ -21,9 +23,9 @@ export function SymbolButton({ symbols, current, locked, onPick }: Props) {
     <div ref={box} className="symbol">
       <button className="symbol-button" title={locked ? "Close the replay to change the symbol" : "Change symbol"} disabled={locked} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         {format.ticker(current.symbol)}
-        <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor">
-          <path d="M9.5 6v3M9.5 17v4M7.5 9.5h4v7h-4zM18.5 7v3M18.5 16v4M16.5 10.5h4v5h-4z" />
-        </svg>
+        <span>
+          <Icon path={icons.CANDLES} />
+        </span>
       </button>
       {open && (
         <div className="menu" role="menu">

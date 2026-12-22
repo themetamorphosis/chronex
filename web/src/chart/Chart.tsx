@@ -3,18 +3,19 @@ import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type 
 import { DrawingLayer } from "../drawings/DrawingLayer";
 import type { Drawings } from "../drawings/Drawings";
 import { IndicatorLayer } from "../indicators/IndicatorLayer";
-import type { Indicators } from "../indicators/Indicators";
+import { useIndicators, type Indicators } from "../indicators/Indicators";
 import * as format from "../format";
 import { recall, remember, type Axis } from "../memory";
 import type { Move, Side } from "../api";
 import type { Clock } from "../replay/Clock";
 import type { Trading } from "../replay/useReplay";
+import { BUY, REPLAY, RESET, SELL, SETTINGS } from "../icons";
+import { ContextMenu, type Item } from "../toolbar/ContextMenu";
 import { useKeys } from "../toolbar/useKeys";
 import { fitting } from "../trading/lines";
 import type { Draft } from "../trading/OrderWindow";
 import { Quotes } from "../trading/Quotes";
 import { TradeLayer } from "../trading/TradeLayer";
-import { CandleMenu } from "./CandleMenu";
 import { History, type Pointed, type Start, type View } from "./History";
 import { Legend } from "./Legend";
 import { CHART, START } from "./look";
@@ -51,12 +52,13 @@ interface Props {
   onOrder: (draft: Draft) => void;
   drawings: Drawings;
   indicators: Indicators;
+  onSettings: () => void;
   /** What floats over the chart. */
   children?: ReactNode;
   ref: Ref<ChartHandle>;
 }
 
-export function Chart({ view, appearance, selecting, onStart, trading, onOrder, drawings, indicators, children, ref }: Props) {
+export function Chart({ view, appearance, selecting, onStart, trading, onOrder, drawings, indicators, onSettings, children, ref }: Props) {
   const main = useRef<HTMLElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi>(null);
@@ -68,6 +70,7 @@ export function Chart({ view, appearance, selecting, onStart, trading, onOrder, 
   const [pointed, setPointed] = useState<Pointed>();
   const [problem, setProblem] = useState<string>();
   const [candleMenu, setCandleMenu] = useState<{ x: number; y: number; start?: Start; price?: number }>();
+  const used = useIndicators(indicators).length;
   const start = useRef({ axis, appearance });
 
   useEffect(() => {
@@ -163,10 +166,27 @@ export function Chart({ view, appearance, selecting, onStart, trading, onOrder, 
 
   const { decimals } = view.symbol;
   const ordersAt = (price: number) =>
-    fitting(price, trading!.quotes.bid, trading!.quotes.ask).map(({ side, kind }): [string, () => void] => [
-      `${format.sideName(side)} ${kind} ${format.price(price, decimals)}`,
-      () => onOrder({ side, kind, price }),
-    ]);
+    fitting(price, trading!.quotes.bid, trading!.quotes.ask).map(({ side, kind }): Item => ({
+      title: `${format.sideName(side)} ${kind} ${format.price(price, decimals)}`,
+      icon: side === "buy" ? BUY : SELL,
+      choose: () => onOrder({ side, kind, price }),
+    }));
+  const copyPrice = (price: string) =>
+    navigator.clipboard.writeText(price).then(
+      () => setProblem(undefined),
+      () => setProblem("The browser didn't allow copying the price"),
+    );
+  /** What a right click offers here. */
+  const offers = ({ start, price }: { start?: Start; price?: number }): Item[][] => {
+    const text = price === undefined ? undefined : format.price(price, decimals);
+    return [
+      [{ title: "Reset chart view", icon: RESET, keys: "Alt + R", choose: () => history.current?.reset() }],
+      text ? [{ title: `Copy price ${text}`, choose: () => void copyPrice(text) }] : [],
+      [...(trading && price ? ordersAt(price) : []), ...(start ? [{ title: "Replay from here", icon: REPLAY, choose: () => onStart(start) }] : [])],
+      used ? [{ title: used === 1 ? "Remove 1 indicator" : `Remove ${used} indicators`, choose: () => indicators.clear() }] : [],
+      [{ title: "Settings…", icon: SETTINGS, choose: onSettings }],
+    ];
+  };
 
   const placePosition = (side: Side, { entry, target, stop }: { entry: number; target: number; stop: number }) => {
     const { bid, ask } = trading!.quotes;
@@ -187,8 +207,8 @@ export function Chart({ view, appearance, selecting, onStart, trading, onOrder, 
           if (e.clientY - top > chart.current!.paneSize().height && e.clientY <= bottom - chart.current!.timeScale().height()) return e.preventDefault();
           if (e.clientX < right - axisWidth) {
             const start = history.current!.startAt(e.clientX - left, true);
-            const price = trading && drawn.current!.trades.priceAt(e.clientY - top);
-            if ((!start && !price) || e.clientY > bottom - chart.current!.timeScale().height()) return;
+            const price = drawn.current!.trades.priceAt(e.clientY - top);
+            if (e.clientY > bottom - chart.current!.timeScale().height()) return;
             e.preventDefault();
             setCandleMenu({ x: e.clientX - left, y: e.clientY - top, start, price: price && Number(price.toFixed(decimals)) });
             return;
@@ -220,16 +240,7 @@ export function Chart({ view, appearance, selecting, onStart, trading, onOrder, 
           onAuto={setAuto}
         />
       )}
-      {candleMenu && (
-        <CandleMenu
-          x={candleMenu.x}
-          y={candleMenu.y}
-          up={candleMenu.y > box.current!.clientHeight / 2}
-          orders={trading && candleMenu.price ? ordersAt(candleMenu.price) : []}
-          onClose={() => setCandleMenu(undefined)}
-          onReplay={candleMenu.start && (() => onStart(candleMenu.start!))}
-        />
-      )}
+      {candleMenu && <ContextMenu x={candleMenu.x} y={candleMenu.y} groups={offers(candleMenu)} onClose={() => setCandleMenu(undefined)} />}
       {children}
       {problem && <p className="problem">{problem}</p>}
     </main>

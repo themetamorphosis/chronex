@@ -1,10 +1,11 @@
 import type { Tool } from "../model";
+import { HORIZONTAL_LINE } from "../../icons";
 
 export const horizontalLine: Tool = {
   name: "horizontal-line",
   title: "Horizontal line",
   key: "Alt+H",
-  icon: "M4 14h8M16 14h8M16 14a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
+  icon: HORIZONTAL_LINE,
   points: 1,
   rows: [{ name: "Price", price: true }],
   labels: ([{ price }]) => [{ price }],

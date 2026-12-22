@@ -8,6 +8,8 @@ import { isShown, KINDS, type Indicator } from "./kinds";
 import { Overlay } from "./Overlay";
 import { Panes } from "./Panes";
 import { Values } from "./Values";
+import { Icon } from "../Icon";
+import * as icons from "../icons";
 
 interface Props {
   indicators: Indicators;
@@ -138,8 +140,6 @@ interface LineProps {
   onRemove: () => void;
 }
 
-const EYE = "M3.5 14S7.5 7.5 14 7.5 24.5 14 24.5 14 20.5 20.5 14 20.5 3.5 14 3.5 14M17.5 14a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0";
-
 function LegendLine({ indicator, decimals, row, onHide, onSettings, onRemove }: LineProps) {
   const { kind, settings, hidden } = indicator;
   const { name, pane, plots } = KINDS[kind];
@@ -147,9 +147,7 @@ function LegendLine({ indicator, decimals, row, onHide, onSettings, onRemove }: 
   const title = name(settings);
   const button = (label: string, path: string, onClick: () => void) => (
     <button title={label} aria-label={`${label} ${title}`} onClick={onClick}>
-      <svg width="20" height="20" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
-        <path d={path} />
-      </svg>
+      <Icon path={path} small />
     </button>
   );
   return (
@@ -166,9 +164,9 @@ function LegendLine({ indicator, decimals, row, onHide, onSettings, onRemove }: 
         );
       })}
       <span className="buttons">
-        {button(hidden ? "Show" : "Hide", hidden ? `${EYE}M5 23L23 5` : EYE, onHide)}
-        {button("Settings", "M9 5.5h10l5 8.5-5 8.5H9L4 14zM17.5 14a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0", onSettings)}
-        {button("Remove", "M5.5 8.5h17M11 8V5.5h6V8M7.5 8.5l1 14h11l1-14", onRemove)}
+        {button(hidden ? "Show" : "Hide", hidden ? icons.HIDDEN : icons.SHOWN, onHide)}
+        {button("Settings", icons.SETTINGS, onSettings)}
+        {button("Remove", icons.TRASH, onRemove)}
       </span>
     </div>
   );

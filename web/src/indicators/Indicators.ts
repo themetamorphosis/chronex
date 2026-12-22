@@ -31,6 +31,10 @@ export class Indicators {
   remove(id: number) {
     this.set(this.list.filter((it) => it.id !== id));
   }
+
+  clear() {
+    this.set([]);
+  }
 }
 
 export const useIndicators = (indicators: Indicators) => useSyncExternalStore(indicators.subscribe, indicators.getList);

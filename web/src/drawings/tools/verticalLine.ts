@@ -1,10 +1,11 @@
 import type { Tool } from "../model";
+import { VERTICAL_LINE } from "../../icons";
 
 export const verticalLine: Tool = {
   name: "vertical-line",
   title: "Vertical line",
   key: "Alt+V",
-  icon: "M14 4v8M14 16v8M16 14a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
+  icon: VERTICAL_LINE,
   points: 1,
   rows: [{ name: "Time", time: true }],
   times: ([{ time }]) => [time],

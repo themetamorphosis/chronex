@@ -4,13 +4,8 @@ import { SESSIONS } from "../sessions";
 import { useDismiss } from "../toolbar/useDismiss";
 import { SPEEDS } from "./Clock";
 import type { Replay } from "./useReplay";
-
-const Icon = ({ path, filled }: { path: string; filled?: boolean }) => (
-  <svg width="28" height="28" viewBox="0 0 28 28" fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round">
-    <path d={path} />
-  </svg>
-);
-const SELECT = "M14 4v20M18 9h5v10h-5M10 9H5v10h5";
+import { Chevron, Icon } from "../Icon";
+import * as icons from "../icons";
 
 type Item = [title: string, choose: () => void, checked?: boolean];
 
@@ -103,11 +98,9 @@ export function ReplayBar({ replay, tf }: { replay: Replay; tf: string }) {
         pressed={selecting}
         shown={
           <>
-            <Icon path={SELECT} />
+            <Icon path={icons.SELECT_BAR} />
             Select bar
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2">
-              <path d="M4 6.5l4 4 4-4" />
-            </svg>
+            <Chevron />
           </>
         }
         items={[
@@ -121,13 +114,13 @@ export function ReplayBar({ replay, tf }: { replay: Replay; tf: string }) {
         <>
           <i />
           <button className="tool" title={`${playing ? "Pause" : "Play"} (Shift+Down)`} onClick={replay.togglePlay}>
-            <Icon filled={!playing} path={playing ? "M10.5 7v14M17.5 7v14" : "M9.5 7v14l11-7z"} />
+            <Icon path={playing ? icons.PAUSE : icons.PLAY} />
           </button>
           <button className="tool" title="Step back (Shift+Left)" onClick={replay.back}>
-            <Icon path="M19 7v14L9.5 14zM7.5 7v14" />
+            <Icon path={icons.STEP_BACK} />
           </button>
           <button className="tool" title="Step forward (Shift+Right)" onClick={replay.forward}>
-            <Icon path="M9 7v14l9.5-7zM20.5 7v14" />
+            <Icon path={icons.STEP_FORWARD} />
           </button>
           <Menu title="Updates per second" shown={`${speed}x`} items={SPEEDS.map((s) => [`${s}x`, () => replay.pickSpeed(s), s === speed])} />
           <Menu
@@ -150,7 +143,7 @@ export function ReplayBar({ replay, tf }: { replay: Replay; tf: string }) {
           <i />
           <Menu
             title="Jump ahead"
-            shown={<Icon path="M5 20c1-8 11-13 17-6M22 7v7h-7" />}
+            shown={<Icon path={icons.JUMP} />}
             items={[
               ...SESSIONS.map((s): Item => [`Next ${s.name} session`, () => replay.nextSession(s.id)]),
               ["Next day", () => replay.next("D")],
@@ -160,12 +153,12 @@ export function ReplayBar({ replay, tf }: { replay: Replay; tf: string }) {
             ]}
           />
           <button className="tool" title="To the end of the data" onClick={replay.toEnd}>
-            <Icon path="M6 7v14l7-7zM13 7v14l7-7zM22 7v14" />
+            <Icon path={icons.TO_END} />
           </button>
         </>
       )}
       <button className="tool" title="Close replay" onClick={replay.close}>
-        <Icon path="M8.5 8.5l11 11M19.5 8.5l-11 11" />
+        <Icon path={icons.CLOSE} />
       </button>
     </div>
   );

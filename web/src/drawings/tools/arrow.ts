@@ -1,4 +1,5 @@
 import type { Pixel, Tool } from "../model";
+import { ARROW } from "../../icons";
 
 /** Of each of the two strokes of the head, in pixels, and how far they open to each side. */
 const LENGTH = 12;
@@ -14,7 +15,7 @@ export function arrowHead(from: Pixel, to: Pixel): [Pixel, Pixel][] {
 export const arrow: Tool = {
   name: "arrow",
   title: "Arrow",
-  icon: "M7.6 20.4L21 7M13.5 7H21v7.5M8 21a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0",
+  icon: ARROW,
   points: 2,
   lines: ([from, to]) => [[from, to]],
   head: ([from, to]) => arrowHead(from, to),

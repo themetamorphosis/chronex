@@ -1,6 +1,7 @@
 import type { Pixel, Tool } from "../model";
 import { arrow } from "./arrow";
 import { priceSpan, timeSpan } from "./spans";
+import { DATE_RANGE, PRICE_RANGE } from "../../icons";
 
 /** From the drawing to its text. */
 const ROOM = 8;
@@ -26,7 +27,7 @@ export const beyond = (a: Pixel, b: Pixel) => {
 export const priceRange: Tool = {
   name: "price-range",
   title: "Price range",
-  icon: "M6 5.5h16M6 22.5h16M14 20V8M10.5 11.5L14 8l3.5 3.5",
+  icon: PRICE_RANGE,
   points: 2,
   style: { fill: FILL },
   always: true,
@@ -39,7 +40,7 @@ export const priceRange: Tool = {
 export const dateRange: Tool = {
   name: "date-range",
   title: "Date range",
-  icon: "M5.5 6v16M22.5 6v16M8 14h12M16.5 10.5L20 14l-3.5 3.5",
+  icon: DATE_RANGE,
   points: 2,
   style: { fill: FILL },
   always: true,

@@ -1,10 +1,11 @@
 import type { Tool } from "../model";
 import { arrowHead } from "./arrow";
+import { PATH } from "../../icons";
 
 export const path: Tool = {
   name: "path",
   title: "Path",
-  icon: "M5 21l5-10 6 6 7-10M18.5 7.5L23 7v4.5",
+  icon: PATH,
   // At least. A click on the last one ends it.
   points: 2,
   open: true,

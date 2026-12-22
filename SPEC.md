@@ -47,10 +47,12 @@ Every chart color can be changed in Settings and is remembered.
 ### 1.3 Sizes in pixels (measured)
 
 - Top bar 38 high. Left bar 52 wide. Right icon strip 44 to 52 wide. Bottom bar 38 high. Time axis 28 high. Gaps 4.
-- Buttons in the left bar 52 x 38. Buttons in the top bar 38 high. Icons about 28 with 1.5px outlines.
+- Buttons in the left bar 52 x 38. Buttons in the top bar 38 high. Icons in a box of 28 with
+  sharp 1px lines on half pixels and small open rings at the points (the user's choice, `web/src/icons.ts`). Never scaled.
 - Symbol button 128 x 28, corner radius 14. Sell and Buy buttons 74 x 34, corner radius 6.
 - Right panel when open: about 298 wide plus the icon strip. **It is closed by default**, as in the user's setup.
 - Font: `-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif`. 14px in bars and menus, 12px on axes, 16px for the legend title.
+- Menus have rounded corners of 10 and rounded rows, floating bars corners of 8.
 - No shadows except on menus and floating bars. No cards, no large padding, no colored panels.
 
 ### 1.4 What goes where
@@ -65,6 +67,9 @@ magnet, keep drawing, lock all, hide all | delete. A small arrow on a tool opens
 
 **Floating favorites bar:** draggable, with six tools in this order: **rectangle, long position, horizontal ray, brush, trend line, short position.**
 The star button at the bottom of the left bar shows or hides it.
+
+**Right click on the chart:** reset chart view (`Alt+R`) | copy price | while replaying the orders that fit this price; replay from here |
+remove indicators | settings. Only what the app can do: no alerts, table view, object tree or templates.
 
 **Bottom bar:** 1D 5D 1M 3M 6M YTD 1Y 5Y All, go to date; on the right the clock and timezone. **Default timezone is UTC+6.**
 

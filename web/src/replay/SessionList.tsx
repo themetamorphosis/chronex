@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { createSession, deleteSession, getSessions, renameSession, type Session, type SymbolInfo } from "../api";
 import * as format from "../format";
 import { fromWall, shifted } from "../zones";
+import { Icon } from "../Icon";
+import * as icons from "../icons";
 
 interface Props {
   symbols: SymbolInfo[];
@@ -67,9 +69,7 @@ export function SessionList({ symbols, current, open, now, zone, onOpen, onClose
       <header>
         <h2>Sessions</h2>
         <button className="tool" title="Close" onClick={onClose}>
-          <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.2">
-            <path d="M8.5 8.5l11 11M19.5 8.5l-11 11" />
-          </svg>
+          <Icon path={icons.CLOSE} />
         </button>
       </header>
       <form

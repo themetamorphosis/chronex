@@ -36,6 +36,8 @@ import { useDismiss } from "./toolbar/useDismiss";
 import { useKeys } from "./toolbar/useKeys";
 import { Watchlist } from "./watchlist/Watchlist";
 import { DEFAULT_ZONE } from "./zones";
+import { Icon } from "./Icon";
+import * as icons from "./icons";
 
 const toggleFullScreen = () =>
   void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
@@ -175,10 +177,7 @@ export function App() {
             <div className="far-right">
               <div ref={settingsBox}>
                 <button className="tool" title="Settings" aria-haspopup="dialog" aria-expanded={settings} onClick={() => setSettings(!settings)}>
-                  <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.2">
-                    <path d="M9 5.5h10l5 8.5-5 8.5H9L4 14z" />
-                    <circle cx="14" cy="14" r="3.5" />
-                  </svg>
+                  <Icon path={icons.SETTINGS} />
                 </button>
                 {settings && (
                   <Settings
@@ -197,15 +196,10 @@ export function App() {
                 )}
               </div>
               <button className="tool" title="Full screen (Shift+F)" onClick={toggleFullScreen}>
-                <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.2">
-                  <path d="M6 11V6.5h5M17 6.5h5V11M22 17v4.5h-5M11 21.5H6V17" />
-                </svg>
+                <Icon path={icons.FULL_SCREEN} />
               </button>
               <button className="tool" title="Save image" onClick={() => chart.current?.saveImage()}>
-                <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.2">
-                  <path d="M5 9h4.5l2-2.5h5l2 2.5H23v12.5H5z" />
-                  <circle cx="14" cy="15" r="3.5" />
-                </svg>
+                <Icon path={icons.CAMERA} />
               </button>
             </div>
           </>
@@ -223,6 +217,7 @@ export function App() {
           onOrder={(draft) => setOrdering((old) => ({ ...draft, clock: view.clock, count: (old?.count ?? 0) + 1 }))}
           drawings={drawings}
           indicators={indicators}
+          onSettings={() => setSettings(true)}
         >
           <FavoritesBar drawings={drawings} onTool={onTool} />
           {replay.open && <ReplayBar replay={replay} tf={view.tf} />}
@@ -298,15 +293,11 @@ export function App() {
         {view && (
           <>
             <button className="tool" title="Watchlist" aria-pressed={watching} onClick={toggleWatchlist}>
-              <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.2">
-                <path d="M7 4.5h14v19H7zM10 9.5h8M10 14h8M10 18.5h8" />
-              </svg>
+              <Icon path={icons.WATCHLIST} />
             </button>
             <div ref={sessionsBox}>
               <button className="tool" title="Sessions" aria-haspopup="dialog" aria-expanded={listingSessions} onClick={() => setListingSessions(!listingSessions)}>
-                <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round">
-                  <path d="M4.5 21.5v-15h6l2 2.5h11v12.5zM12 12.5v5.5l5-2.75z" />
-                </svg>
+                <Icon path={icons.SESSIONS} />
               </button>
               {listingSessions && (
                 <SessionList

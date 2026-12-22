@@ -151,8 +151,9 @@ test("right-click a price: the orders that fit, then a waiting order that is mov
   for (const x of [1770, 900]) {
     await page.rightClick(x, 300);
     await until("the menu", () => has(".candle-menu"));
-    const items = await page.run(`[...document.querySelectorAll(".candle-menu button")].map((b) => b.innerText.replace(/ [\\d.]+$/, ""))`);
-    assert.deepEqual(items.slice(0, 2), ["Buy stop", "Sell limit"]);
+    const items = await page.run(`[...document.querySelectorAll(".candle-menu button")].map((b) => b.innerText.trim().replace(/ [\\d.]+$/, ""))`);
+    // After "Reset chart view" and "Copy price".
+    assert.deepEqual(items.slice(1, 4), ["Copy price", "Buy stop", "Sell limit"]);
     await page.key("Escape");
   }
   await page.rightClick(900, 700);

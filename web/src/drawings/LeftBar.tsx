@@ -1,20 +1,13 @@
 import { Star } from "../toolbar/Star";
-import { useRef, useState, type ReactNode } from "react";
+import { Fragment, useRef, useState, type ReactNode } from "react";
 import { useDismiss } from "../toolbar/useDismiss";
 import { useKeys } from "../toolbar/useKeys";
 import { useDrawings, type Drawings } from "./Drawings";
-import { Icon, LOCKED, TRASH, UNLOCKED } from "./Icon";
+import { Icon } from "../Icon";
+import { CURSOR, DRAWINGS_HIDDEN, DRAWINGS_SHOWN, KEEP, LOCKED, MAGNET, STAR, TRASH, UNLOCKED } from "../icons";
 import type { Tool } from "./model";
 import { GROUPS, toolOf, TOOLS } from "./tools";
 import { measure, zoomIn } from "./tools/passing";
-
-const CURSOR = "M14 4.5v7M14 16.5v7M4.5 14h7M16.5 14h7M14 14h.01";
-const MAGNET = "M7.5 20.5V13a6.5 6.5 0 0 1 13 0v7.5h-4V13a2.5 2.5 0 0 0-5 0v7.5zM7.5 17h4M16.5 17h4";
-const KEEP = "M13 20.5l-6.5 1.5L8 15.5l8.5-8.5a2 2 0 0 1 2.8 0l1.7 1.7a2 2 0 0 1 0 2.8l-1.2 1.2M15.5 18h7v5.5h-7zM17 18v-1.2a2 2 0 0 1 4 0V18";
-const EYE = "M4.5 14S8 8 14 8s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6zM17 14a3 3 0 1 1-6 0 3 3 0 0 1 6 0";
-const HIDDEN = `${EYE}M6 22L22 6`;
-
-const STAR = "M14 5.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z";
 
 /** With its key, if it has one. */
 export const nameOf = ({ title, key }: Tool) => (key ? `${title} (${key})` : title);
@@ -77,7 +70,7 @@ export function LeftBar({ drawings, onTool }: { drawings: Drawings; onTool: () =
       <div className="cursor">
         <Button title="Cursor" icon={CURSOR} on={!tool} onClick={() => drawings.pick()} />
       </div>
-      {GROUPS.map(({ title, tools }) => {
+      {GROUPS.map(({ title, tools, parts }) => {
         const shown = toolOf(drawings.last[title] ?? "") ?? tools[0];
         return (
           <Group
@@ -95,14 +88,17 @@ export function LeftBar({ drawings, onTool }: { drawings: Drawings; onTool: () =
           >
             {(close) =>
               tools.map(({ name, title, key, icon }) => (
-                <div key={name} className="draw-choice">
-                  <button role="menuitemradio" aria-checked={tool === name} className={tool === name ? "active" : ""} onClick={() => (close(), pick(name))}>
-                    <Icon path={icon} />
-                    {title}
-                    <kbd>{key && shortcut(key)}</kbd>
-                  </button>
-                  <Star on={options.favorites.includes(name)} onClick={() => drawings.toggleFavorite(name)} />
-                </div>
+                <Fragment key={name}>
+                  {parts[name] && <h3>{parts[name]}</h3>}
+                  <div className="draw-choice">
+                    <button role="menuitemradio" aria-checked={tool === name} className={tool === name ? "active" : ""} onClick={() => (close(), pick(name))}>
+                      <Icon path={icon} />
+                      {title}
+                      <kbd>{key && shortcut(key)}</kbd>
+                    </button>
+                    <Star on={options.favorites.includes(name)} onClick={() => drawings.toggleFavorite(name)} />
+                  </div>
+                </Fragment>
               ))
             }
           </Group>
@@ -138,7 +134,7 @@ export function LeftBar({ drawings, onTool }: { drawings: Drawings; onTool: () =
       </Group>
       <Button title="Keep drawing" icon={KEEP} on={options.keep} onClick={() => drawings.set({ keep: !options.keep })} />
       <Button title="Lock all drawings" icon={options.lockAll ? LOCKED : UNLOCKED} on={options.lockAll} onClick={() => drawings.set({ lockAll: !options.lockAll })} />
-      <Button title="Hide all drawings" icon={options.hideAll ? HIDDEN : EYE} on={options.hideAll} onClick={() => drawings.set({ hideAll: !options.hideAll })} />
+      <Button title="Hide all drawings" icon={options.hideAll ? DRAWINGS_HIDDEN : DRAWINGS_SHOWN} on={options.hideAll} onClick={() => drawings.set({ hideAll: !options.hideAll })} />
       <hr />
       <Group title="Remove drawings" button={(toggle) => <Button title="Remove drawings" icon={TRASH} disabled={!list.length} onClick={toggle} />}>
         {(close) => (

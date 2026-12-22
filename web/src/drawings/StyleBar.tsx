@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useDismiss } from "../toolbar/useDismiss";
 import { fromWall, shifted } from "../zones";
 import type { Drawings } from "./Drawings";
-import { Icon, LOCKED, TRASH, UNLOCKED } from "./Icon";
+import { Icon } from "../Icon";
+import { LEVELS, LOCKED, SETTINGS, TEXT, TRASH, UNLOCKED } from "../icons";
 import type { Side } from "../api";
 import { DASHES, inkOf, isAccount, isRisk, WIDTHS, type Dash, type Drawing, type Fill, type Point, type Style, type Tool } from "./model";
 import { standardOf, styleOf, toolOf } from "./tools";
@@ -12,15 +13,13 @@ import { TextSettings } from "./TextSettings";
 const COLORS = ["auto", "#000000", "#e6474e", "#f7931a", "#089981", "#2962ff", "#9c27b0", "#9c9c9c"];
 /** The first two are those of a new position, the third is that of a new rectangle. */
 const FILLS = ["#ffffff", "#808080", "#90b8f4", "#000000", "#e6474e", "#f7931a", "#089981", "#2962ff", "#9c27b0"];
-const GEAR = "M9 5.5h10l5 8.5-5 8.5H9L4 14zM17.5 14a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0";
 const DASH_NAMES: Record<Dash, string> = { solid: "Solid line", dashed: "Dashed line", dotted: "Dotted line" };
-const LEVELS_ICON = "M5 7.5h18M5 12h18M5 16.5h18M5 21h18";
-const WORDS_ICON = "M7 9.5v-3h14v3M14 6.5v15M11 21.5h6";
 const DASH_LINES: Record<Dash, string | undefined> = { solid: undefined, dashed: "5 3", dotted: "1.5 2.5" };
 
 const Line = ({ width = 1, dash = "solid" }: { width?: number; dash?: Dash }) => (
   <svg width="28" height="28" viewBox="0 0 28 28" stroke="currentColor" strokeWidth={Math.min(width, 14)} strokeDasharray={DASH_LINES[dash]}>
-    <path d="M4 14h20" />
+    {/* A line of an odd width is sharp on half a pixel. */}
+    <path d={`M4 ${width % 2 ? 14.5 : 14}h20`} />
   </svg>
 );
 
@@ -125,12 +124,12 @@ export function StyleBar({ drawings, drawing, background, decimals, zone, onPosi
       {style.stop && <FillPopup title="Stop color" fill={style.stop} onChange={(stop) => change({ stop })} />}
       {tool.text && (
         // A new one is there to be typed in.
-        <Popup title="Text" kind="dialog" face={<Icon path={WORDS_ICON} />} shown={!style.text && !drawings.isLocked(drawing)}>
+        <Popup title="Text" kind="dialog" face={<Icon path={TEXT} />} shown={!style.text && !drawings.isLocked(drawing)}>
           {(close) => <TextSettings text={style.text!} size={style.size!} fixed={drawings.isLocked(drawing)} onDone={change} onClose={close} />}
         </Popup>
       )}
       {style.levels && (
-        <Popup title="Levels" kind="dialog" face={<Icon path={LEVELS_ICON} />}>
+        <Popup title="Levels" kind="dialog" face={<Icon path={LEVELS} />}>
           {(close) => (
             <LevelSettings
               levels={style.levels!}
@@ -214,7 +213,7 @@ export function StyleBar({ drawings, drawing, background, decimals, zone, onPosi
         </Popup>
       )}
       {tool.rows?.length !== 0 && (
-        <Popup title="Drawing settings" kind="dialog" face={<Icon path={GEAR} />}>
+        <Popup title="Drawing settings" kind="dialog" face={<Icon path={SETTINGS} />}>
           {(close) => (
             <Settings
               tool={tool}

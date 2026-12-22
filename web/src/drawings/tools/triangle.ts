@@ -1,9 +1,10 @@
 import type { Tool } from "../model";
+import { TRIANGLE } from "../../icons";
 
 export const triangle: Tool = {
   name: "triangle",
   title: "Triangle",
-  icon: "M6 21L12 7l11 11z",
+  icon: TRIANGLE,
   points: 3,
   style: { fill: { color: "#90b8f4", opacity: 20 } },
   joined: true,

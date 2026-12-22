@@ -1,5 +1,7 @@
 import { THEMES, type Look, type ThemeName } from "../chart/look";
 import { isStart, SESSIONS, type Starts } from "../sessions";
+import { Icon } from "../Icon";
+import * as icons from "../icons";
 
 type Part<T> = { [K in keyof Look]: Look[K] extends T ? K : never }[keyof Look];
 
@@ -54,9 +56,7 @@ export function Settings({ theme, look, changed, starts, labels, onStarts, onLab
       <header>
         <h2>Settings</h2>
         <button className="tool" title="Close" onClick={onClose}>
-          <svg width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" strokeWidth="1.2">
-            <path d="M3 3l12 12M15 3L3 15" />
-          </svg>
+          <Icon path={icons.CLOSE} />
         </button>
       </header>
       <h3>Theme</h3>

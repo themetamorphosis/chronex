@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { byLength, GROUPS, HELP, isDated, label, parse } from "../intervals";
 import { Star } from "./Star";
 import { useDismiss } from "./useDismiss";
+import { Chevron } from "../Icon";
 
 interface Props {
   current: string;
@@ -27,9 +28,7 @@ export function Intervals({ current, favorites, onPick, onFavorites }: Props) {
       ))}
       <div ref={box} className="interval-more">
         <button title="All intervals" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2">
-            <path d="M4 6.5l4 4 4-4" />
-          </svg>
+          <Chevron />
         </button>
         {open && (
           <IntervalMenu

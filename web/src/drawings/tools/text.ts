@@ -1,4 +1,5 @@
 import type { Label, Tool } from "../model";
+import { NOTE, TEXT } from "../../icons";
 
 export const SIZES = [12, 14, 16, 20, 24, 32, 40];
 /** Shown until something is typed in, so that an empty one can be seen and taken hold of. */
@@ -12,7 +13,7 @@ const linesOf = (text: string | undefined) => (text?.trim() ? text.split("\n") :
 export const textTool: Tool = {
   name: "text",
   title: "Text",
-  icon: "M6.5 9.5v-3h15v3M14 6.5v15M11 21.5h6",
+  icon: TEXT,
   points: 1,
   text: true,
   style: { size: 14, text: "" },
@@ -25,7 +26,7 @@ export const textTool: Tool = {
 export const noteTool: Tool = {
   name: "note",
   title: "Note",
-  icon: "M7 5.5h14v12l-5 5H7zM16 22.5v-5h5M10 10h8M10 14h8",
+  icon: NOTE,
   points: 1,
   text: true,
   style: { size: 14, text: "", color: "#2962ff" },

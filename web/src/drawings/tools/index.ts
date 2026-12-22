@@ -22,12 +22,12 @@ import { trendLine } from "./trendLine";
 import { verticalLine } from "./verticalLine";
 
 /** In groups, as the left bar shows them. */
-export const GROUPS: { title: string; tools: Tool[] }[] = [
-  { title: "Trend lines", tools: [trendLine, ray, infoLine, extendedLine, arrow, horizontalLine, horizontalRay, verticalLine, crossLine, parallelChannel] },
-  { title: "Fibonacci", tools: [fibRetracement, fibExtension] },
-  { title: "Positions", tools: [longPosition, shortPosition, priceRange, dateRange] },
-  { title: "Brush and shapes", tools: [brush, highlighter, rectangle, ellipse, triangle, path] },
-  { title: "Text and notes", tools: [textTool, noteTool] },
+export const GROUPS: { title: string; tools: Tool[]; /** The headings in its menu, by the tool below them. */ parts: Record<string, string> }[] = [
+  { title: "Trend lines", tools: [trendLine, ray, infoLine, extendedLine, arrow, horizontalLine, horizontalRay, verticalLine, crossLine, parallelChannel], parts: { [trendLine.name]: "Lines", [parallelChannel.name]: "Channels" } },
+  { title: "Fibonacci", tools: [fibRetracement, fibExtension], parts: { [fibRetracement.name]: "Fibonacci" } },
+  { title: "Positions", tools: [longPosition, shortPosition, priceRange, dateRange], parts: { [longPosition.name]: "Positions", [priceRange.name]: "Measuring" } },
+  { title: "Brush and shapes", tools: [brush, highlighter, rectangle, ellipse, triangle, path], parts: { [brush.name]: "Brushes", [rectangle.name]: "Shapes" } },
+  { title: "Text and notes", tools: [textTool, noteTool], parts: { [textTool.name]: "Text and notes" } },
 ];
 
 export const TOOLS = GROUPS.flatMap((group) => group.tools);

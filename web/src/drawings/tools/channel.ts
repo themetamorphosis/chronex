@@ -1,4 +1,5 @@
 import type { Pixel, Tool } from "../model";
+import { CHANNEL } from "../../icons";
 
 /** How far the other line lies from the one through the first two points, so that it goes through the third. */
 export function shiftOf([a, b, c]: Pixel[]): Pixel {
@@ -18,7 +19,7 @@ function corners(points: Pixel[]) {
 export const parallelChannel: Tool = {
   name: "parallel-channel",
   title: "Parallel channel",
-  icon: "M5 17L19 5M9 23l14-12M7.5 19.5l2-1.7M11.5 16l2-1.7M15.5 12.5l2-1.7M19.5 9l1.5-1.3",
+  icon: CHANNEL,
   points: 3,
   style: { fill: { color: "#90b8f4", opacity: 20 } },
   lines: (points) => {

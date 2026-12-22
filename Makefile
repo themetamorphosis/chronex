@@ -116,3 +116,10 @@ verify replay-speed: shapes
 shapes: build
 	node web/tests/shapes.units.test.mjs
 	node web/tests/shapes.test.mjs
+
+# Sharp icons, and the menu of a right click on the chart.
+.PHONY: menus
+verify replay-speed: menus
+menus: build
+	node web/tests/icons.units.test.mjs
+	node web/tests/menus.test.mjs

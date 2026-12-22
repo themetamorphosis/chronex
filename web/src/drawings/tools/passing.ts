@@ -3,6 +3,7 @@ import type { Tool } from "../model";
 import { arrow } from "./arrow";
 import { beyond, sideways, upright } from "./ranges";
 import { priceSpan, timeSpan } from "./spans";
+import { MEASURE, ZOOM_IN } from "../../icons";
 
 /** Up and down, as the buy and sell buttons (SPEC.md 1.1). */
 const UP = "#2962ff";
@@ -13,7 +14,7 @@ const SHADE = 20;
 export const measure: Tool = {
   name: "measure",
   title: "Measure",
-  icon: "M5 18.5L18.5 5l4.5 4.5L9.5 23zM8.5 15l2 2M11.5 12l3.5 3.5M14.5 9l2 2",
+  icon: MEASURE,
   points: 2,
   passing: "stays",
   handles: () => [],
@@ -34,7 +35,7 @@ export const measure: Tool = {
 export const zoomIn: Tool = {
   name: "zoom-in",
   title: "Zoom in",
-  icon: "M19.500 12.500a7 7 0 1 1-14 0 7 7 0 0 1 14 0M17.500 17.500L23 23M9.500 12.500h6M12.500 9.500v6",
+  icon: ZOOM_IN,
   points: 2,
   passing: "zooms",
   handles: () => [],

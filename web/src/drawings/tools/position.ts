@@ -1,4 +1,5 @@
 import type { Drawing, Market, Point, Tool } from "../model";
+import { LONG, SHORT } from "../../icons";
 
 /** How large a new one is, in pixels: its width, and from the entry to each side. */
 const WIDTH = 140;
@@ -59,9 +60,7 @@ function position(long: boolean): Tool {
   return {
     name: long ? "long-position" : "short-position",
     title: name,
-    icon: long
-      ? "M9.5 6.5H24M6.5 17H24M9.5 22H24M9.5 6.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M9.5 22a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M14 9.5v5h3"
-      : "M9.5 6.5H24M6.5 11H24M9.5 22H24M9.5 6.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M9.5 22a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M17 14.5c-.6-.9-3.2-.8-3.2.6 0 1.6 3.4.8 3.4 2.5 0 1.5-2.9 1.6-3.6.5",
+    icon: long ? LONG : SHORT,
     points: 1,
     // The user's own colors (measured, corrected like SPEC.md 1.1).
     style: { fill: { color: "#ffffff", opacity: 100 }, stop: { color: "#808080", opacity: 20 }, account: 10_000, risk: 1 },

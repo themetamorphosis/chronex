@@ -1,5 +1,6 @@
 import type { Tool } from "../model";
 import { priceSpan, signed, timeSpan } from "./spans";
+import { INFO_LINE } from "../../icons";
 
 /** From the line's end to its text. */
 const ROOM = 14;
@@ -9,7 +10,7 @@ const PLATE = "#dbdbdb";
 export const infoLine: Tool = {
   name: "info-line",
   title: "Info line",
-  icon: "M8.4 19.6L19.6 8.4M8.5 21a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M22.5 7a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M20 17.5v5M20 15v.01",
+  icon: INFO_LINE,
   points: 2,
   always: true,
   lines: ([from, to]) => [[from, to]],

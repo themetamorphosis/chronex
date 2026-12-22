@@ -1,6 +1,6 @@
 import { useRef, useState, type MouseEvent as Press } from "react";
 import { useDrawings, type Drawings } from "./Drawings";
-import { Icon } from "./Icon";
+import { Icon } from "../Icon";
 import { nameOf } from "./LeftBar";
 import type { Pixel } from "./model";
 import { toolOf } from "./tools";
