@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type RefObject } from "react";
-import { createSession, getSessions, getTrades, previewOrder, Refusal, sendOrder, type Move, type OrderAsk, type Preview, type Session, type SymbolInfo } from "../api";
+import { createSession, getSessions, getTrades, previewOrder, Refusal, sendOrder, type Fill, type Move, type OrderAsk, type Preview, type Session, type SymbolInfo } from "../api";
 import type { ChartHandle } from "../chart/Chart";
 import type { Start, View } from "../chart/History";
 import { START } from "../chart/look";
@@ -224,6 +224,9 @@ export function useReplay(
       clock
         .send(async (revision) => (signal.aborted ? {} : previewOrder(clock.id, ask, revision, signal)), false)
         .catch((e: Error) => ({ refused: e.message })),
+    /** Asks something about exactly this time. The clock stands still until the answer is here. */
+    inTurn: <T>(ask: (known: { revision: string; now: number; fills: Fill[] }) => Promise<T>) =>
+      clock.send((revision) => ask({ revision, now: clock.now, fills: clock.fills }), false),
     pause: () => setPlaying(false),
     check: () => clock.check(),
   };

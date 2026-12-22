@@ -11,11 +11,13 @@ interface Loaded {
 }
 
 /**
- * Statistics and trades of a session, asked again whenever something filled or was undone. The ones from before stay
- * until the new ones are here, but never if they know something that hasn't happened yet or never will.
+ * Statistics and trades of a session, asked again whenever something filled or was undone. With `equity` also after
+ * every step while a trade is open, because its profit counts there. The ones from before stay until the new ones are
+ * here, but never if they know something that hasn't happened yet or never will.
  */
-export function useResults(session: number, trading: Trading, zone: string, starts: Starts) {
+export function useResults(session: number, trading: Trading, zone: string, starts: Starts, equity: boolean) {
   const { fills, now } = trading;
+  const moment = equity && trading.account.positions.length ? now : undefined;
   const [loaded, setLoaded] = useState<Loaded>();
   const [problem, setProblem] = useState<string>();
   /** Of something else that was asked, so it stays when new results come. */
@@ -26,11 +28,14 @@ export function useResults(session: number, trading: Trading, zone: string, star
   useEffect(() => void (latest.current = trading));
   useEffect(() => {
     const request = new AbortController();
-    const { revision, now, check } = latest.current;
-    getResults(session, revision, zone, starts, request.signal)
-      .then((results) => {
+    const { inTurn, check } = latest.current;
+    inTurn(async ({ revision, now, fills }) => {
+      request.signal.throwIfAborted();
+      return { results: await getResults(session, revision, zone, starts, request.signal), now, fills };
+    })
+      .then((loaded) => {
         if (request.signal.aborted) return;
-        setLoaded({ results, now, fills });
+        setLoaded(loaded);
         setProblem(undefined);
       })
       .catch(async (e: Error) => {
@@ -44,7 +49,7 @@ export function useResults(session: number, trading: Trading, zone: string, star
         if (!request.signal.aborted) setProblem(e.message);
       });
     return () => request.abort();
-  }, [session, fills, zone, starts, count, refresh]);
+  }, [session, fills, moment, zone, starts, count, refresh]);
 
   const fits = loaded && loaded.now <= now && loaded.fills.every((fill, i) => fill === fills[i]);
   // For good: going forward again can turn out differently.

@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { until } from "./browser.mjs";
 import { app, page, open, press, setInput, shows } from "./looks.mjs";
-import { ask, at, has, knowable, memory, openSession, session } from "./replay.mjs";
+import { ask, at, forward, has, knowable, memory, openSession, session } from "./replay.mjs";
 import { source } from "./source.mjs";
 
 const { crosshairTime, money, percent, r } = await source("format.ts");
@@ -137,6 +137,32 @@ test("statistics add up, notes stay, and an old trade shows without moving the c
   const total = lines.slice(1).reduce((sum, line) => sum + Number(line.split(",")[profit]), 0);
   assert.ok(Math.abs(total - s.net) < 0.02, `${total}`);
   assert.ok(lines.some((line) => line.endsWith(',news; A+,"Too early, ""again"""')));
+  assert.deepEqual(page.errors, []);
+});
+
+test("an open trade counts in the equity curve and the drawdown, at every step", async () => {
+  const { id } = await openSession("EUR_USD", START, { tf: "15m", panel: true, zone: ZONE }, open);
+  await post(`${id}/orders`, { place: "market", side: "buy", lots: 5 });
+  await page.reload();
+  await until("the panel", () => has('[role="tab"]'));
+  await tab("Results");
+  const shown = async (what) => {
+    const results = await ask(`/api/sessions/${id}/results`);
+    const { account } = await ask(`/api/sessions/${id}/account`);
+    assert.ok(Math.abs(results.equity.at(-1)[1] - account.equity) < 1e-6, "it ends with what it is worth now");
+    const wanted = [`Maximum drawdown ${money(results.drawdown)}`, "Net profit $0.00", "Trades 0", "count open trades too"];
+    const missing = async () => ((text) => wanted.filter((part) => !text.includes(part)))(await panel());
+    await until(what, async () => !(await missing()).length).catch(async () => assert.deepEqual(await missing(), [], what));
+    return results.drawdown;
+  };
+  const falls = [await shown("the spread")];
+  for (let i = 0; i < 8; i++) {
+    await forward();
+    await until("the step", async () => (await session()).now === START + (i * 15 + 13) * 60);
+    falls.push(await shown(`step ${i}`));
+  }
+  assert.ok(falls.at(-1) > falls[0], `${falls}`);
+  await picture("open-trade");
   assert.deepEqual(page.errors, []);
 });
 

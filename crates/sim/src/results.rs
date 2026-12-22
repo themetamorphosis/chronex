@@ -9,7 +9,7 @@ use chrono_tz::Tz;
 
 use crate::{
     jumps::{Session, session_at},
-    trading::{Account, Side, What},
+    trading::{Account, Falls, Side, What},
 };
 
 /// A trade as the user counts them: everything that came from one order. Parts that were closed one after the other
@@ -138,17 +138,31 @@ pub fn curve(account: &Account, start: u32) -> Vec<(u32, f64)> {
     std::iter::once((start, account.terms.balance)).chain(after).collect()
 }
 
-/// The deepest fall from the highest balance before it, in dollars and as a part of that balance. The two can be
-/// different falls. None if nothing closed yet.
-pub fn drawdown(curve: &[(u32, f64)]) -> Option<(f64, f64)> {
-    let mut highest = curve.first()?.1;
-    let mut worst = (0.0f64, 0.0f64);
-    for &(_, balance) in &curve[1..] {
-        highest = highest.max(balance);
-        let fall = highest - balance;
-        worst = (worst.0.max(fall), worst.1.max(fall / highest));
+/// What the account was worth, open trades included, beginning with the balance at `start`: after everything that
+/// filled, what stood out on each day in between, and now.
+pub fn equity(account: &Account, start: u32) -> Vec<(u32, f64)> {
+    let mut list = vec![(start, account.terms.balance)];
+    for (i, m) in account.marks.iter().enumerate() {
+        let mut points = vec![m.low, m.high, m.fall[0], m.fall[1]];
+        if i == account.marks.len() - 1 {
+            points.push(m.last);
+        }
+        points.sort_by_key(|(time, _)| *time);
+        // Each minute has only one.
+        points.dedup();
+        list.extend(points);
     }
-    (curve.len() > 1).then_some(worst)
+    // After going back to before the beginning.
+    list[0].0 = list.iter().map(|(time, _)| *time).min().unwrap_or(start);
+    list
+}
+
+/// The deepest fall in a list like those. None if nothing happened yet. For the whole account with its open trades it
+/// is in `Account::falls`, which knows every minute.
+pub fn drawdown(curve: &[(u32, f64)]) -> Option<(f64, f64)> {
+    let mut falls = Falls::from(curve.first()?.1);
+    curve[1..].iter().for_each(|(_, value)| falls.next(*value));
+    (curve.len() > 1).then_some(falls.worst)
 }
 
 pub type Split = (&'static str, Vec<(String, Statistics)>);

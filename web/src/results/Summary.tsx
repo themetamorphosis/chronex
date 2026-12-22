@@ -11,7 +11,7 @@ const color = (value: number | null) => (!value ? "" : value < 0 ? "down" : "up"
 
 /** Statistics, the equity curve, and the same trades split in groups. */
 export function Summary({ results, zone }: { results: Results; zone: string }) {
-  const { statistics: s, curve, splits } = results;
+  const { statistics: s, equity, splits } = results;
   const numbers: [name: string, value: string, color?: string][] = [
     ["Net profit", money(s.net), color(s.net)],
     ["Return", format.percent(results.return, true), color(results.return)],
@@ -38,7 +38,7 @@ export function Summary({ results, zone }: { results: Results; zone: string }) {
           </div>
         ))}
       </dl>
-      <Curve points={curve} zone={zone} />
+      <Curve points={equity} zone={zone} />
       {s.trades > 0 && (
         <div className="splits">
           {splits.map(({ name, groups }) => (
@@ -67,8 +67,8 @@ export function Summary({ results, zone }: { results: Results; zone: string }) {
         </div>
       )}
       <p>
-        Only closed trades count, also in the drawdown. Commission and slippage are included, swap is not counted. Weekday, hour and session are those of
-        the entry.
+        The equity curve and the drawdown count open trades too, at the end of every minute. Everything else counts closed trades only. Commission and
+        slippage are included, swap is not counted. Weekday, hour and session are those of the entry.
       </p>
     </div>
   );

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use chrono::NaiveTime;
 use tv_core::{Minute, Symbol};
 use tv_sim::{
-    Action, Closed, Session, Side, Statistics, Terms, What, closed, curve, drawdown, play, splits, statistics,
+    Action, Closed, Session, Side, Statistics, Terms, What, closed, curve, drawdown, equity, play, splits, statistics,
 };
 
 /// Wednesday 14 February 2024, 13:30 UTC.
@@ -224,4 +224,84 @@ fn thousands_of_trades_take_no_longer_each_than_a_few() {
     };
     let (few, many) = (quickest(1000), quickest(20_000));
     assert!(many < few * 100, "{many:?} for 20,000 trades and {few:?} for 1,000");
+}
+
+/// 1 lot of EUR/USD with $10,000. $1,000 down after two minutes, and closed with a profit of $100.
+#[test]
+fn an_open_trade_counts_in_equity_and_drawdown() {
+    let minutes: Vec<_> = [110_000, 109_500, 109_000, 110_500, 110_100]
+        .iter()
+        .zip(0..)
+        .map(|(p, i)| Minute { time: START + i * 60, bid: [*p; 4], ask: [*p; 4], volume: 1 })
+        .collect();
+    let at = |minute: u32| START + minute * 60;
+    let terms = Terms { symbol: Symbol::find("EUR_USD").unwrap(), balance: 10_000.0, commission: 0.0, slippage: 0 };
+    let buy = (at(1), Action::Market { side: Side::Buy, units: 100_000, stop: None, target: None });
+    let actions = [buy, (at(5), Action::Close { id: 1, units: 100_000 })];
+    let list = |now| {
+        let account = play(&terms, &minutes, &actions, now).unwrap();
+        (equity(&account, at(0)), account.falls.worst, statistics(&closed(&account)).net)
+    };
+    let (first, bought) = ((at(0), 10_000.0), (at(1), 10_000.0));
+    // Where the fall within the day began.
+    let before = (at(2), 9_500.0);
+    let (low, high, end) = ((at(3), 9_000.0), (at(4), 10_500.0), (at(5), 10_100.0));
+    assert_eq!(list(at(1)), (vec![first, bought], (0.0, 0.0), 0.0));
+    // Nothing is closed yet.
+    assert_eq!(list(at(3)), (vec![first, bought, before, low], (1000.0, 0.1), 0.0));
+    assert_eq!(list(at(4)), (vec![first, bought, before, low, high], (1000.0, 0.1), 0.0));
+    assert_eq!(list(at(5)), (vec![first, bought, before, low, high, end], (1000.0, 0.1), 100.0));
+    // The balance after what closed is what it always was.
+    assert_eq!(curve(&play(&terms, &minutes, &actions, at(5)).unwrap(), at(0)), [first, end]);
+}
+
+/// Going there in steps, as a replay does, or at once: the same. And no more points than days and fills need.
+#[test]
+fn equity_is_the_same_however_the_clock_got_there() {
+    fastrand::seed(7);
+    let mut price = 110_000;
+    let mut minute = |i: u32| {
+        price += fastrand::i32(-20..=20);
+        Minute { time: START + i * 60, bid: [price; 4], ask: [price + 3; 4], volume: 1 }
+    };
+    let minutes: Vec<_> = (0..10 * 1440).map(&mut minute).collect();
+    let terms = Terms { symbol: Symbol::find("EUR_USD").unwrap(), balance: 10_000.0, commission: 7.0, slippage: 1 };
+    let buy = |units| Action::Market { side: Side::Buy, units, stop: None, target: None };
+    let at = |minute: u32| START + minute * 60;
+    let actions = [
+        (at(30), buy(50_000)),
+        (at(2000), buy(20_000)),
+        (at(5000), Action::Close { id: 1, units: 10_000 }),
+        (at(9000), Action::Close { id: 2, units: 20_000 }),
+    ];
+    let end = at(minutes.len() as u32);
+    let whole = play(&terms, &minutes, &actions, end).unwrap();
+    let mut stepped = play(&terms, &minutes, &[], at(1)).unwrap();
+    let mut rest = &actions[..];
+    let (mut falls, mut now) = (tv_sim::Falls::from(10_000.0), at(1));
+    while now < end {
+        stepped.advance(&minutes, now);
+        while let Some(((time, action), later)) = rest.split_first().filter(|((time, _), _)| *time == now) {
+            falls.next(stepped.equity());
+            stepped.act(*time, action).unwrap();
+            rest = later;
+        }
+        falls.next(stepped.equity());
+        now += 60;
+    }
+    stepped.advance(&minutes, end);
+    falls.next(stepped.equity());
+    assert_eq!(stepped, whole);
+    assert_eq!(falls.worst, whole.falls.worst, "the plain rule over every minute");
+    // The curve shows the fall that the drawdown tells, and ends with what the account is worth, wherever it stops.
+    for now in (at(1)..=end).step_by(97 * 60) {
+        let account = play(&terms, &minutes, &actions, now).unwrap();
+        let list = equity(&account, START);
+        assert_eq!(list.last().unwrap().1, account.equity(), "at {now}");
+        assert_eq!(drawdown(&list).map_or(0.0, |d| d.0), account.falls.worst.0, "at {now}");
+    }
+    let list = equity(&whole, START);
+    assert!(list.len() <= 1 + 5 * (11 + 4) + 4, "{} points", list.len());
+    assert!(list.windows(2).all(|w| w[0].0 <= w[1].0));
+    assert_eq!(list.last().map(|p| p.0 <= end), Some(true));
 }

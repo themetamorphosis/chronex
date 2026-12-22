@@ -22,7 +22,7 @@ const TABS = ["Positions", "Trades", "Results"] as const;
 /** Under the chart: what is open, what is closed, and how it went. */
 export function BottomPanel({ session, trading, decimals, zone, starts, onShow }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Positions");
-  const { results, problem, setFailed, refresh } = useResults(session, trading, zone, starts);
+  const { results, problem, setFailed, refresh } = useResults(session, trading, zone, starts, tab === "Results");
   const address = csvAddress(session, trading.revision, zone);
   const explain = async (e: Error) => {
     setFailed(e.message);

@@ -222,6 +222,7 @@ The long and short position drawings have a "Place order" button that copies the
 
 Net profit, return %, trades, win rate, profit factor, average R, expectancy, largest win and loss, longest winning and losing run, maximum drawdown in $ and %,
 average time in trade. Split by long/short, weekday, hour, session and tag. Equity curve. Trade list with note and tags. CSV export.
+The equity curve and the drawdown count open trades too, at the closing bid or ask of every minute. The other numbers count closed trades only.
 Show a dash when a number can't be worked out, never `NaN` or `Infinity`.
 
 ---

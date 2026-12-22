@@ -28,7 +28,7 @@ const onlyRefusals = () => {
 /**
  * From now on the page's requests can be disturbed. A rule is `[what, method and address]`, and the first that fits
  * counts: `hold` keeps the answer back until `release`, `lose` lets the server do it but drops its answer, `fail`
- * never reaches the server. A third part names a gate of its own, which can be released before the others.
+ * never reaches the server, `late` takes a while to get there. A third part names a gate of its own, which can be released before the others.
  * `net.orders` has every order and preview with what the server said.
  */
 async function disturb(...rules) {
@@ -41,6 +41,7 @@ async function disturb(...rules) {
       net.log.push(asked);
       const [what, , name = "all"] = net.rules.find(([, pattern]) => new RegExp(pattern).test(asked)) ?? [];
       if (what === "fail") throw new TypeError("Failed to fetch");
+      if (what === "late") await new Promise((done) => setTimeout(done, 200));
       const answer = await net.real(path, how);
       if (/\\/orders$/.test(path)) {
         const { preview = false, revision } = JSON.parse(how.body);
@@ -567,6 +568,29 @@ test("results from after the replay time are hidden at once, and another tab's n
   const asked = log.filter((e) => e.url.includes("/results"));
   assert.ok(asked.length && asked.every((e) => e.url.includes("revision=")), "it says which time it shows");
   onlyRefusals();
+});
+
+test("results are of the time on screen, also when the next step comes at once", async () => {
+  const { id } = await openSession("EUR_USD", NOW, { tf: "1m", panel: true }, open);
+  await post(`/api/sessions/${id}/orders`, { place: "market", side: "buy", lots: 1 });
+  await page.reload();
+  await until("the panel", () => has('[role="tab"]'));
+  await press('[role="tab"]', "Results");
+  const shown = () => page.text(".trade-panel");
+  await until("the results", async () => (await shown())?.includes("Maximum drawdown"));
+  await disturb(["late", "/results"]);
+  // With a trade open, every step asks for the equity.
+  await forward();
+  await until("the first step", async () => (await page.text(".clock")).includes("19:48:00"));
+  // The server makes the second one while the question about the first is on its way.
+  await disturb(["late", "/results"], ["hold", "/move"]);
+  await forward();
+  await wait(500);
+  await release();
+  await until("two steps", async () => (await page.text(".clock")).includes("19:49:00"));
+  const { drawdown } = await ask(`/api/sessions/${id}/results`);
+  await until("the drawdown of then", async () => (await shown())?.includes(`Maximum drawdown ${money(drawdown)}`));
+  assert.deepEqual(page.errors, [], "nothing was refused");
 });
 
 test("nothing is asked without its session while a replay opens, also not by indicators and drawings", async () => {

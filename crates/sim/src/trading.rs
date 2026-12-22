@@ -191,9 +191,45 @@ pub struct Account {
     pub trades: Vec<Trade>,
     /// Oldest first.
     pub fills: Vec<Fill>,
+    /// What it was worth while something was open, oldest first.
+    pub marks: Vec<Mark>,
+    /// The deepest fall of what it was worth, counted at the end of every minute.
+    pub falls: Falls,
     /// The last visible minute.
     last: Minute,
     ids: u32,
+}
+
+/// What stands out in the equity of one day, each with its time. A day is cut in two where something filled.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mark {
+    pub low: (u32, f64),
+    pub high: (u32, f64),
+    /// The deepest fall within the day, from where to where.
+    pub fall: [(u32, f64); 2],
+    pub last: (u32, f64),
+    /// Right after something filled. Nothing is added to it.
+    filled: bool,
+}
+
+/// The deepest fall from the highest value before it, in dollars and as a part of that value. The two can be different
+/// falls.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Falls {
+    highest: f64,
+    pub worst: (f64, f64),
+}
+
+impl Falls {
+    pub fn from(first: f64) -> Falls {
+        Falls { highest: first, worst: (0.0, 0.0) }
+    }
+
+    pub fn next(&mut self, value: f64) {
+        self.highest = self.highest.max(value);
+        let fall = self.highest - value;
+        self.worst = (self.worst.0.max(fall), self.worst.1.max(fall / self.highest));
+    }
 }
 
 /// The account at `now`. Actions must be in order of time; later ones than `now` are left out. Like the clock itself,
@@ -210,6 +246,8 @@ pub fn play(terms: &Terms, minutes: &[Minute], actions: &[(u32, Action)], now: u
         positions: vec![],
         trades: vec![],
         fills: vec![],
+        marks: vec![],
+        falls: Falls::from(terms.balance),
         last,
         ids: 0,
     };
@@ -322,10 +360,40 @@ impl Account {
             if self.orders.is_empty() && self.positions.is_empty() {
                 break;
             }
+            let fills = self.fills.len();
             self.minute(minute);
+            self.last = *minute;
+            self.mark(minute.time + 60, fills);
         }
         if let Some(last) = minutes.last() {
             self.last = *last;
+        }
+    }
+
+    /// Notes what it is worth now. There were `fills` before whatever happened last.
+    fn mark(&mut self, time: u32, fills: usize) {
+        let filled = self.fills.len() > fills;
+        if self.positions.is_empty() && !filled {
+            return;
+        }
+        let now = (time, self.equity());
+        self.falls.next(now.1);
+        // One second earlier, so that the end of a day still belongs to it.
+        let day = |time: u32| (time - 1) / 86400;
+        match self.marks.last_mut() {
+            Some(last) if !filled && !last.filled && day(last.low.0) == day(time) => {
+                if now.1 < last.low.1 {
+                    last.low = now;
+                }
+                if now.1 > last.high.1 {
+                    last.high = now;
+                }
+                if last.high.1 - now.1 > last.fall[0].1 - last.fall[1].1 {
+                    last.fall = [last.high, now];
+                }
+                last.last = now;
+            }
+            _ => self.marks.push(Mark { low: now, high: now, fall: [now; 2], last: now, filled }),
         }
     }
 
@@ -404,7 +472,17 @@ impl Account {
         });
     }
 
+    /// What the user does at `time`, which must be the account's own.
     pub fn act(&mut self, time: u32, action: &Action) -> Result<(), String> {
+        let fills = self.fills.len();
+        self.change(time, action)?;
+        if self.fills.len() > fills {
+            self.mark(time, fills);
+        }
+        Ok(())
+    }
+
+    fn change(&mut self, time: u32, action: &Action) -> Result<(), String> {
         match *action {
             Action::Market { side, units, stop, target } => {
                 let entry = self.market(side);

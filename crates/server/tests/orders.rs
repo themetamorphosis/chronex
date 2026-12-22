@@ -438,8 +438,13 @@ fn results_notes_and_the_file_survive_a_restart() {
     near(&results["statistics"]["net"], 76.0);
     near(&results["return"], 0.0076);
     near(&results["statistics"]["profit_factor"], 183.0 / 107.0);
-    near(&results["drawdown"], 107.0);
-    near(&results["drawdown_part"], 0.0107);
+    // Both opened at the wrong side of a spread of $10 and paid half of $7: $27 under the $10,000. When the first was
+    // stopped the second was already far ahead, so the $107 were never missing.
+    near(&results["drawdown"], 27.0);
+    near(&results["drawdown_part"], 0.0027);
+    let equity: Vec<f64> = results["equity"].as_array().unwrap().iter().map(|p| p[1].as_f64().unwrap()).collect();
+    let expected = [10_000.0, 9_986.5, 9_973.0, 9_973.0, 10_079.5, 10_076.0];
+    assert!(equity.len() == 6 && equity.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-9), "{equity:?}");
     near(&results["curve"][2][1], 10_076.0);
     assert_eq!(results["curve"][0], json!([after(10), 10_000.0]));
     let first = &results["trades"][0];

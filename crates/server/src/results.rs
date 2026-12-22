@@ -81,8 +81,8 @@ fn pips(account: &Account, t: &Closed) -> f64 {
 pub fn json(account: &Account, start: u32, notes: &Notes, openings: &[i64], asked: &Asked) -> Value {
     let trades = tv_sim::closed(account);
     let all = tv_sim::statistics(&trades);
-    let curve = tv_sim::curve(account, start);
-    let drawdown = tv_sim::drawdown(&curve);
+    // Unlike the statistics, these count open trades too.
+    let drawdown = (!account.marks.is_empty()).then_some(account.falls.worst);
     let tags = notes.iter().map(|(id, note)| (*id, note.tags.clone())).collect();
     let splits = tv_sim::splits(&trades, asked.zone, &asked.starts, &tags).into_iter().map(|(name, groups)| {
         let groups = groups.iter().map(|(name, s)| json!({ "name": name, "statistics": statistics(s) }));
@@ -104,7 +104,8 @@ pub fn json(account: &Account, start: u32, notes: &Notes, openings: &[i64], aske
         "return": all.net / account.terms.balance,
         "drawdown": drawdown.map(|(money, _)| money),
         "drawdown_part": drawdown.map(|(_, part)| part),
-        "curve": curve,
+        "curve": tv_sim::curve(account, start),
+        "equity": tv_sim::equity(account, start),
         "splits": splits.collect::<Value>(),
         "trades": list.collect::<Value>(),
     })
