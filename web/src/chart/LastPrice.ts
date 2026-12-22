@@ -8,6 +8,8 @@ interface Last {
   text: () => string;
   /** When its candle ends, in unix seconds. */
   end: number;
+  /** The replay time. Without it, the real time counts. */
+  now?: number;
 }
 
 interface Style {
@@ -56,7 +58,7 @@ export class LastPrice implements ISeriesPrimitive<Time> {
 
   private y = () => (this.last && this.chart?.series.priceToCoordinate(this.last.close)) ?? null;
   /** Empty when the candle has ended, as it has in old prices. */
-  private left = () => (this.last && this.look?.showCountdown ? countdown(this.last.end - Date.now() / 1000) : "");
+  private left = () => (this.last && this.look?.showCountdown ? countdown(this.last.end - (this.last.now ?? Date.now() / 1000)) : "");
 
   private readonly axis: ISeriesPrimitiveAxisView = {
     coordinate: () => this.y() ?? -100,

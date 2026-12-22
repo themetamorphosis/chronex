@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getCandles, type SymbolInfo } from "../api";
 import * as format from "../format";
 import { statsOf } from "./stats";
@@ -6,6 +6,9 @@ import { statsOf } from "./stats";
 interface Props {
   symbols: SymbolInfo[];
   current: SymbolInfo;
+  /** While replaying: the session, whose prices are those of its time `now`. */
+  session?: number;
+  now?: number;
   onPick: (symbol: SymbolInfo) => void;
 }
 
@@ -19,24 +22,47 @@ const signed = (value: number | undefined, decimals: number, unit = "") => {
 };
 
 /** The right panel: both symbols, and below them the day range and performance of the one on the chart. */
-export function Watchlist({ symbols, current, onPick }: Props) {
+export function Watchlist({ symbols, current, session, now, onPick }: Props) {
   const [stats, setStats] = useState<Record<string, ReturnType<typeof statsOf>>>({});
   const [problem, setProblem] = useState<string>();
 
+  /** Loads them again, or does so later if that is already going on. */
+  const refresh = useRef<() => void>(undefined);
+  const latest = useRef(now);
+
   useEffect(() => {
     const request = new AbortController();
-    Promise.all(
-      symbols.map(async ({ symbol }) => {
-        const { candles } = await getCandles(symbol, "D", { limit: DAYS }, request.signal);
-        return [symbol, statsOf(candles)] as const;
-      }),
-    )
-      .then((all) => setStats(Object.fromEntries(all)))
-      .catch((e: Error) => {
-        if (!request.signal.aborted) setProblem(e.message);
-      });
+    let [busy, again] = [false, false];
+    refresh.current = async () => {
+      again = true;
+      if (busy) return;
+      busy = true;
+      while (again && !request.signal.aborted) {
+        again = false;
+        const asked = latest.current;
+        try {
+          const all = await Promise.all(
+            symbols.map(async ({ symbol }) => {
+              const { candles } = await getCandles(symbol, "D", { limit: DAYS }, request.signal, session);
+              return [symbol, statsOf(candles)] as const;
+            }),
+          );
+          // After a step back these can be too new to show.
+          if (asked !== undefined && latest.current !== undefined && asked > latest.current) continue;
+          setStats(Object.fromEntries(all));
+          setProblem(undefined);
+        } catch (e) {
+          if (!request.signal.aborted) setProblem((e as Error).message);
+        }
+      }
+      busy = false;
+    };
     return () => request.abort();
-  }, [symbols]);
+  }, [symbols, session]);
+  useEffect(() => {
+    latest.current = now;
+    refresh.current?.();
+  }, [symbols, session, now]);
 
   const shown = stats[current.symbol];
   const price = (value: number) => format.price(value, current.decimals);
@@ -53,7 +79,7 @@ export function Watchlist({ symbols, current, onPick }: Props) {
       {symbols.map((s) => {
         const its = stats[s.symbol];
         return (
-          <button key={s.symbol} className={s.symbol === current.symbol ? "line active" : "line"} onClick={() => onPick(s)}>
+          <button key={s.symbol} className={s.symbol === current.symbol ? "line active" : "line"} disabled={session !== undefined && s.symbol !== current.symbol} onClick={() => onPick(s)}>
             <b>{format.ticker(s.symbol)}</b>
             <span>{its ? format.price(its.last, s.decimals) : "—"}</span>
             {signed(its?.change, s.decimals)}

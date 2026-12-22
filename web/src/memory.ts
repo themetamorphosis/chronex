@@ -1,6 +1,7 @@
 import { isTheme, THEMES, type Look, type ThemeName } from "./chart/look";
 import { isChartType, type ChartType } from "./chart/types";
 import { byLength, parse } from "./intervals";
+import { SPEEDS } from "./replay/Clock";
 import { isZone } from "./zones";
 
 /** Which part of the history is on screen. */
@@ -40,6 +41,11 @@ export interface Memory {
   zone?: string;
   axis?: Axis;
   watchlist?: boolean;
+  /** The replay session that is open. */
+  replay?: number;
+  speed?: number;
+  /** Without it, steps are as long as the chart's candles. */
+  step?: string;
 }
 
 const KEY = "chronex";
@@ -70,7 +76,7 @@ export function recall(): Memory {
   } catch {
     return {};
   }
-  const { symbol, tf, favorites, place, prices, type, theme, changes, zone, axis, watchlist } = saved;
+  const { symbol, tf, favorites, place, prices, type, theme, changes, zone, axis, watchlist, replay, speed, step } = saved;
   const isInterval = (text: unknown) => typeof text === "string" && parse(text) === text;
   const goodPlace =
     place && (place.time === null || Number.isFinite(place.time)) && Number.isFinite(place.offset) && place.spacing > 0;
@@ -88,6 +94,9 @@ export function recall(): Memory {
     zone: isZone(zone) ? zone : undefined,
     axis: goodAxis ? axis : undefined,
     watchlist: watchlist === true,
+    replay: Number.isInteger(replay) ? replay : undefined,
+    speed: SPEEDS.includes(speed!) ? speed : undefined,
+    step: isInterval(step) ? step : undefined,
   };
 }
 

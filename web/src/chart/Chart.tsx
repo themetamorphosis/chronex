@@ -1,9 +1,12 @@
-import { createChart, PriceScaleMode, type IChartApi } from "lightweight-charts";
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { createChart, PriceScaleMode, type IChartApi, type MouseEventParams } from "lightweight-charts";
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import * as format from "../format";
 import { recall, remember, type Axis } from "../memory";
+import type { Move } from "../api";
+import type { Clock } from "../replay/Clock";
 import { useKeys } from "../toolbar/useKeys";
-import { History, type Pointed, type View } from "./History";
+import { CandleMenu } from "./CandleMenu";
+import { History, type Pointed, type Start, type View } from "./History";
 import { Legend } from "./Legend";
 import { CHART, START } from "./look";
 import { PriceMenu } from "./PriceMenu";
@@ -20,15 +23,23 @@ const axisOptions = ({ mode, invert }: Axis) => ({ mode: MODES[mode], invertScal
 
 export interface ChartHandle {
   saveImage: () => void;
+  /** Moves the replay clock. Tells whether it moved. */
+  move: (clock: Clock, how: Move, room?: number) => Promise<boolean>;
+  tell: (problem?: string) => void;
 }
 
 interface Props {
   view: View;
   appearance: Appearance;
+  /** Whether a click chooses where the replay starts. */
+  selecting: boolean;
+  onStart: (start: Start) => void;
+  /** What floats over the chart. */
+  children?: ReactNode;
   ref: Ref<ChartHandle>;
 }
 
-export function Chart({ view, appearance, ref }: Props) {
+export function Chart({ view, appearance, selecting, onStart, children, ref }: Props) {
   const main = useRef<HTMLElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi>(null);
@@ -38,6 +49,7 @@ export function Chart({ view, appearance, ref }: Props) {
   const [menu, setMenu] = useState<{ auto: boolean }>();
   const [pointed, setPointed] = useState<Pointed>();
   const [problem, setProblem] = useState<string>();
+  const [candleMenu, setCandleMenu] = useState<{ x: number; y: number; start: Start }>();
   const start = useRef({ axis, appearance });
 
   useEffect(() => {
@@ -76,7 +88,31 @@ export function Chart({ view, appearance, ref }: Props) {
   }, []);
 
   useEffect(() => history.current?.restyle(appearance), [appearance]);
-  useEffect(() => void history.current?.open(view), [view]);
+  useEffect(() => {
+    // Its candle may not be there any more.
+    setCandleMenu(undefined);
+    void history.current?.open(view);
+  }, [view]);
+
+  useEffect(() => {
+    const [made, shown] = [chart.current, history.current];
+    if (!selecting || !made || !shown) return;
+    const move = ({ point }: MouseEventParams) => shown.cut(point);
+    const click = ({ point }: MouseEventParams) => {
+      const start = point && shown.startAt(point.x);
+      if (start) onStart(start);
+    };
+    // The blue line takes the place of the crosshair's.
+    made.applyOptions({ crosshair: { vertLine: { visible: false } } });
+    made.subscribeCrosshairMove(move);
+    made.subscribeClick(click);
+    return () => {
+      made.unsubscribeCrosshairMove(move);
+      made.unsubscribeClick(click);
+      made.applyOptions({ crosshair: { vertLine: { visible: true } } });
+      shown.cut();
+    };
+  }, [selecting, onStart]);
 
   const changeAxis = (part: Partial<Axis>) => {
     const next = { ...axis, ...part };
@@ -101,6 +137,8 @@ export function Chart({ view, appearance, ref }: Props) {
   });
   useImperativeHandle(ref, () => ({
     saveImage: () => saveImage(chart.current!, main.current!, `${format.ticker(view.symbol.symbol)}_${view.tf}`),
+    move: async (clock, how, room) => (await history.current?.move(clock, how, room)) ?? false,
+    tell: setProblem,
   }));
 
   return (
@@ -110,7 +148,14 @@ export function Chart({ view, appearance, ref }: Props) {
         className="canvas"
         onContextMenu={(e) => {
           const axisWidth = chart.current!.priceScale("right").width();
-          if (e.clientX < box.current!.getBoundingClientRect().right - axisWidth) return;
+          const { left, top, right, bottom } = box.current!.getBoundingClientRect();
+          if (e.clientX < right - axisWidth) {
+            const start = history.current!.startAt(e.clientX - left, true);
+            if (!start || e.clientY > bottom - chart.current!.timeScale().height()) return;
+            e.preventDefault();
+            setCandleMenu({ x: e.clientX - left, y: e.clientY - top, start });
+            return;
+          }
           e.preventDefault();
           if (!menu) toggleMenu();
         }}
@@ -126,6 +171,14 @@ export function Chart({ view, appearance, ref }: Props) {
           onAuto={setAuto}
         />
       )}
+      {candleMenu && (
+        <CandleMenu
+          {...candleMenu}
+          onClose={() => setCandleMenu(undefined)}
+          onReplay={() => onStart(candleMenu.start)}
+        />
+      )}
+      {children}
       {problem && <p className="problem">{problem}</p>}
     </main>
   );

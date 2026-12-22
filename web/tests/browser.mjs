@@ -1,7 +1,7 @@
 // Runs the real server and a real browser without a window, for the tests.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -49,10 +49,22 @@ export async function start() {
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
   const profile = mkdtempSync(join(tmpdir(), "chronex-test-"));
-  const server = spawn("target/release/chronex", ["serve", "--port", port], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
+  // The real prices, but sessions of its own: a test must never touch the saved ones.
+  const data = mkdtempSync(join(tmpdir(), "chronex-data-"));
+  symlinkSync(join(ROOT, "data/history"), join(data, "history"));
+  const server = spawn("target/release/chronex", ["serve", "--port", port, "--data", data], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
   const browser = spawn(
     findBrowser(),
-    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "about:blank"],
+    [
+      "--headless=new",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${profile}`,
+      "--no-first-run",
+      // A new browser fetches its own updates after about 10 and 60 seconds, and holds up the page's requests meanwhile.
+      "--disable-component-update",
+      "--disable-background-networking",
+      "about:blank",
+    ],
     { stdio: "ignore" },
   );
   // Whatever ends the tests, nothing is left running.
@@ -66,7 +78,7 @@ export async function start() {
       await Promise.race([ended, sleep(5000)]);
     }
     await Promise.all([stop(server), stop(browser)]);
-    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    for (const folder of [profile, data]) rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   };
 
   try {
@@ -93,12 +105,24 @@ async function connect(address) {
   const waiting = new Map();
   const errors = [];
   let count = 0;
+  let log;
+  let order = 0;
   socket.onmessage = ({ data }) => {
     const { id, result, error, method, params } = JSON.parse(data);
     if (id) {
       const { done, failed } = waiting.get(id);
       waiting.delete(id);
       return error ? failed(new Error(error.message)) : done(result);
+    }
+    if (log && method === "Network.requestWillBeSent" && params.request.url.includes("/api/"))
+      log.push({ id: params.requestId, url: params.request.url, sent: order++, body: params.request.postData });
+    if (log && method === "Network.loadingFinished") {
+      const entry = log.find((e) => e.id === params.requestId);
+      if (entry) {
+        entry.done = order++;
+        entry.answer = send("Network.getResponseBody", { requestId: entry.id }).then(({ body }) => JSON.parse(body));
+        entry.answer.catch(() => {}); // Whoever reads it sees the problem.
+      }
     }
     if (method === "Runtime.exceptionThrown") errors.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
     if (method === "Runtime.consoleAPICalled" && params.type === "error") errors.push(JSON.stringify(params.args));
@@ -128,6 +152,13 @@ async function connect(address) {
 
   return {
     errors,
+    /** From now on every request to the server, in order, with its answer. */
+    async record() {
+      await send("Network.enable", { maxTotalBufferSize: 500_000_000, maxResourceBufferSize: 50_000_000 });
+      return (log = []);
+    },
+    stopRecording: () => void (log = undefined),
+    picture: async () => Buffer.from((await send("Page.captureScreenshot")).data, "base64"),
     run,
     quit: () => void send("Browser.close").catch(() => {}),
     open: (url) => send("Page.navigate", { url }),

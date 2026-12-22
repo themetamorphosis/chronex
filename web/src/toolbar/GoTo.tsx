@@ -6,6 +6,12 @@ import { useDismiss } from "./useDismiss";
 
 interface Props {
   view: View;
+  title?: string;
+  /** Asks for a time on every interval. */
+  timed?: boolean;
+  /** The last moment to choose from, and the date to begin with. */
+  last: number;
+  from?: number;
   zone: string;
   onGo: (time: number) => void;
   onClose: () => void;
@@ -15,10 +21,10 @@ interface Props {
 const dateOf = (time: number) => new Date(time * 1000).toISOString().slice(0, 10);
 
 /** Asks for a date, and for intervals shorter than a day a time in the chosen timezone. */
-export function GoTo({ view, zone, onGo, onClose }: Props) {
-  const { first, last } = view.symbol;
-  const dated = isDated(view.tf);
-  const [date, setDate] = useState(() => dateOf(shifted(last, zone)));
+export function GoTo({ view, title = "Go to date", timed, last, from = last, zone, onGo, onClose }: Props) {
+  const { first } = view.symbol;
+  const dated = !timed && isDated(view.tf);
+  const [date, setDate] = useState(() => dateOf(shifted(from, zone)));
   const [clock, setClock] = useState("00:00");
   const box = useRef<HTMLFormElement>(null);
   useDismiss(box, true, onClose);
@@ -28,7 +34,7 @@ export function GoTo({ view, zone, onGo, onClose }: Props) {
       ref={box}
       className="go-to"
       role="dialog"
-      aria-label="Go to date"
+      aria-label={title}
       onSubmit={(e) => {
         e.preventDefault();
         const midnight = Date.parse(`${date}T00:00Z`) / 1000;
@@ -38,7 +44,7 @@ export function GoTo({ view, zone, onGo, onClose }: Props) {
         onGo(dated ? midnight + 12 * 3600 : fromWall(midnight + (hours || 0) * 3600 + (minutes || 0) * 60, zone));
       }}
     >
-      <h2>Go to date</h2>
+      <h2>{title}</h2>
       <p>
         <input
           type="date"
@@ -52,7 +58,7 @@ export function GoTo({ view, zone, onGo, onClose }: Props) {
         />{" "}
         {!dated && <input type="time" aria-label="Time" value={clock} onChange={(e) => setClock(e.target.value)} />}
       </p>
-      <button className="pick">Go to</button>
+      <button className="pick">{timed ? "Start" : "Go to"}</button>
     </form>
   );
 }

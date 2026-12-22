@@ -167,10 +167,11 @@ impl Sessions {
         Ok(json!({ "deleted": session.id }))
     }
 
+    /// With `symbol`, another symbol at the session's `now`, for the watchlist.
     fn candles(&self, id: &str, query: &HashMap<String, String>) -> Result<Value, Problem> {
-        api::known_only(query.keys(), &["tf", "before", "limit"])?;
+        api::known_only(query.keys(), &["symbol", "tf", "before", "limit"])?;
         let session = find(&self.db(), id)?;
-        let (symbol, minutes) = self.prices(&session.symbol)?;
+        let (symbol, minutes) = self.prices(query.get("symbol").unwrap_or(&session.symbol))?;
         let tf: Timeframe = api::needed(query, "tf")?.parse()?;
         let page = tv_sim::candles(minutes, session.now, tf, api::time(query, "before")?, api::limit(query)?);
         Ok(json!({

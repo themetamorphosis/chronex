@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 export const isTyping = (e: KeyboardEvent) =>
   e.target instanceof HTMLElement && e.target.closest("input, textarea, [contenteditable]") !== null;
 
-/** Shortcuts, named like "Alt+I" or "Shift+F". */
+/** Shortcuts, named like "Alt+I", "Shift+F" or "Shift+ArrowDown". */
 export function useKeys(actions: Record<string, () => void>) {
   const latest = useRef(actions);
   useEffect(() => void (latest.current = actions));

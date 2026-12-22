@@ -11,6 +11,7 @@ import type { Candle } from "../api";
 import * as format from "../format";
 import { isDated } from "../intervals";
 import { endOf, shifted } from "../zones";
+import { CutLine } from "./CutLine";
 import type { View } from "./History";
 import { LastPrice } from "./LastPrice";
 import { colors, THEMES, type Look, type ThemeName } from "./look";
@@ -23,13 +24,18 @@ export interface Appearance {
   zone: string;
 }
 
+/** From this many changed candles on, drawing all of them again is quicker. */
+const MANY = 200;
+
 /** Draws the candles the way the user chose: type, colors and timezone. It never decides which candles. */
 export class Prices {
+  readonly cut = new CutLine(() => this.candles.length - 1);
   private readonly lastPrice = new LastPrice();
   private readonly middle = { updateAllViews: () => this.centerBaseline() };
   private series?: ISeriesApi<SeriesType>;
   private volume?: ISeriesApi<"Histogram">;
   private drawnType?: ChartType;
+  private drawing?: ReturnType<typeof styleOf>;
   private view?: View;
   private candles: Candle[] = [];
   private centering?: number;
@@ -58,6 +64,7 @@ export class Prices {
     const { chart, lastPrice } = this;
     const { type, theme, look } = this.appearance;
     chart.applyOptions(colors(theme, look));
+    this.cut.style(look.background);
     lastPrice.style({
       text: THEMES[theme].axisText,
       background: look.background,
@@ -75,7 +82,8 @@ export class Prices {
       this.volume = undefined;
     }
 
-    const { series: kind, options } = styleOf(type, look);
+    this.drawing = styleOf(type, look);
+    const { series: kind, options } = this.drawing;
     if (type === this.drawnType) {
       this.series!.applyOptions(options);
       this.redraw();
@@ -92,10 +100,12 @@ export class Prices {
     if (old) {
       old.detachPrimitive(lastPrice);
       old.detachPrimitive(this.middle);
+      old.detachPrimitive(this.cut);
       chart.removeSeries(old);
     }
     this.series.attachPrimitive(lastPrice);
     this.series.attachPrimitive(this.middle);
+    this.series.attachPrimitive(this.cut);
   }
 
   /** Changes symbol or interval. */
@@ -107,14 +117,45 @@ export class Prices {
       timeScale: { timeVisible: !dated },
     });
     this.formatPrices();
-    if (!newest) return;
-    const [time, , , , close] = newest;
+    if (newest) this.setLast(newest);
+  }
+
+  private setLast([time, , , , close]: Candle) {
+    const { symbol, tf, clock } = this.view!;
     this.lastPrice.set({
-      ticker: format.ticker(view.symbol.symbol),
+      ticker: format.ticker(symbol.symbol),
       close,
       text: () => this.priceText(close),
-      end: endOf(time, view.tf),
+      end: endOf(time, tf),
+      now: clock?.now,
     });
+  }
+
+  /**
+   * After a move of the replay clock: the candles from `first` on are new. There were `old` of them before.
+   * With `follow` the newest candle stays where it is on screen, otherwise the older ones do.
+   */
+  update(candles: Candle[], first: number, old: number, follow: boolean) {
+    this.candles = candles;
+    this.setLast(candles.at(-1)!);
+    const removed = Math.max(old - candles.length, 0);
+    // The chart can only change its last candle and add new ones.
+    const onlyTheEnd = first >= Math.min(old, candles.length) - 1;
+    this.chart.timeScale().applyOptions({ shiftVisibleRangeOnNewBar: follow });
+    if (!onlyTheEnd || candles.length - first > MANY || removed > MANY) {
+      this.redraw();
+    } else {
+      if (removed) {
+        this.volume?.pop(removed);
+        this.series!.pop(removed);
+      }
+      const shaped = this.shape(candles);
+      for (let i = first; i < candles.length; i++) {
+        this.series!.update(this.item(shaped, i));
+        this.volume?.update(this.volumeItem(i));
+      }
+    }
+    this.chart.timeScale().applyOptions({ shiftVisibleRangeOnNewBar: false });
   }
 
   draw(candles: Candle[]) {
@@ -124,20 +165,25 @@ export class Prices {
 
   private redraw() {
     if (!this.view) return;
-    const { type, look, zone } = this.appearance;
-    const { item } = styleOf(type, look);
-    const dated = isDated(this.view.tf);
-    const times = this.candles.map(([time]) => (dated ? format.tradingDay(time) : shifted(time, zone)) as UTCTimestamp);
     // Emptied first, so that old and new times are never on the chart together, which would move it.
     this.volume?.setData([]);
-    this.series!.setData(this.shape(this.candles).map((candle, i, all) => ({ time: times[i], ...item(candle, all[i - 1]) })));
-    this.volume?.setData(
-      this.candles.map(([, open, , , close, value], i) => ({
-        time: times[i],
-        value,
-        color: close >= open ? look.volumeUp : look.volumeDown,
-      })),
-    );
+    this.series!.setData(this.shape(this.candles).map((_, i, all) => this.item(all, i)));
+    this.volume?.setData(this.candles.map((_, i) => this.volumeItem(i)));
+  }
+
+  private timeOf(i: number) {
+    const [time] = this.candles[i];
+    return (isDated(this.view!.tf) ? format.tradingDay(time) : shifted(time, this.appearance.zone)) as UTCTimestamp;
+  }
+
+  private item(shaped: Candle[], i: number) {
+    return { time: this.timeOf(i), ...this.drawing!.item(shaped[i], shaped[i - 1]) };
+  }
+
+  private volumeItem(i: number) {
+    const [, open, , , close, value] = this.candles[i];
+    const { volumeUp, volumeDown } = this.appearance.look;
+    return { time: this.timeOf(i), value, color: close >= open ? volumeUp : volumeDown };
   }
 
   private formatPrices() {

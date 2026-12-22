@@ -238,6 +238,32 @@ fn no_answer_has_a_minute_after_now() {
     assert_eq!(passed, 14);
 }
 
+/// The watchlist shows the other symbol too, at the time of the session.
+#[test]
+fn the_other_symbol_is_cut_off_at_the_same_time() {
+    let folder = Folder::real();
+    let server = Server::start(&folder);
+    let gold = SYMBOLS.into_iter().find(|s| s.id == "XAU_USD").unwrap();
+    let minutes = tv_core::read(File::open(real_file(gold)).unwrap(), gold.decimals).unwrap();
+    server.create("EUR_USD", START + 17 * 60);
+    fastrand::seed(7);
+    for _ in 0..50 {
+        let time = fastrand::u32(minutes[0].time + 86_400..minutes[minutes.len() - 1].time);
+        let now = ok(server.post("/api/sessions/1/move", &json!({ "to": time })))["now"].as_u64().unwrap() as u32;
+        let past: Vec<_> = minutes.iter().take_while(|m| m.time + 60 <= now).copied().collect();
+        for tf in ["1m", "4h", "D"] {
+            let page = tv_core::candles(&past, tf.parse().unwrap(), None, None, 400);
+            let expected = json!({
+                "candles": rows(&gold, &page.candles), "more_before": page.more_before, "more_after": page.more_after,
+            });
+            let found = ok(server.get(&format!("/api/sessions/1/candles?symbol=XAU_USD&tf={tf}&limit=400")));
+            assert!(found == expected, "{tf} at {now}");
+        }
+    }
+    let (status, answer) = server.get("/api/sessions/1/candles?symbol=GBP_USD&tf=D");
+    assert!(status == 400 && answer["error"].as_str().unwrap().contains("GBP_USD"), "{answer}");
+}
+
 #[test]
 fn a_restart_keeps_the_sessions() {
     let folder = Folder::small();

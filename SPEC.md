@@ -238,7 +238,7 @@ Show a dash when a number can't be worked out, never `NaN` or `Infinity`.
 | `GET /api/candles?symbol&tf&before&after&limit` | Candles oldest first, `[time,o,h,l,c,volume]`, plus `more_before`, `more_after`. At most 5000 |
 | `POST /api/sessions` | Name, symbol, start time, balance, commission, slippage |
 | `GET /api/sessions`, `GET/DELETE /api/sessions/{id}` | List, open, delete |
-| `GET /api/sessions/{id}/candles?tf&before&limit` | Same as candles, cut off at `now` |
+| `GET /api/sessions/{id}/candles?tf&before&limit&symbol` | Same as candles, cut off at `now`. `symbol` is for the watchlist; without it, the session's own |
 | `POST /api/sessions/{id}/move` | `{step:"5m"}`, `{back:"5m"}`, `{to:time}`, `{price, limit}` or `{session:"london"}`. Returns `now`, changed candles, account, what filled |
 | `POST /api/sessions/{id}/orders` | Place, change, cancel, close, part close, reverse |
 | `GET /api/sessions/{id}/results` | Statistics and trades |

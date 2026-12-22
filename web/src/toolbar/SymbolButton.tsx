@@ -6,10 +6,12 @@ import { useDismiss } from "./useDismiss";
 interface Props {
   symbols: SymbolInfo[];
   current: SymbolInfo;
+  /** A replay is of one symbol. */
+  locked: boolean;
   onPick: (symbol: SymbolInfo) => void;
 }
 
-export function SymbolButton({ symbols, current, onPick }: Props) {
+export function SymbolButton({ symbols, current, locked, onPick }: Props) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
 
@@ -17,7 +19,7 @@ export function SymbolButton({ symbols, current, onPick }: Props) {
 
   return (
     <div ref={box} className="symbol">
-      <button className="symbol-button" title="Change symbol" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button className="symbol-button" title={locked ? "Close the replay to change the symbol" : "Change symbol"} disabled={locked} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         {format.ticker(current.symbol)}
         <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor">
           <path d="M9.5 6v3M9.5 17v4M7.5 9.5h4v7h-4zM18.5 7v3M18.5 16v4M16.5 10.5h4v5h-4z" />

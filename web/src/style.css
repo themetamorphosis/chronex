@@ -725,3 +725,80 @@ button {
   display: block;
   color: var(--faint);
 }
+
+.replay-button {
+  position: relative;
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid var(--gap);
+}
+
+.replay-button > button,
+.replay-menu > button {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 8px 0 4px;
+  border-radius: 4px;
+}
+
+.replay-button > button:hover,
+.replay-button > button[aria-pressed="true"],
+.replay-button > button[aria-expanded="true"],
+.replay-menu > button:hover,
+.replay-menu > button[aria-pressed="true"],
+.replay-menu > button[aria-expanded="true"] {
+  background: var(--gap);
+}
+
+.replay-button .menu {
+  top: 35px;
+  left: 8px;
+}
+
+.candle-menu {
+  z-index: 11;
+}
+
+/* Above the time axis. */
+.replay-bar {
+  position: absolute;
+  z-index: 6;
+  bottom: 36px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px;
+  border-radius: 6px;
+  background: var(--bar);
+  box-shadow: 0 0 0 1px var(--edge), 0 2px 4px rgb(0 0 0 / 20%);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.replay-bar > i {
+  width: 1px;
+  height: 24px;
+  margin: 0 4px;
+  background: var(--gap);
+}
+
+.replay-menu {
+  position: relative;
+}
+
+.replay-menu > button {
+  min-width: 44px;
+  justify-content: center;
+  padding: 0 6px;
+}
+
+.replay-menu .menu {
+  top: auto;
+  bottom: 38px;
+}
+
+.replay-menu .menu button {
+  height: 28px;
+}

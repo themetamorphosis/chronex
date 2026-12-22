@@ -1,15 +1,25 @@
-import { PriceScaleMode, type IChartApi } from "lightweight-charts";
-import { getCandles, type Candle, type CandlePage, type SymbolInfo } from "../api";
+import { PriceScaleMode, type IChartApi, type Logical } from "lightweight-charts";
+import { getCandles, moveSession, type Candle, type CandlePage, type Move, type SymbolInfo } from "../api";
 import type { Place, PriceRange } from "../memory";
 import { countIn, type Range } from "../ranges";
+import type { Clock } from "../replay/Clock";
+import { endOf } from "../zones";
 import { START } from "./look";
 import type { Appearance, Prices } from "./Prices";
 
 export interface View {
   symbol: SymbolInfo;
   tf: string;
-  /** Where to go. Without it the same date stays in view. */
-  goto?: { range: Range } | { time: number };
+  /** Where to go: `newest` is how many pixels to leave beside the newest candle. Without it the same date stays in view. */
+  goto?: { range: Range } | { time: number } | { newest: number };
+  /** Only while replaying: then nothing after its time is ever loaded. */
+  clock?: Clock;
+}
+
+/** Where a replay can start: the end of a candle, and how many pixels that candle is from the right edge. */
+export interface Start {
+  time: number;
+  room: number;
 }
 
 /** The candle the legend describes, and the one before it. */
@@ -29,6 +39,7 @@ const PAGE = 5000;
 const KEEP = 20000;
 /** The newest candles are kept for the legend. Heikin Ashi needs some more before them. */
 const NEWEST = 100;
+const FEW = 50;
 const RETRY_MS = 2000;
 /** Pixels right of the newest candle after picking a date range, so the symbol name doesn't cover candles. */
 const RANGE_ROOM = 80;
@@ -36,6 +47,8 @@ const RANGE_ROOM = 80;
 /** Keeps the candles around the visible part loaded, and the visible part where the user left it. */
 export class History {
   private view?: View;
+  /** What was last asked for. Until it has loaded, `view` is still on screen. */
+  private wanted?: View;
   private candles: Candle[] = [];
   private newest: Candle[] = [];
   /** The same candles as the chart type draws them. */
@@ -114,13 +127,22 @@ export class History {
   /** Changes symbol or interval. The old candles stay on screen until the new ones are here. */
   async open(view: View, start?: Place) {
     this.opening?.abort();
+    this.wanted = view;
     const { signal } = (this.opening = new AbortController());
+    const load = () => this.load(view, signal, start);
+    // The replay clock stands still meanwhile, so all answers are of the same time.
+    await (view.clock ? view.clock.turn(load) : load());
+  }
+
+  private async load(view: View, signal: AbortSignal, start?: Place) {
+    if (signal.aborted) return;
     const ask = (range: { before?: number; after?: number; limit: number }) =>
-      getCandles(view.symbol.symbol, view.tf, range, signal);
+      getCandles(view.symbol.symbol, view.tf, range, signal, view.clock?.id);
     const goto = start ? undefined : view.goto;
     let place: Place & { bars?: number } = start ?? this.whereAmI();
     if (goto && "time" in goto) place = { time: goto.time, offset: 0, spacing: place.spacing };
     if (goto && "range" in goto) place = { time: null, offset: 0, spacing: place.spacing };
+    if (goto && "newest" in goto) place = { time: null, offset: goto.newest / place.spacing, spacing: place.spacing };
     try {
       let newest: CandlePage, older: CandlePage, newer: CandlePage | undefined;
       if (place.time === null) {
@@ -253,14 +275,10 @@ export class History {
     if (this.paging || this.retry !== undefined || this.moving !== undefined) return;
     const { signal } = (this.paging = new AbortController());
     try {
-      for (let side = this.missing(); side; side = this.missing()) {
-        const { symbol, tf } = this.view!;
-        const range = side === "older" ? { before: this.candles[0][0] } : { after: this.candles.at(-1)![0] };
-        const page = await getCandles(symbol.symbol, tf, { ...range, limit: PAGE }, signal);
-        if (signal.aborted) return;
-        this.add(side, page);
-        this.events.onProblem(undefined);
-      }
+      const { clock } = this.view!;
+      const next = () => this.loadMore(signal);
+      while (!signal.aborted && this.missing()) await (clock ? clock.turn(next) : next());
+      if (signal.aborted) return;
       this.paging = undefined;
     } catch (e) {
       if (signal.aborted) return;
@@ -271,6 +289,105 @@ export class History {
         void this.fill();
       }, RETRY_MS);
     }
+  }
+
+  private async loadMore(signal: AbortSignal) {
+    const side = this.missing();
+    if (!side || signal.aborted) return;
+    const { symbol, tf, clock } = this.view!;
+    const range = side === "older" ? { before: this.candles[0][0] } : { after: this.candles.at(-1)![0] };
+    const page = await getCandles(symbol.symbol, tf, { ...range, limit: PAGE }, signal, clock?.id);
+    if (signal.aborted) return;
+    this.add(side, page);
+    this.events.onProblem(undefined);
+  }
+
+  /** Moves the replay clock and shows what changed. Tells whether the clock moved. */
+  async move(clock: Clock, how: Move, room = 0) {
+    try {
+      let complete = true;
+      const moved = await clock.turn(async () => {
+        const jump = "to" in how;
+        const { now, candles } = await moveSession(clock.id, jump ? how : { ...how, tf: this.view!.tf });
+        const before = clock.now;
+        clock.set(now);
+        complete = !jump && candles !== null && this.view!.clock === clock && this.change(candles);
+        return now !== before;
+      });
+      if (this.wanted?.clock !== clock) return false;
+      if (complete) this.events.onProblem(undefined);
+      else await this.open("to" in how ? { ...this.wanted, goto: { newest: room } } : this.wanted);
+      return moved;
+    } catch (e) {
+      if (this.wanted?.clock === clock) this.events.onProblem((e as Error).message);
+      return false;
+    }
+  }
+
+  /**
+   * Puts these in place of the candles from the first of them on. False if that would leave a hole or too little for
+   * the legend, so everything has to be loaded again.
+   */
+  private change(changed: Candle[]) {
+    const from = changed[0][0];
+    const upTo = (list: Candle[]) => {
+      const end = list.findLastIndex(([time]) => time < from) + 1;
+      return end === list.length && from > list.at(-1)![0] ? undefined : end;
+    };
+    if (!this.newest.length || !this.candles.length) return false;
+    const [end, newestEnd] = [upTo(this.candles), upTo(this.newest)];
+    // The newest candles aren't loaded while the user looks at much older ones.
+    if (end === undefined && !this.moreAfter) return false;
+    if (end === undefined) {
+      if (newestEnd === undefined) return false;
+      this.newest = [...this.newest.slice(0, newestEnd), ...changed].slice(-NEWEST);
+      if (this.newest.length < FEW) return false;
+      this.shape();
+      this.prices.show(this.view!, this.newest.at(-1));
+      this.point();
+      return true;
+    }
+
+    const place = this.whereAmI();
+    const { position, spacing } = this.position();
+    const range = this.chart.timeScale().getVisibleLogicalRange();
+    const old = this.candles.length;
+    const follow = place.time === null || (range !== null && range.to >= old - 1);
+    if (end === 0) this.moreBefore = true;
+    this.moreAfter = false;
+    this.candles.splice(end, old - end, ...changed);
+    this.newest = this.candles.slice(-NEWEST);
+    this.shape();
+    const removed = Math.max(old - this.candles.length, 0);
+    this.prices.update(this.candles, end, old, follow);
+    this.place = place;
+    if (!follow && removed) {
+      // The chart counts from the newest candle, and now that's an older one.
+      this.moveTo(position + removed, spacing);
+      return true;
+    }
+    // When it follows, the candle that was in the middle no longer is.
+    this.placed = follow && place.time !== null ? { position: NaN, spacing, width: 0 } : this.position();
+    this.point();
+    void this.fill();
+    return true;
+  }
+
+  /** Shows where a replay would start if you clicked there. */
+  cut = (at?: { x: number; y: number }) => this.prices.cut.set(at);
+
+  /** The candle at x, as a place to start a replay. Right of the newest candle it's the newest. */
+  startAt(x: number, exact = false): Start | undefined {
+    const scale = this.chart.timeScale();
+    const at = scale.coordinateToLogical(x);
+    if (at === null || !this.view || !this.candles.length) return undefined;
+    if (exact && !this.candles[at]) return undefined;
+    const index = Math.min(Math.max(at, 0), this.candles.length - 1);
+    const next = this.candles[index + 1];
+    const time = next ? next[0] : (this.view.clock?.now ?? endOf(this.candles[index][0], this.view.tf));
+    // At most half the screen stays empty.
+    const right = scale.width() - (scale.logicalToCoordinate(index as Logical) ?? 0);
+    return { time, room: Math.min(right, scale.width() / 2) };
   }
 
   private stopPaging() {

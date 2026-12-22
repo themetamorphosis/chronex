@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { getSymbols, type SymbolInfo } from "./api";
+import { getSessions, getSymbols, type SymbolInfo } from "./api";
 import { Chart, type ChartHandle } from "./chart/Chart";
 import type { View } from "./chart/History";
 import { lookOf, type Look, type ThemeName } from "./chart/look";
@@ -7,6 +7,9 @@ import type { ChartType } from "./chart/types";
 import { FAVORITES } from "./intervals";
 import { recall, remember } from "./memory";
 import type { Range } from "./ranges";
+import { ReplayBar } from "./replay/ReplayBar";
+import { ReplayButton } from "./replay/ReplayButton";
+import { useReplay } from "./replay/useReplay";
 import { Settings } from "./settings/Settings";
 import { ChartTypes } from "./toolbar/ChartTypes";
 import { GoTo } from "./toolbar/GoTo";
@@ -41,39 +44,46 @@ export function App() {
   const look = useMemo(() => lookOf(theme, changes[theme]), [theme, changes]);
   const appearance = useMemo(() => ({ type, zone, theme, look }), [type, zone, theme, look]);
   const [problem, setProblem] = useState<string>();
+  const replay = useReplay(view, setView, chart, zone);
 
   useEffect(() => {
     const request = new AbortController();
-    getSymbols(request.signal)
-      .then((list) => {
-        const { symbol, tf = "4h" } = recall();
+    const { symbol, tf = "4h", replay: id } = recall();
+    // An open replay goes on where it was, without showing anything newer first.
+    const session = id === undefined ? undefined : getSessions(request.signal).then((all) => all.find((s) => s.id === id));
+    Promise.all([getSymbols(request.signal), session])
+      .then(([list, session]) => {
+        const shown = list.find((s) => s.symbol === (session?.symbol ?? symbol)) ?? list[0];
         setSymbols(list);
-        setView({ symbol: list.find((s) => s.symbol === symbol) ?? list[0], tf });
+        setView({ symbol: shown, tf, clock: session && replay.resume(session) });
+        if (!session) remember({ replay: undefined });
       })
       .catch((e: Error) => {
         if (!request.signal.aborted) setProblem(e.message);
       });
     return () => request.abort();
+    // Only once, when the page opens.
   }, []);
 
   useLayoutEffect(() => void (document.documentElement.dataset.theme = theme), [theme]);
   useKeys({ "Shift+F": toggleFullScreen, "Alt+G": () => setGoingTo(true) });
+  useKeys({ "Shift+ArrowDown": replay.togglePlay, "Shift+ArrowRight": replay.forward, "Shift+ArrowLeft": replay.back });
 
   const pickSymbol = (symbol: SymbolInfo) => {
     remember({ symbol: symbol.symbol });
-    setView((old) => old && { symbol, tf: old.tf });
+    setView((old) => old && { symbol, tf: old.tf, clock: old.clock });
   };
   const pickInterval = useCallback((tf: string) => {
     remember({ tf });
-    setView((old) => old && { symbol: old.symbol, tf });
+    setView((old) => old && { symbol: old.symbol, tf, clock: old.clock });
   }, []);
   const pickRange = (range: Range, tf: string) => {
     remember({ tf });
-    setView((old) => old && { symbol: old.symbol, tf, goto: { range } });
+    setView((old) => old && { symbol: old.symbol, tf, clock: old.clock, goto: { range } });
   };
   const goTo = (time: number) => {
     setGoingTo(false);
-    setView((old) => old && { symbol: old.symbol, tf: old.tf, goto: { time } });
+    setView((old) => old && { symbol: old.symbol, tf: old.tf, clock: old.clock, goto: { time } });
   };
   const toggleWatchlist = () => {
     remember({ watchlist: !watching });
@@ -106,9 +116,10 @@ export function App() {
       <header className="top bar">
         {view && (
           <>
-            <SymbolButton symbols={symbols} current={view.symbol} onPick={pickSymbol} />
+            <SymbolButton symbols={symbols} current={view.symbol} locked={view.clock !== undefined} onPick={pickSymbol} />
             <Intervals current={view.tf} favorites={favorites} onPick={pickInterval} onFavorites={changeFavorites} />
             <ChartTypes current={type} onPick={pickType} />
+            <ReplayButton replay={replay} zone={zone} />
             <div className="far-right">
               <div ref={settingsBox}>
                 <button className="tool" title="Settings" aria-haspopup="dialog" aria-expanded={settings} onClick={() => setSettings(!settings)}>
@@ -145,14 +156,32 @@ export function App() {
         )}
       </header>
       <aside className="left bar" />
-      {view ? <Chart ref={chart} view={view} appearance={appearance} /> : <main className="chart">{problem && <p className="problem">{problem}</p>}</main>}
+      {view ? (
+        <Chart ref={chart} view={view} appearance={appearance} selecting={replay.selecting} onStart={replay.onStart}>
+          {replay.open && <ReplayBar replay={replay} tf={view.tf} />}
+        </Chart>
+      ) : (
+        <main className="chart">{problem && <p className="problem">{problem}</p>}</main>
+      )}
       {view && <IntervalBox onPick={pickInterval} />}
-      {view && goingTo && <GoTo view={view} zone={zone} onGo={goTo} onClose={() => setGoingTo(false)} />}
+      {view && goingTo && <GoTo view={view} last={replay.now === undefined ? view.symbol.last : replay.now - 60} zone={zone} onGo={goTo} onClose={() => setGoingTo(false)} />}
+      {view && replay.asking && (
+        <GoTo
+          view={view}
+          title="Start replay"
+          timed
+          last={view.symbol.last}
+          from={replay.now}
+          zone={zone}
+          onGo={replay.beginAt}
+          onClose={replay.stopAsking}
+        />
+      )}
       <footer className="bottom bar">
         {view && <Ranges onPick={pickRange} onGoTo={() => setGoingTo(true)} />}
-        <Timezone zone={zone} onPick={pickZone} />
+        <Timezone zone={zone} replay={replay.now} onPick={pickZone} />
       </footer>
-      {view && watching && <Watchlist symbols={symbols} current={view.symbol} onPick={pickSymbol} />}
+      {view && watching && <Watchlist key={view.clock?.id} symbols={symbols} current={view.symbol} session={view.clock?.id} now={replay.now} onPick={pickSymbol} />}
       <aside className="right bar">
         {view && (
           <button className="tool" title="Watchlist" aria-pressed={watching} onClick={toggleWatchlist}>
