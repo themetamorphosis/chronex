@@ -1,4 +1,4 @@
-//! The web server: `/api/symbols` and `/api/candles`.
+//! The web server: `/api/symbols`, `/api/candles` and the page itself.
 
 use std::{collections::HashMap, path::Path, sync::Arc};
 
@@ -9,6 +9,7 @@ use axum::{
     routing::get,
 };
 use serde_json::{Value, json};
+use tower_http::services::ServeDir;
 use tv_core::{Minute, SYMBOLS, Symbol, Timeframe};
 
 const MOST: usize = 5000;
@@ -18,7 +19,7 @@ const FAR_FUTURE: i64 = 4_102_444_800;
 type Prices = Arc<Vec<(Symbol, Vec<Minute>)>>;
 type Reply = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
-pub fn serve(history: &Path, port: u16) -> Result<(), String> {
+pub fn serve(history: &Path, web: &Path, port: u16) -> Result<(), String> {
     let prices = std::thread::scope(|scope| {
         SYMBOLS
             .map(|s| (s, scope.spawn(move || crate::load(&history.join(s.file_name()), s))))
@@ -30,13 +31,18 @@ pub fn serve(history: &Path, port: u16) -> Result<(), String> {
         return Err(format!("The {} file has no prices in it", s.name));
     }
 
+    if !web.join("index.html").is_file() {
+        return Err(format!("The page isn't built yet: {} has no index.html. Run: npm --prefix web run build", web.display()));
+    }
+
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime.block_on(async {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
             .await
             .map_err(|e| format!("can't use port {port}: {e}"))?;
         println!("Running at http://{}", listener.local_addr().map_err(|e| e.to_string())?);
-        axum::serve(listener, router(Arc::new(prices))).await.map_err(|e| e.to_string())
+        let app = router(Arc::new(prices)).fallback_service(ServeDir::new(web));
+        axum::serve(listener, app).await.map_err(|e| e.to_string())
     })
 }
 

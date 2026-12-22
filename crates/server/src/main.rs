@@ -6,7 +6,7 @@ use std::{collections::HashMap, fs::File, path::Path, process::ExitCode};
 use tv_core::{Minute, SYMBOLS, Symbol};
 
 const USAGE: &str = "Usage:
-  tv-home serve [--port 8080] [--data data]
+  tv-home serve [--port 8080] [--data data] [--web web/dist]
   tv-home download [EUR_USD|XAU_USD] [--data data] [--until 2026-12-21] [--source URL] [--retry-wait 1]
 
 serve      starts the app on this computer only
@@ -42,8 +42,9 @@ fn run(args: Vec<String>) -> Result<(), String> {
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["serve"] => {
             let port = option("port", "8080").parse().map_err(|_| "--port must be a number up to 65535")?;
+            let web = option("web", "web/dist");
             no_more(&options)?;
-            api::serve(&history, port)
+            api::serve(&history, Path::new(&web), port)
         }
         ["download", ref rest @ ..] if rest.len() <= 1 => {
             let symbols = match rest {

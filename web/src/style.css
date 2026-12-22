@@ -1,0 +1,176 @@
+/* Colors and sizes: SPEC.md 1.1 and 1.3. */
+:root {
+  --chart: #f4f4f4;
+  --bar: #ffffff;
+  --gap: #ebebeb;
+  --text: #000000;
+  --axis-text: #0f0f0f;
+  --legend-value: #636363;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  font: 14px/1.3 -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif;
+}
+
+button {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: default;
+}
+
+/* The gaps are the screen's own color showing between the bars. */
+.screen {
+  display: grid;
+  height: 100vh;
+  background: var(--gap);
+  grid-template:
+    "top top top" 38px
+    ". . ." 4px
+    "left chart right" minmax(0, 1fr)
+    "left line right" 1px
+    "left bottom right" 38px
+    / 52px minmax(0, 1fr) 45px;
+  column-gap: 4px;
+}
+
+.bar {
+  background: var(--bar);
+}
+
+.top {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  padding-left: 56px;
+}
+
+.left {
+  grid-area: left;
+}
+
+.right {
+  grid-area: right;
+}
+
+.bottom {
+  grid-area: bottom;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 10px;
+}
+
+.clock {
+  font-variant-numeric: tabular-nums;
+}
+
+.symbol {
+  position: relative;
+}
+
+.symbol-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 128px;
+  height: 28px;
+  padding: 0 2px 0 12px;
+  border-radius: 14px;
+  background: var(--gap);
+  font-weight: 700;
+}
+
+.symbol-button svg {
+  height: 24px;
+  border-radius: 12px;
+  background: var(--bar);
+}
+
+.menu {
+  position: absolute;
+  z-index: 10;
+  top: 33px;
+  left: 0;
+  padding: 6px 0;
+  border-radius: 6px;
+  background: var(--bar);
+  box-shadow: 0 2px 4px rgb(0 0 0 / 20%);
+}
+
+.menu button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 32px;
+  padding: 0 16px 0 12px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.menu button b {
+  width: 76px;
+}
+
+.menu button:hover,
+.menu .active {
+  background: var(--gap);
+}
+
+.chart {
+  grid-area: chart;
+  position: relative;
+  background: var(--chart);
+}
+
+.canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.legend {
+  position: absolute;
+  z-index: 5;
+  top: 6px;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.legend .title {
+  font-size: 16px;
+}
+
+.legend .values {
+  display: flex;
+  gap: 7px;
+  color: var(--legend-value);
+  font-size: 13px;
+}
+
+.legend b {
+  margin-right: 1px;
+  color: var(--axis-text);
+  font-weight: 400;
+}
+
+.problem {
+  position: absolute;
+  z-index: 5;
+  top: 40%;
+  width: 100%;
+  margin: 0;
+  text-align: center;
+  pointer-events: none;
+}
