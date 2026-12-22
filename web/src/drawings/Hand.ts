@@ -138,6 +138,7 @@ export class Hand {
       this.follow(at);
     }
     const next = () => {
+      if (tool.open) return this.extend();
       const points = drawings.draft?.points;
       // Two clicks at the same place are no line.
       if (!points || (this.placing > 0 && same(points[this.placing], points[this.placing - 1]))) return;
@@ -155,6 +156,24 @@ export class Hand {
       drop: next,
     };
     this.grip = grip;
+  }
+
+  /** The next point of a tool that takes any number of them. A click on the one before ends it. */
+  private extend() {
+    const { draft } = this.drawings;
+    if (!draft) return;
+    const { points } = draft;
+    const before = points[this.placing - 1];
+    const pixel = before && this.painter.pixelOf(before);
+    if (before && (same(points[this.placing], before) || (pixel && this.at && Math.hypot(this.at.x - pixel.x, this.at.y - pixel.y) < STILL))) {
+      // With only one there is nothing yet.
+      if (this.placing < 2) return;
+      this.drawings.sketch({ ...draft, points: points.slice(0, this.placing) });
+      return this.finish();
+    }
+    this.placing++;
+    if (this.placing === MOST_POINTS) return this.finish();
+    this.drawings.sketch({ ...draft, points: [...points, points[this.placing - 1]] });
   }
 
   /** With the button down, until it's let go. */

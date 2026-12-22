@@ -3,7 +3,7 @@ import { getPlaces } from "../api";
 import type { Drawings } from "./Drawings";
 import { clip, direction, distance } from "./geometry";
 import { FONT } from "../chart/look";
-import { inkOf, textOn, type Box, type Drawing, type Handle, type Market, type Note, type Pixel, type Point, type Style, type Tool } from "./model";
+import { inkOf, textOn, type Area, type Box, type Drawing, type Handle, type Market, type Note, type Pixel, type Point, type Style, type Tool } from "./model";
 import { drawLabel, drawPin, onLabel, onPin } from "./labels";
 import { PARTS, priceOf, type Part } from "./moment";
 import { Places, type Loaded } from "./places";
@@ -224,6 +224,7 @@ export class Painter implements ISeriesPrimitive<Time> {
       lines: (style.width && [...(tool.lines?.(pixels, this.area()) ?? []), ...(shapes?.lines ?? [])]) || [],
       head: (style.width && tool.head?.(pixels)) || [],
       boxes: [...(tool.boxes?.(pixels, style) ?? []), ...(shapes?.boxes ?? [])],
+      areas: shapes?.areas ?? [],
       texts: shapes?.texts ?? [],
       pin: shapes?.pin,
       handles: tool.handles?.(pixels) ?? (pixels as Handle[]),
@@ -247,7 +248,7 @@ export class Painter implements ISeriesPrimitive<Time> {
       const form = this.formOf(d);
       if (!form) return false;
       if (form.texts.some((label) => onLabel(at, label)) || (form.pin && onPin(at, form.pin.at))) return true;
-      return [...form.lines, ...form.head].some(([from, to]) => distance(at, [from, to]) <= REACH + form.style.width / 2) || form.boxes.some((box) => box.fill.opacity > 0 && isIn(at, box));
+      return [...form.lines, ...form.head].some(([from, to]) => distance(at, [from, to]) <= REACH + form.style.width / 2) || form.boxes.some((box) => box.fill.opacity > 0 && isIn(at, box)) || form.areas.some((area) => area.fill.opacity > 0 && isWithin(at, area));
     });
     return drawing && { drawing };
   }
@@ -280,8 +281,12 @@ export class Painter implements ISeriesPrimitive<Time> {
             context.strokeStyle = inkOf(style, background);
             context.lineWidth = style.width;
             context.setLineDash(DASHED[style.dash](style.width));
-            if (found.tool.freehand) this.stroke(context, found.lines.map(([from, to]) => [from, to]), width, height);
-            else for (const line of [...found.lines, ...found.head]) {
+            const { freehand, joined, alpha = 1 } = found.tool;
+            const single = freehand || joined;
+            context.globalAlpha = alpha;
+            context.lineCap = alpha < 1 ? "round" : "butt";
+            if (single) this.stroke(context, found.lines.map(([from, to]) => [from, to]), width, height);
+            for (const line of single ? found.head : [...found.lines, ...found.head]) {
               const [from, to, color, dash] = line;
               context.strokeStyle = color ?? inkOf(style, background);
               context.setLineDash((found.head as unknown[]).includes(line) ? [] : DASHED[dash ?? style.dash](style.width));
@@ -296,6 +301,8 @@ export class Painter implements ISeriesPrimitive<Time> {
               context.stroke();
             }
             context.setLineDash([]);
+            context.globalAlpha = 1;
+            context.lineCap = "butt";
             if (found.pin) drawPin(context, found.pin.at, found.pin.color);
             found.texts.forEach((label) => drawLabel(context, label));
             const picked = id === this.drawings.selected || id === this.drawings.draft?.id;
@@ -316,14 +323,23 @@ export class Painter implements ISeriesPrimitive<Time> {
     renderer: () => ({
       draw: (target) =>
         target.useMediaCoordinateSpace(({ context, mediaSize: { width, height } }) => {
-          for (const drawing of this.visible())
-            for (const { from, to, fill } of this.formOf(drawing)?.boxes ?? []) {
+          for (const drawing of this.visible()) {
+            const form = this.formOf(drawing);
+            for (const { points, fill } of form?.areas ?? []) {
+              context.globalAlpha = fill.opacity / 100;
+              context.fillStyle = fill.color;
+              context.beginPath();
+              points.forEach(({ x, y }) => context.lineTo(x, y));
+              context.fill();
+            }
+            for (const { from, to, fill } of form?.boxes ?? []) {
               const [left, right] = [from.x, to.x].sort((a, b) => a - b).map((x) => Math.round(Math.min(Math.max(x, 0), width)));
               const [top, bottom] = [from.y, to.y].sort((a, b) => a - b).map((y) => Math.round(Math.min(Math.max(y, 0), height)));
               context.globalAlpha = fill.opacity / 100;
               context.fillStyle = fill.color;
               context.fillRect(left, top, right - left, bottom - top);
             }
+          }
           context.globalAlpha = 1;
         }),
     }),
@@ -366,6 +382,13 @@ export class Painter implements ISeriesPrimitive<Time> {
 
 const isIn = ({ x, y }: Pixel, { from, to }: Box) =>
   x >= Math.min(from.x, to.x) && x <= Math.max(from.x, to.x) && y >= Math.min(from.y, to.y) && y <= Math.max(from.y, to.y);
+
+/** Inside the outline: a ray to the right of it crosses that an odd number of times. */
+const isWithin = ({ x, y }: Pixel, { points }: Area) =>
+  points.reduce((inside, a, i) => {
+    const b = points[(i + 1) % points.length];
+    return a.y > y !== b.y > y && x < a.x + ((b.x - a.x) * (y - a.y)) / (b.y - a.y) ? !inside : inside;
+  }, false);
 
 const LINE = 12;
 /** A text on a small plate. */
