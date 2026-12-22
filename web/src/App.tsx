@@ -26,6 +26,7 @@ import { Settings } from "./settings/Settings";
 import { ChartTypes } from "./toolbar/ChartTypes";
 import { GoTo } from "./toolbar/GoTo";
 import { IntervalBox } from "./toolbar/IntervalBox";
+import { KeyList } from "./toolbar/KeyList";
 import { Intervals } from "./toolbar/Intervals";
 import { Ranges } from "./toolbar/Ranges";
 import { SymbolButton } from "./toolbar/SymbolButton";
@@ -244,6 +245,7 @@ export function App() {
         <main className="chart">{problem && <p className="problem">{problem}</p>}</main>
       )}
       {view && <IntervalBox onPick={pickInterval} />}
+      <KeyList />
       {view && goingTo && <GoTo view={view} last={replay.now === undefined ? view.symbol.last : replay.now - 60} zone={zone} onGo={goTo} onClose={() => setGoingTo(false)} />}
       {view && replay.asking === "start" && (
         <GoTo

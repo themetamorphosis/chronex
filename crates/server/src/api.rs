@@ -1,6 +1,11 @@
 //! The web server: `/api/symbols`, `/api/candles` and the page itself. Sessions are in `sessions`.
 
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use axum::{
     Json, Router,
@@ -12,6 +17,7 @@ use serde_json::{Value, json};
 use tower_http::services::ServeDir;
 use tv_core::{Candle, Minute, SYMBOLS, Symbol, Timeframe};
 
+use crate::backup;
 use crate::drawings::{self, Drawings};
 use crate::sessions::{self, Sessions};
 
@@ -46,6 +52,7 @@ pub fn serve(data: &Path, web: &Path, port: u16) -> Result<(), String> {
     let saved = Sessions::open(&data.join("app.db"), prices.clone())?;
     let drawn = Drawings::open(&data.join("app.db"), prices.clone())?;
     let indicators = crate::indicators::router(&data.join("app.db"), prices.clone())?;
+    keep_backups(data.to_path_buf());
 
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime.block_on(async {
@@ -58,6 +65,22 @@ pub fn serve(data: &Path, web: &Path, port: u16) -> Result<(), String> {
         let app = app.merge(indicators);
         axum::serve(listener, app).await.map_err(|e| e.to_string())
     })
+}
+
+/// Today's copy of the saved work now, and every new day's while the app stays open.
+fn keep_backups(data: PathBuf) {
+    let copy = move || {
+        if let Err(e) = backup::daily(&data, chrono::Local::now().date_naive()) {
+            eprintln!("THE DAILY BACKUP FAILED: {e}");
+        }
+    };
+    copy();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(3600));
+            copy();
+        }
+    });
 }
 
 fn router(prices: Prices) -> Router {

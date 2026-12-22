@@ -124,3 +124,10 @@ verify replay-speed: menus
 menus: build
 	node web/tests/icons.units.test.mjs
 	node web/tests/menus.test.mjs
+
+# Step 16: starting the app, the daily download and backup, and the list of keys.
+.PHONY: startup
+verify replay-speed: startup
+startup: build
+	node web/tests/start.test.mjs
+	node web/tests/keys.test.mjs
