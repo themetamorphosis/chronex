@@ -122,6 +122,7 @@ export function Settings({ theme, look, changed, starts, labels, onStarts, onLab
           </label>
         </div>
       </section>
+      <p className="credit">Charts: Lightweight Charts™, Apache License 2.0</p>
     </div>
   );
 }

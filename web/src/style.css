@@ -523,6 +523,12 @@ button {
   margin-top: 14px;
 }
 
+.credit {
+  margin: 14px 0 0;
+  color: var(--faint);
+  font-size: 11px;
+}
+
 .row {
   display: flex;
   align-items: center;

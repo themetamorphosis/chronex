@@ -202,3 +202,11 @@ test("save image downloads the chart with its legend", async () => {
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+test("the chart has no logo, and Settings credits the library", async () => {
+  await open();
+  assert.equal(await page.run(`document.querySelectorAll(".chart a, #tv-attr-logo").length`), 0);
+  await press('[title="Settings"]');
+  assert.ok((await page.text(".settings .credit")).includes("Lightweight Charts"));
+  assert.deepEqual(page.errors, []);
+});

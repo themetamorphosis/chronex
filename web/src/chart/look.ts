@@ -97,7 +97,8 @@ export const START = { time: null, offset: 20, spacing: 3.83 };
 export const CHART: DeepPartial<ChartOptions> = {
   autoSize: true,
   localization: { locale: "en-US" },
-  layout: { fontFamily: FONT, fontSize: 12 },
+  // The library's logo is off (CLAUDE.md). Its notice is in THIRD-PARTY.md and Settings names it.
+  layout: { fontFamily: FONT, fontSize: 12, attributionLogo: false },
   crosshair: { mode: CrosshairMode.Normal },
   rightPriceScale: { borderVisible: false, minimumWidth: 61 },
   timeScale: {
