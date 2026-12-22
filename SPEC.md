@@ -201,6 +201,7 @@ Each has a test, for long and short.
 Market, limit, stop. Size as **lots, units, or risk in % or $**. With risk, units = money at risk / distance from entry to stop loss, rounded **down** to
 0.01 lot, and the window shows the real risk. Stop loss and target as price, pips or R. Also: partial close, move to break-even, reverse, close all.
 Default account: $10,000, no commission, no slippage. Balance, commission and slippage are set when a session starts.
+Slippage is in pips: 0.0001 on EUR/USD, 0.01 on XAU/USD.
 
 ### 5.3 On the chart
 
