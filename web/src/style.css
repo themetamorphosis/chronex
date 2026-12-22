@@ -1421,3 +1421,208 @@ button {
 .session-list td form {
   display: flex;
 }
+
+/* Drawings: the left bar, undo and redo, and what floats over the chart while a drawing is selected. */
+.left hr {
+  width: 34px;
+  height: 1px;
+  margin: 6px auto;
+  border: 0;
+  background: var(--gap);
+}
+
+.draw-group {
+  position: relative;
+}
+
+.draw-tool {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 38px;
+}
+
+.draw-tool span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+}
+
+.draw-tool:hover span,
+.cursor .draw-tool[aria-pressed="true"] span {
+  background: var(--gap);
+}
+
+.draw-tool[aria-pressed="true"] span {
+  background: #222222;
+  color: #ffffff;
+}
+
+.cursor .draw-tool[aria-pressed="true"] span {
+  color: inherit;
+}
+
+.draw-tool:disabled,
+.undo-redo .tool:disabled {
+  opacity: 0.3;
+}
+
+.draw-tool:disabled:hover span,
+.undo-redo .tool:disabled:hover {
+  background: none;
+}
+
+/* The arrow only shows when it can be of use, as wide as the space beside the icon. */
+.draw-arrow {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 9px;
+  height: 34px;
+  border-radius: 3px;
+  opacity: 0;
+}
+
+.draw-group:hover .draw-arrow,
+.draw-arrow:focus-visible,
+.draw-arrow[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.draw-arrow:hover,
+.draw-arrow[aria-expanded="true"] {
+  background: var(--gap);
+}
+
+.draw-group .menu {
+  top: 0;
+  left: 54px;
+  width: max-content;
+}
+
+.undo-redo {
+  display: flex;
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid var(--gap);
+}
+
+.style-bar {
+  position: absolute;
+  z-index: 6;
+  top: 57px;
+  right: 0;
+  left: 0;
+  display: flex;
+  width: max-content;
+  margin: 0 auto;
+  padding: 3px 4px;
+  border-radius: 6px;
+  background: var(--bar);
+  box-shadow: 0 0 0 1px var(--edge), 0 2px 4px rgb(0 0 0 / 20%);
+}
+
+.style-bar .tool[aria-pressed="true"] {
+  background: #222222;
+  color: #ffffff;
+}
+
+.style-popup {
+  position: relative;
+}
+
+.style-popup .menu {
+  top: 38px;
+  width: max-content;
+}
+
+.style-popup .swatches {
+  display: grid;
+  grid-template-columns: repeat(3, 32px);
+  padding: 6px;
+}
+
+.swatches button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 4px;
+}
+
+.swatches i {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+}
+
+.swatches input {
+  width: 28px;
+  height: 28px;
+  margin: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.drawing-settings {
+  padding: 8px 12px 12px;
+}
+
+.drawing-settings fieldset {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+}
+
+.drawing-settings legend {
+  padding: 0 0 2px;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.drawing-settings input {
+  width: 100px;
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid var(--faint);
+  border-radius: 6px;
+  background: var(--bar);
+  color: inherit;
+  font: inherit;
+}
+
+.drawing-settings input + input {
+  width: 190px;
+}
+
+.drawing-settings p {
+  margin: 0;
+}
+
+.drawing-settings .pick {
+  justify-content: center;
+  padding: 0;
+}
+
+/* Below what the chart itself has to tell. */
+.drawing-problem {
+  position: absolute;
+  z-index: 5;
+  top: calc(40% + 24px);
+  width: 100%;
+  margin: 0;
+  text-align: center;
+  pointer-events: none;
+}

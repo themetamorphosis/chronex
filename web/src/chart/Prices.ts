@@ -4,10 +4,13 @@ import {
   PriceScaleMode,
   type IChartApi,
   type ISeriesApi,
+  type ISeriesPrimitive,
   type SeriesType,
+  type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
 import type { Candle } from "../api";
+import type { Shown } from "../drawings/Painter";
 import * as format from "../format";
 import { isDated } from "../intervals";
 import type { Starts } from "../sessions";
@@ -52,6 +55,10 @@ export class Prices {
   private view?: View;
   private candles: Candle[] = [];
   private centering?: number;
+  /** The start of the newest candle, also when that isn't loaded. */
+  private newest?: number;
+  /** The drawings. */
+  private guest?: ISeriesPrimitive<Time>;
 
   constructor(
     private readonly chart: IChartApi,
@@ -118,6 +125,7 @@ export class Prices {
       old.detachPrimitive(this.cut);
       old.detachPrimitive(this.labels);
       old.detachPrimitive(this.trades);
+      if (this.guest) old.detachPrimitive(this.guest);
       chart.removeSeries(old);
     }
     this.series.attachPrimitive(lastPrice);
@@ -125,7 +133,22 @@ export class Prices {
     this.series.attachPrimitive(this.cut);
     this.series.attachPrimitive(this.labels);
     this.series.attachPrimitive(this.trades);
+    if (this.guest) this.series.attachPrimitive(this.guest);
   }
+
+  attach(guest: ISeriesPrimitive<Time>) {
+    this.guest = guest;
+    this.series!.attachPrimitive(guest);
+  }
+
+  /** What drawings need to know to find their place. */
+  shown = (): Shown | undefined => {
+    const { view, candles, newest, appearance } = this;
+    if (!view || !candles.length || newest === undefined) return undefined;
+    const { symbol, decimals } = view.symbol;
+    const averaged = appearance.type === "heikin";
+    return { symbol, decimals, tf: view.tf, session: view.clock?.id, candles, newest, background: appearance.look.background, averaged };
+  };
 
   /** Changes symbol or interval. */
   show(view: View, newest?: Candle) {
@@ -141,6 +164,7 @@ export class Prices {
 
   private setLast([time, , , , close]: Candle) {
     const { symbol, tf, clock } = this.view!;
+    this.newest = time;
     this.lastPrice.set({
       ticker: format.ticker(symbol.symbol),
       close,
@@ -234,7 +258,7 @@ export class Prices {
   }
 
   /** In percent the axis counts from the first candle on screen. */
-  private priceText(price: number) {
+  priceText(price: number) {
     const range = this.chart.timeScale().getVisibleLogicalRange();
     if (range && this.chart.priceScale("right").options().mode === PriceScaleMode.Percentage) {
       const first = this.series!.dataByIndex(Math.max(Math.floor(range.from), 0), MismatchDirection.NearestRight);

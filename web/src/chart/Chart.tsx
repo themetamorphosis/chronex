@@ -1,5 +1,7 @@
 import { createChart, PriceScaleMode, type IChartApi, type MouseEventParams } from "lightweight-charts";
 import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { DrawingLayer } from "../drawings/DrawingLayer";
+import type { Drawings } from "../drawings/Drawings";
 import * as format from "../format";
 import { recall, remember, type Axis } from "../memory";
 import type { Move } from "../api";
@@ -43,12 +45,13 @@ interface Props {
   trading?: Trading;
   /** Opens the order window. */
   onOrder: (draft: Draft) => void;
+  drawings: Drawings;
   /** What floats over the chart. */
   children?: ReactNode;
   ref: Ref<ChartHandle>;
 }
 
-export function Chart({ view, appearance, selecting, onStart, trading, onOrder, children, ref }: Props) {
+export function Chart({ view, appearance, selecting, onStart, trading, onOrder, drawings, children, ref }: Props) {
   const main = useRef<HTMLElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi>(null);
@@ -180,6 +183,9 @@ export function Chart({ view, appearance, selecting, onStart, trading, onOrder, 
         }}
       />
       {pointed && <Legend {...pointed} />}
+      {pointed && (
+        <DrawingLayer drawings={drawings} prices={drawn.current!} box={box} symbol={pointed.symbol} zone={appearance.zone} resting={selecting} />
+      )}
       {pointed && trading && (
         <>
           <TradeLayer lines={drawn.current!.trades} box={box} trading={trading} decimals={decimals} selecting={selecting} />

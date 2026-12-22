@@ -4,6 +4,9 @@ import { Chart, type ChartHandle } from "./chart/Chart";
 import type { View } from "./chart/History";
 import { lookOf, type Look, type ThemeName } from "./chart/look";
 import type { ChartType } from "./chart/types";
+import { Drawings } from "./drawings/Drawings";
+import { LeftBar } from "./drawings/LeftBar";
+import { UndoRedo } from "./drawings/UndoRedo";
 import * as format from "./format";
 import { FAVORITES } from "./intervals";
 import { recall, remember } from "./memory";
@@ -52,6 +55,7 @@ export function App() {
   /** The open order window, of this clock's session. Every opening is a new object. */
   const [ordering, setOrdering] = useState<Draft & { clock?: Clock; count: number }>();
   const [panel, setPanel] = useState(() => recall().panel);
+  const [drawings] = useState(() => new Drawings());
   const settingsBox = useRef<HTMLDivElement>(null);
   useDismiss(settingsBox, settings, () => setSettings(false));
   const sessionsBox = useRef<HTMLDivElement>(null);
@@ -160,6 +164,7 @@ export function App() {
             <Intervals current={view.tf} favorites={favorites} onPick={pickInterval} onFavorites={changeFavorites} />
             <ChartTypes current={type} onPick={pickType} />
             <ReplayButton replay={replay} zone={zone} />
+            <UndoRedo drawings={drawings} />
             <div className="far-right">
               <div ref={settingsBox}>
                 <button className="tool" title="Settings" aria-haspopup="dialog" aria-expanded={settings} onClick={() => setSettings(!settings)}>
@@ -199,7 +204,7 @@ export function App() {
           </>
         )}
       </header>
-      <aside className="left bar" />
+      <aside className="left bar">{view && <LeftBar drawings={drawings} onTool={() => replay.selecting && replay.stopSelecting()} />}</aside>
       {view ? (
         <Chart
           ref={chart}
@@ -209,6 +214,7 @@ export function App() {
           onStart={replay.onStart}
           trading={trading}
           onOrder={(draft) => setOrdering((old) => ({ ...draft, clock: view.clock, count: (old?.count ?? 0) + 1 }))}
+          drawings={drawings}
         >
           {replay.open && <ReplayBar replay={replay} tf={view.tf} />}
           {trading && ordering && ordering.clock === view.clock && (

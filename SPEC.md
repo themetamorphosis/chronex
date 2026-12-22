@@ -247,7 +247,8 @@ Show a dash when a number can't be worked out, never `NaN` or `Infinity`.
 | `GET /api/sessions/{id}/results?zone&asia&london&new_york` | Statistics, splits, equity curve and trades. The settings are the timezone and session starts for the splits |
 | `GET /api/sessions/{id}/trades.csv?zone` | The trade list as a file |
 | `PUT /api/sessions/{id}/notes/{trade}` | `{note, tags}` of one trade |
-| `GET/PUT/DELETE /api/drawings` | Per symbol |
+| `GET/PUT/DELETE /api/drawings` | Per symbol. `PUT {symbol, drawings}` adds or replaces by id, `DELETE {symbol, ids}` removes |
+| `GET /api/drawings/places?symbol&tf&times&session` | How many candles start at or before each time, cut off at the session's `now`. Keeps a line in place while one end isn't loaded |
 | `GET/PUT /api/settings` | One JSON object |
 
 Times are unix seconds, UTC. Mistakes return 400 with a sentence a person can understand. While a session is open the browser uses only its session calls.

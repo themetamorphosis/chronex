@@ -1,3 +1,4 @@
+import type { Drawing } from "./drawings/model";
 import { length } from "./intervals";
 
 export interface SymbolInfo {
@@ -239,3 +240,13 @@ export const getResults = (id: number, zone: string, starts: Record<string, stri
 export const csvAddress = (id: number, zone: string) => `/api/sessions/${id}/trades.csv?${new URLSearchParams({ zone })}`;
 export const saveNote = (id: number, trade: number, note: string, tags: string[]) =>
   send<{ id: number; note: string; tags: string[] }>("PUT", `/api/sessions/${id}/notes/${trade}`, { note, tags });
+
+export const getDrawings = (symbol: string) => get<Drawing[]>(`/api/drawings?${new URLSearchParams({ symbol })}`);
+/** Adds these, or puts them in place of the ones with the same id. */
+export const saveDrawings = (symbol: string, drawings: Drawing[]) => send<{ saved: number }>("PUT", "/api/drawings", { symbol, drawings });
+export const deleteDrawings = (symbol: string, ids: string[]) => send<{ deleted: number }>("DELETE", "/api/drawings", { symbol, ids });
+/** For each time how many candles start at or before it, as far as the session may tell. */
+export const getPlaces = async (symbol: string, tf: string, times: number[], session?: number) => {
+  const query = new URLSearchParams({ symbol, tf, times: times.join(","), ...(session !== undefined && { session: String(session) }) });
+  return (await get<{ places: number[] }>(`/api/drawings/places?${query}`)).places;
+};

@@ -176,8 +176,8 @@ async function connect(address) {
       await until("the reloaded page", () => run(`window.old === undefined && document.readyState === "complete"`).catch(() => false));
     },
     async key(key) {
-      const code = { Enter: 13, Escape: 27 }[key];
-      const text = code === 27 ? undefined : code ? "\r" : key;
+      const code = { Enter: 13, Escape: 27, Delete: 46, Backspace: 8 }[key];
+      const text = code === 13 ? "\r" : code ? undefined : key;
       await send("Input.dispatchKeyEvent", { type: "keyDown", key, text, windowsVirtualKeyCode: code });
       await send("Input.dispatchKeyEvent", { type: "keyUp", key, windowsVirtualKeyCode: code });
       await settle();
@@ -235,6 +235,15 @@ async function connect(address) {
       await mouse("mouseReleased", x, to, { button: "left", clickCount: 1 });
       await settle();
     },
+    /** Presses, moves in a straight line and lets go, with Ctrl (2) or Shift (8) held. Few steps make it a fast one. */
+    async dragTo([x1, y1], [x2, y2], { steps = 10, modifiers = 0, during } = {}) {
+      await mouse("mouseMoved", x1, y1, { modifiers });
+      await mouse("mousePressed", x1, y1, { button: "left", buttons: 1, clickCount: 1, modifiers });
+      for (let i = 1; i <= steps; i++) await mouse("mouseMoved", x1 + ((x2 - x1) * i) / steps, y1 + ((y2 - y1) * i) / steps, { button: "left", buttons: 1, modifiers });
+      await during?.();
+      await mouse("mouseReleased", x2, y2, { button: "left", clickCount: 1, modifiers });
+      await settle();
+    },
     async rightClick(x, y) {
       await mouse("mousePressed", x, y, { button: "right", buttons: 2, clickCount: 1 });
       await mouse("mouseReleased", x, y, { button: "right", clickCount: 1 });
@@ -249,6 +258,20 @@ async function connect(address) {
       const color = (i) => `#${rgba.toString("hex", i, i + 3)}`;
       return {
         at: (x, y) => color((y * 1920 + x) * 4),
+        /** The borders of everything in this color inside an area. */
+        find(wanted, { left, top, right, bottom }) {
+          const color = parseInt(wanted.slice(1), 16);
+          const box = { left: Infinity, top: Infinity, right: -1, bottom: -1 };
+          for (let y = top; y < bottom; y++)
+            for (let x = left; x < right; x++) {
+              if (rgba.readUIntBE((y * 1920 + x) * 4, 3) !== color) continue;
+              box.left = Math.min(box.left, x);
+              box.right = Math.max(box.right, x);
+              box.top = Math.min(box.top, y);
+              box.bottom = Math.max(box.bottom, y);
+            }
+          return box.right < 0 ? undefined : box;
+        },
         count(wanted) {
           let n = 0;
           for (let i = 0; i < rgba.length; i += 4) if (color(i) === wanted) n++;

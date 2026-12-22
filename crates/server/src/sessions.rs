@@ -515,7 +515,7 @@ pub fn pip_points(symbol: &Symbol) -> f64 {
     (symbol.pip * 10f64.powi(symbol.decimals as i32)).round()
 }
 
-fn object(body: Result<Json<Value>, JsonRejection>) -> Result<Map<String, Value>, String> {
+pub fn object(body: Result<Json<Value>, JsonRejection>) -> Result<Map<String, Value>, String> {
     match body {
         Ok(Json(Value::Object(map))) => Ok(map),
         Ok(_) => Err("Send one JSON object.".to_string()),

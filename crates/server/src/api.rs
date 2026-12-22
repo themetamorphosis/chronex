@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use tower_http::services::ServeDir;
 use tv_core::{Candle, Minute, SYMBOLS, Symbol, Timeframe};
 
+use crate::drawings::{self, Drawings};
 use crate::sessions::{self, Sessions};
 
 pub const MOST: usize = 5000;
@@ -43,6 +44,7 @@ pub fn serve(data: &Path, web: &Path, port: u16) -> Result<(), String> {
 
     let prices = Arc::new(prices);
     let saved = Sessions::open(&data.join("app.db"), prices.clone())?;
+    let drawn = Drawings::open(&data.join("app.db"), prices.clone())?;
 
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime.block_on(async {
@@ -51,6 +53,7 @@ pub fn serve(data: &Path, web: &Path, port: u16) -> Result<(), String> {
             .map_err(|e| format!("can't use port {port}: {e}"))?;
         println!("Running at http://{}", listener.local_addr().map_err(|e| e.to_string())?);
         let app = router(prices).merge(sessions::router(saved)).fallback_service(ServeDir::new(web));
+        let app = app.merge(drawings::router(drawn));
         axum::serve(listener, app).await.map_err(|e| e.to_string())
     })
 }

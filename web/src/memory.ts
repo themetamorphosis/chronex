@@ -1,5 +1,6 @@
 import { isTheme, THEMES, type Look, type ThemeName } from "./chart/look";
 import { isChartType, type ChartType } from "./chart/types";
+import { optionsOf, type Options } from "./drawings/options";
 import { byLength, parse } from "./intervals";
 import { SPEEDS } from "./replay/Clock";
 import { startsOf, type Starts } from "./sessions";
@@ -59,6 +60,8 @@ export interface Memory {
   size?: { value: string; unit: SizeUnit };
   /** Whether positions and orders are listed under the chart. Until the user chooses, that is when there are any. */
   panel?: boolean;
+  /** What the left bar has switched on. */
+  drawing?: Options;
 }
 
 const KEY = "chronex";
@@ -114,6 +117,7 @@ export function recall(): Memory {
     labels: labels !== false,
     size: size && SIZE_UNITS.includes(size.unit) && Number(size.value) > 0 ? { value: String(size.value), unit: size.unit } : undefined,
     panel: typeof panel === "boolean" ? panel : undefined,
+    drawing: optionsOf(saved.drawing),
   };
 }
 
