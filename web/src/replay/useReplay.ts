@@ -182,7 +182,7 @@ export function useReplay(
     askPrice: () => ask("price"),
     nextSession: (session: SessionId) => jump({ session, at: starts[session] }),
     /** To the end of this day or week, or of the next one when standing at an end. */
-    next: (step: "D" | "W") => jump({ step }),
+    next: (step: "D" | "W") => jump({ step, jump: true }),
     jumpTo: (time: number) => {
       if (!clock) return;
       if (time > clock.now) return jump({ to: time });

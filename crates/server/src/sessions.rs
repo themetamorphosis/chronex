@@ -17,8 +17,12 @@ use chrono::NaiveTime;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Map, Value, json};
 use tv_core::{Minute, Symbol, Timeframe};
+use tv_sim::{Action, Terms};
 
-use crate::api::{self, FAR_FUTURE, MOST, Prices, Reply};
+use crate::{
+    api::{self, FAR_FUTURE, MOST, Prices, Reply},
+    orders,
+};
 
 const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -30,10 +34,19 @@ CREATE TABLE IF NOT EXISTS sessions (
     balance REAL NOT NULL,
     commission REAL NOT NULL,
     slippage REAL NOT NULL
-) STRICT;";
+) STRICT;
+CREATE TABLE IF NOT EXISTS actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session INTEGER NOT NULL,
+    time INTEGER NOT NULL,
+    action TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS actions_of_session ON actions (session);";
 
 /// The furthest a jump to a price looks, ten years.
 const MOST_DAYS: u64 = 3660;
+/// In pips.
+const MOST_SLIPPAGE: f64 = 1000.0;
 
 pub struct Sessions {
     prices: Prices,
@@ -52,7 +65,8 @@ struct Session {
     slippage: f64,
 }
 
-/// What went wrong: a mistake in the question (400), or the file with saved work failing (500).
+/// What went wrong: a mistake in the question (400), a move that needs a yes first (409), or the file with saved
+/// work failing (500).
 struct Problem(StatusCode, String);
 
 impl From<String> for Problem {
@@ -83,11 +97,13 @@ pub fn router(sessions: Sessions) -> Router {
     let candles =
         async |State(app): App, UrlPath(id): UrlPath<String>, Query(query): Asked| reply(app.candles(&id, &query));
     let go = async |State(app): App, UrlPath(id): UrlPath<String>, body: Body| reply(app.go(&id, body));
+    let order = async |State(app): App, UrlPath(id): UrlPath<String>, body: Body| reply(app.order(&id, body));
     Router::new()
         .route("/api/sessions", get(list).post(create))
         .route("/api/sessions/{id}", get(open).delete(delete))
         .route("/api/sessions/{id}/candles", get(candles))
         .route("/api/sessions/{id}/move", post(go))
+        .route("/api/sessions/{id}/orders", post(order))
         .with_state(Arc::new(sessions))
 }
 
@@ -133,6 +149,12 @@ impl Sessions {
         if balance == 0.0 {
             return Err("\"balance\" must be more than 0.".to_string().into());
         }
+        let slippage = amount(&body, "slippage", 0.0)?;
+        let points = slippage * pip_points(symbol);
+        if slippage > MOST_SLIPPAGE || (points - points.round()).abs() > 1e-6 {
+            let text = format!("\"slippage\" must be from 0 to {MOST_SLIPPAGE} pips, in steps of 0.1.");
+            return Err(text.into());
+        }
         let session = Session {
             id: 0,
             name: name.to_string(),
@@ -141,7 +163,7 @@ impl Sessions {
             now: start,
             balance,
             commission: amount(&body, "commission", 0.0)?,
-            slippage: amount(&body, "slippage", 0.0)?,
+            slippage,
         };
         let db = self.db();
         db.execute(
@@ -167,7 +189,10 @@ impl Sessions {
     fn delete(&self, id: &str) -> Result<Value, Problem> {
         let db = self.db();
         let session = find(&db, id)?;
+        let db = db.unchecked_transaction()?;
+        db.execute("DELETE FROM actions WHERE session = ?1", [session.id])?;
         db.execute("DELETE FROM sessions WHERE id = ?1", [session.id])?;
+        db.commit()?;
         Ok(json!({ "deleted": session.id }))
     }
 
@@ -189,9 +214,13 @@ impl Sessions {
     /// time) or `{price, limit}` with the limit in days. With `tf`, the chart's timeframe, the answer has the
     /// changed candles for that chart; without it they are for the step size. After `to`, `session` or `price`
     /// without `tf`, or when more than 5000 changed, `candles` is null and the browser loads them again.
+    ///
+    /// Jumps stop where an order fills or a position closes, and `stopped` says why. Those are `session`, `price`,
+    /// `to`, and a `step` with `jump: true`. Going back takes away what the user did after the new time. If that
+    /// undoes trades, the answer is 409 with their number until the call is repeated with `undo: true`.
     fn go(&self, id: &str, body: Result<Json<Value>, JsonRejection>) -> Result<Value, Problem> {
         let body = object(body)?;
-        api::known_only(body.keys(), &["step", "back", "to", "session", "at", "price", "limit", "tf"])?;
+        api::known_only(body.keys(), &["step", "back", "to", "session", "at", "price", "limit", "tf", "jump", "undo"])?;
         let ways = ["step", "back", "to", "session", "price"].into_iter().filter(|way| body.contains_key(*way));
         if ways.count() != 1 {
             let text = "Give exactly one of \"step\", \"back\", \"to\", \"session\" or \"price\".";
@@ -203,6 +232,10 @@ impl Sessions {
         if body.contains_key("limit") != body.contains_key("price") {
             return Err("Give \"price\" and \"limit\" together.".to_string().into());
         }
+        if body.contains_key("jump") && !body.contains_key("step") {
+            return Err("\"jump\" only goes with \"step\".".to_string().into());
+        }
+        let (jump, undo) = (yes(&body, "jump")?, yes(&body, "undo")?);
         let (step, back, to) = (timeframe(&body, "step")?, timeframe(&body, "back")?, time(&body, "to")?);
         let tf = timeframe(&body, "tf")?.or(step).or(back);
 
@@ -210,20 +243,83 @@ impl Sessions {
         let db = self.db();
         let session = find(&db, id)?;
         let (symbol, minutes) = self.prices(&session.symbol)?;
-        let now = if let Some(step) = step {
-            tv_sim::step_forward(minutes, session.now, step)
+        // A jump that finds nothing still has to look for fills on the way, as far as it searched.
+        let (mut now, missed) = if let Some(step) = step {
+            (tv_sim::step_forward(minutes, session.now, step), None)
         } else if let Some(back) = back {
-            tv_sim::step_back(minutes, session.now, back)
+            (tv_sim::step_back(minutes, session.now, back), None)
         } else if let Some(time) = to {
-            self.reach(symbol, minutes, time)?
+            (self.reach(symbol, minutes, time)?, None)
         } else if body.contains_key("session") {
             next_session(&body, symbol, minutes, session.now)?
         } else {
             reach_price(&body, symbol, minutes, session.now)?
         };
+        let terms = session.terms(symbol);
+        let actions = actions(&db, session.id)?;
+        let mut stopped = None;
+        if now < session.now {
+            let trades = tv_sim::play(&terms, minutes, &actions, session.now)?.trades_after(now);
+            if trades > 0 && !undo {
+                let trades = if trades == 1 { "1 trade".to_string() } else { format!("{trades} trades") };
+                let text = format!("Going back to {} undoes {trades}.", date(now));
+                return Err(Problem(StatusCode::CONFLICT, text));
+            }
+        }
+        let mut account = tv_sim::play(&terms, minutes, &actions, now)?;
+        if (jump || step.is_none())
+            && let Some(time) = account.first_fill_after(session.now)
+        {
+            if time < now || missed.is_some() {
+                now = time;
+                account = tv_sim::play(&terms, minutes, &actions, now)?;
+                let reasons = account.fills.iter().filter(|f| f.time == time);
+                stopped = Some(reasons.map(|f| orders::reason(symbol, f)).collect::<Vec<_>>().join(" "));
+            }
+        } else if let Some(text) = missed {
+            return Err(text.into());
+        }
+        let filled: Vec<_> = account.fills.iter().filter(|f| f.time > session.now).collect();
+
+        let db = db.unchecked_transaction()?;
+        db.execute("DELETE FROM actions WHERE session = ?1 AND time > ?2", params![session.id, now])?;
         db.execute("UPDATE sessions SET now = ?1 WHERE id = ?2", params![now, session.id])?;
+        db.commit()?;
         let changed = tf.and_then(|tf| tv_sim::changed(minutes, session.now, now, tf, MOST));
-        Ok(json!({ "now": now, "candles": changed.map(|c| api::rows(symbol, &c)) }))
+        Ok(json!({
+            "now": now,
+            "candles": changed.map(|c| api::rows(symbol, &c)),
+            "account": orders::account(&account),
+            "filled": orders::fills(symbol, filled),
+            "stopped": stopped,
+        }))
+    }
+
+    /// See `orders::read` for what can be asked. Answers with the account and what filled at once.
+    fn order(&self, id: &str, body: Result<Json<Value>, JsonRejection>) -> Result<Value, Problem> {
+        let ask = orders::read(&object(body)?)?;
+        // Held until it is saved, so the clock can't move in between.
+        let db = self.db();
+        let session = find(&db, id)?;
+        let (symbol, minutes) = self.prices(&session.symbol)?;
+        let terms = session.terms(symbol);
+        let mut actions = actions(&db, session.id)?;
+        let before = tv_sim::play(&terms, minutes, &actions, session.now)?;
+        let new = before.actions(&ask)?;
+        actions.extend(new.iter().map(|action| (session.now, action.clone())));
+        let account = tv_sim::play(&terms, minutes, &actions, session.now)?;
+
+        let db = db.unchecked_transaction()?;
+        for action in &new {
+            let text = serde_json::to_string(action).map_err(|e| e.to_string())?;
+            let row = params![session.id, session.now, text];
+            db.execute("INSERT INTO actions (session, time, action) VALUES (?1, ?2, ?3)", row)?;
+        }
+        db.commit()?;
+        Ok(json!({
+            "account": orders::account(&account),
+            "filled": orders::fills(symbol, &account.fills[before.fills.len()..]),
+        }))
     }
 
     fn reach(&self, symbol: &Symbol, minutes: &[Minute], time: u32) -> Result<u32, String> {
@@ -246,6 +342,11 @@ impl Session {
         })
     }
 
+    fn terms(&self, symbol: &Symbol) -> Terms {
+        let slippage = (self.slippage * pip_points(symbol)).round() as i64;
+        Terms { symbol: *symbol, balance: self.balance, commission: self.commission, slippage }
+    }
+
     fn json(&self) -> Value {
         json!({
             "id": self.id,
@@ -266,6 +367,22 @@ fn find(db: &Connection, id: &str) -> Result<Session, Problem> {
     db.query_row("SELECT * FROM sessions WHERE id = ?1", [number], Session::read).optional()?.ok_or_else(missing)
 }
 
+/// What the user did in this session, oldest first.
+fn actions(db: &Connection, session: i64) -> Result<Vec<(u32, Action)>, Problem> {
+    let mut query = db.prepare("SELECT time, action FROM actions WHERE session = ?1 ORDER BY id")?;
+    let rows = query.query_map([session], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?;
+    rows.map(|row| {
+        let (time, text) = row?;
+        let damaged = |e| Problem(StatusCode::INTERNAL_SERVER_ERROR, format!("A saved order is damaged: {e}"));
+        Ok((time, serde_json::from_str(&text).map_err(damaged)?))
+    })
+    .collect()
+}
+
+fn pip_points(symbol: &Symbol) -> f64 {
+    (symbol.pip * 10f64.powi(symbol.decimals as i32)).round()
+}
+
 fn object(body: Result<Json<Value>, JsonRejection>) -> Result<Map<String, Value>, String> {
     match body {
         Ok(Json(Value::Object(map))) => Ok(map),
@@ -274,7 +391,12 @@ fn object(body: Result<Json<Value>, JsonRejection>) -> Result<Map<String, Value>
     }
 }
 
-fn needed_text<'a>(body: &'a Map<String, Value>, name: &str) -> Result<&'a str, String> {
+fn yes(body: &Map<String, Value>, name: &str) -> Result<bool, String> {
+    let Some(value) = body.get(name) else { return Ok(false) };
+    value.as_bool().ok_or_else(|| format!("\"{name}\" must be true or false, not {value}."))
+}
+
+pub fn needed_text<'a>(body: &'a Map<String, Value>, name: &str) -> Result<&'a str, String> {
     let value = body.get(name).ok_or_else(|| format!("\"{name}\" is missing."))?;
     value.as_str().ok_or_else(|| format!("\"{name}\" must be text, not {value}."))
 }
@@ -296,7 +418,10 @@ fn amount(body: &Map<String, Value>, name: &str, default: f64) -> Result<f64, St
     number.ok_or_else(|| format!("\"{name}\" must be a number, 0 or more, not {value}."))
 }
 
-fn next_session(body: &Map<String, Value>, symbol: &Symbol, minutes: &[Minute], now: u32) -> Result<u32, String> {
+/// Where a jump ends. If what it looks for never comes: how far it looked, and what to tell the user.
+type Target = Result<(u32, Option<String>), String>;
+
+fn next_session(body: &Map<String, Value>, symbol: &Symbol, minutes: &[Minute], now: u32) -> Target {
     let which: tv_sim::Session = needed_text(body, "session")?.parse()?;
     let at = if body.contains_key("at") {
         let text = needed_text(body, "at")?;
@@ -305,23 +430,29 @@ fn next_session(body: &Map<String, Value>, symbol: &Symbol, minutes: &[Minute], 
     } else {
         which.usual_start()
     };
-    tv_sim::next_session(minutes, now, which, at)
-        .ok_or_else(|| format!("The {} prices end before that session starts again.", symbol.name))
+    Ok(match tv_sim::next_session(minutes, now, which, at) {
+        Some(time) => (time, None),
+        None => {
+            let text = format!("The {} prices end before that session starts again.", symbol.name);
+            (tv_sim::move_to(minutes, FAR_FUTURE as u32).unwrap_or(now), Some(text))
+        }
+    })
 }
 
 /// The error must not tell anything about later prices: only what was asked.
-fn reach_price(body: &Map<String, Value>, symbol: &Symbol, minutes: &[Minute], now: u32) -> Result<u32, String> {
+fn reach_price(body: &Map<String, Value>, symbol: &Symbol, minutes: &[Minute], now: u32) -> Target {
     let price = amount(body, "price", 0.0)?;
     let days = &body["limit"];
     let days = days.as_u64().filter(|d| (1..=MOST_DAYS).contains(d));
     let days = days.ok_or_else(|| format!("\"limit\" must be a number of days from 1 to {MOST_DAYS}."))?;
     let points = (price * 2.0 * 10f64.powi(symbol.decimals as i32)).round() as i64;
     let until = now.saturating_add(days as u32 * 86400);
-    tv_sim::reach_price(minutes, now, points, until).ok_or_else(|| {
+    Ok(tv_sim::reach_price(minutes, now, points, until).map(|time| (time, None)).unwrap_or_else(|| {
         let span = if days == 1 { "1 day".to_string() } else { format!("{days} days") };
         let price = format!("{price:.*}", symbol.decimals as usize);
-        format!("{} did not reach {price} within {span}. The clock has not moved.", symbol.name)
-    })
+        let text = format!("{} did not reach {price} within {span}. The clock has not moved.", symbol.name);
+        (tv_sim::move_to(minutes, until).unwrap_or(now), Some(text))
+    }))
 }
 
 fn date(time: u32) -> String {

@@ -124,6 +124,11 @@ fn ok((status, body): (u16, Value)) -> Value {
     body
 }
 
+/// The account of a session without any orders.
+fn untouched() -> Value {
+    json!({ "balance": 10000.0, "equity": 10000.0, "orders": [], "positions": [] })
+}
+
 fn rows(symbol: &Symbol, candles: &[tv_core::Candle]) -> Vec<Value> {
     let p = |price| symbol.middle(price);
     candles.iter().map(|c| json!([c.time, p(c.open), p(c.high), p(c.low), p(c.close), c.volume])).collect()
@@ -189,7 +194,8 @@ fn no_answer_has_a_minute_after_now() {
 
         let moved = ok(server.post(&format!("{url}/move"), &body));
         assert_eq!(moved["now"], now, "{body} from {old}");
-        assert_eq!(moved.as_object().unwrap().len(), 2, "something new in the answer: check it here too");
+        assert_eq!(moved.as_object().unwrap().len(), 5, "something new in the answer: check it here too");
+        assert_eq!((&moved["account"], &moved["filled"], &moved["stopped"]), (&untouched(), &json!([]), &Value::Null));
         let expected = rows(symbol, &whole(5000).candles);
         match moved["candles"].as_array() {
             Some(changed) => {
@@ -313,7 +319,12 @@ fn moving_past_the_ends() {
     assert_eq!(go(json!({ "to": 9_999_999_999_999i64, "tf": "1h" }))["now"], end);
     assert_eq!(go(json!({ "step": "1h" }))["now"], end);
     // Without a timeframe there is no saying which candles changed.
-    assert_eq!(go(json!({ "to": START + 60 })), json!({ "now": START + 60, "candles": null }));
+    assert_eq!(
+        go(json!({ "to": START + 60 })),
+        json!({
+            "now": START + 60, "candles": null, "account": untouched(), "filled": [], "stopped": null,
+        })
+    );
     assert_eq!(go(json!({ "back": "1h" }))["now"], START + 60);
 }
 
@@ -342,6 +353,7 @@ fn mistakes_are_explained() {
         (sessions, new("balance", json!(0)), "balance"),
         (sessions, new("commission", json!(-1)), "commission"),
         (sessions, new("slippage", json!("a lot")), "slippage"),
+        (sessions, new("slippage", json!(0.25)), "0.1"),
         (sessions, new("leverage", json!(30)), "leverage"),
         (go, json!({}), "exactly one"),
         (go, json!({ "step": "5m", "back": "5m" }), "exactly one"),

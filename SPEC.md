@@ -194,12 +194,13 @@ Each has a test, for long and short.
 8. A pending order that fills in a minute that also touches its stop loss: closed at the stop loss, marked "unclear".
    The target can't be hit in the minute the order filled.
 9. Money is USD: price difference x units. 1 lot is 100,000 euros or 100 ounces of gold.
-10. Commission is per lot per side: half on entry, half on exit. Swap is not counted; the results page says so.
+10. Commission is per lot for the whole trade: half on entry, half on exit. With 7, a trade of 1 lot costs $7. Swap is not counted; the results page says so.
 
 ### 5.2 Order window
 
 Market, limit, stop. Size as **lots, units, or risk in % or $**. With risk, units = money at risk / distance from entry to stop loss, rounded **down** to
 0.01 lot, and the window shows the real risk. Stop loss and target as price, pips or R. Also: partial close, move to break-even, reverse, close all.
+Every order becomes its own trade: a sell while long opens a short next to it, it doesn't close the long.
 Default account: $10,000, no commission, no slippage. Balance, commission and slippage are set when a session starts.
 Slippage is in pips: 0.0001 on EUR/USD, 0.01 on XAU/USD.
 

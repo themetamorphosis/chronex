@@ -16,11 +16,13 @@ pub struct Symbol {
     pub name: &'static str,
     pub decimals: u32,
     pub pip: f64,
+    /// Units in one lot: euros, or ounces of gold.
+    pub lot: i64,
 }
 
 pub const SYMBOLS: [Symbol; 2] = [
-    Symbol { id: "EUR_USD", name: "EUR/USD", decimals: 5, pip: 0.0001 },
-    Symbol { id: "XAU_USD", name: "XAU/USD", decimals: 3, pip: 0.01 },
+    Symbol { id: "EUR_USD", name: "EUR/USD", decimals: 5, pip: 0.0001, lot: 100_000 },
+    Symbol { id: "XAU_USD", name: "XAU/USD", decimals: 3, pip: 0.01, lot: 100 },
 ];
 
 impl Symbol {

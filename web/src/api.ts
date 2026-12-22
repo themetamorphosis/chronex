@@ -76,7 +76,8 @@ export const createSession = (name: string, symbol: string, start: number) =>
   post<Session>("/api/sessions", { name, symbol, start });
 
 export type Move =
-  | { step: string }
+  /** A jump stops where a trade opens or closes. */
+  | { step: string; jump?: boolean }
   | { back: string }
   | { to: number }
   /** To where the session next starts, `at` on its city's clock. */

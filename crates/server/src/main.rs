@@ -1,5 +1,6 @@
 mod api;
 mod download;
+mod orders;
 mod sessions;
 
 use std::{collections::HashMap, fs::File, path::Path, process::ExitCode};
