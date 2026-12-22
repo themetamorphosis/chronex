@@ -1,0 +1,32 @@
+# `make verify` must pass before a step is accepted. Each step adds its own tests to it.
+MAKEFLAGS += --jobs=4 --output-sync=target
+.PHONY: verify format lint test build screen audit
+
+# Runs a cargo tool if it's installed. Missing ones are named at the end of verify, never skipped quietly.
+has = cargo $(1) --version >/dev/null 2>&1
+
+verify: format lint test build screen audit
+	@$(call has,fmt) || echo "NOT CHECKED: Rust formatting (rustfmt isn't installed)"
+	@$(call has,clippy) || echo "NOT CHECKED: Rust lint (clippy isn't installed)"
+	@$(call has,audit) || echo "NOT CHECKED: known security holes in Rust packages (cargo-audit isn't installed)"
+	@echo "verify: everything that ran passed"
+
+format:
+	@if $(call has,fmt); then cargo fmt --all --check; fi
+
+lint:
+	@if $(call has,clippy); then cargo clippy --quiet --workspace --all-targets -- -D warnings; fi
+
+test:
+	cargo test --quiet --workspace
+
+build:
+	npm --prefix web run --silent build -- --logLevel warn
+	cargo build --quiet --release
+
+screen: build
+	node web/tests/screen.test.mjs
+
+audit:
+	npm --prefix web audit
+	@if $(call has,audit); then cargo audit --quiet; fi

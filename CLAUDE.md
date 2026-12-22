@@ -11,10 +11,12 @@ The person using it places every trade by hand while replaying old prices.
 1. Read that step in PLAN.md and only the SPEC.md sections it lists.
 2. Tell the user in 3 lines or fewer what you'll build. If something is unclear or the spec looks wrong, ask before writing code.
 3. Build **only that step**. Not the next one, no extras, no "while I'm here".
-4. Run the step's checks yourself. For anything visible, open the app in a browser at 1920x1080, take a screenshot, compare it with the
+4. Add tests for what the step built, then run `make verify`. All of it must pass, including every earlier step's tests. Report any
+   "NOT CHECKED" line it prints. Never remove or loosen a test to make it pass.
+5. Run the step's checks yourself. For anything visible, open the app in a browser at 1920x1080, take a screenshot, compare it with the
    reference picture and fix the differences.
-5. Stop. Report what works, what doesn't and what you didn't check. Never say something works if you didn't see it work.
-6. Commit only after the user says the step is accepted.
+6. Stop. Report what works, what doesn't and what you didn't check. Never say something works if you didn't see it work.
+7. Commit only after the user says the step is accepted.
 
 ## Never
 

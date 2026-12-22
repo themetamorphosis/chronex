@@ -1,0 +1,210 @@
+// Runs the real server and a real browser without a window, for screen.test.mjs.
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { inflateSync } from "node:zlib";
+
+const ROOT = join(import.meta.dirname, "../..");
+const BROWSERS = ["brave-browser", "google-chrome", "chromium", "chromium-browser"];
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** Tries until the answer is truthy. */
+export async function until(what, ask, ms = 5000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const answer = await ask();
+    if (answer) return answer;
+    if (Date.now() > end) throw new Error(`Waited ${ms / 1000}s for ${what}`);
+    await sleep(50);
+  }
+}
+
+function findBrowser() {
+  if (process.env.BROWSER_BIN) return process.env.BROWSER_BIN;
+  const found = process.env.PATH.split(delimiter).flatMap((dir) => BROWSERS.map((name) => join(dir, name))).find(existsSync);
+  if (!found) throw new Error(`No browser found. Install one of ${BROWSERS.join(", ")} or set BROWSER_BIN.`);
+  return found;
+}
+
+const freePort = () =>
+  new Promise((done) => {
+    const probe = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = probe.address();
+      probe.close(() => done(port));
+    });
+  });
+
+async function stop(program) {
+  if (program.exitCode !== null || program.signalCode !== null) return;
+  const ended = new Promise((done) => program.once("exit", done));
+  program.kill();
+  await Promise.race([ended, sleep(3000).then(() => program.kill("SIGKILL"))]);
+}
+
+export async function start() {
+  const port = await freePort();
+  const url = `http://127.0.0.1:${port}`;
+  const profile = mkdtempSync(join(tmpdir(), "tv-home-test-"));
+  const server = spawn("target/release/tv-home", ["serve", "--port", port], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
+  const browser = spawn(
+    findBrowser(),
+    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "about:blank"],
+    { stdio: "ignore" },
+  );
+  // Whatever ends the tests, nothing is left running.
+  process.once("exit", () => [server, browser].forEach((program) => program.kill()));
+  let page;
+  const close = async () => {
+    // Brave starts through a script, so stopping that program alone would leave the browser itself running.
+    if (page) {
+      const ended = new Promise((done) => browser.once("exit", done));
+      page.quit();
+      await Promise.race([ended, sleep(5000)]);
+    }
+    await Promise.all([stop(server), stop(browser)]);
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  };
+
+  try {
+    await until("the server", () => {
+      if (server.exitCode !== null) throw new Error("The server stopped while starting");
+      return fetch(`${url}/api/symbols`).then((r) => r.ok, () => false);
+    }, 20000);
+    const portFile = join(profile, "DevToolsActivePort");
+    const debugPort = await until("the browser", () => existsSync(portFile) && readFileSync(portFile, "utf8").split("\n")[0], 20000);
+    const tab = await until("a tab", async () =>
+      (await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json()).find((t) => t.type === "page"),
+    );
+    page = await connect(tab.webSocketDebuggerUrl);
+    return { url, page, stopServer: () => stop(server), close };
+  } catch (problem) {
+    await close();
+    throw problem;
+  }
+}
+
+async function connect(address) {
+  const socket = new WebSocket(address);
+  await new Promise((done, failed) => Object.assign(socket, { onopen: done, onerror: failed }));
+  const waiting = new Map();
+  const errors = [];
+  let count = 0;
+  socket.onmessage = ({ data }) => {
+    const { id, result, error, method, params } = JSON.parse(data);
+    if (id) {
+      const { done, failed } = waiting.get(id);
+      waiting.delete(id);
+      return error ? failed(new Error(error.message)) : done(result);
+    }
+    if (method === "Runtime.exceptionThrown") errors.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
+    if (method === "Runtime.consoleAPICalled" && params.type === "error") errors.push(JSON.stringify(params.args));
+    if (method === "Log.entryAdded" && params.entry.level === "error") errors.push(params.entry.text);
+  };
+  const send = (method, params = {}) =>
+    new Promise((done, failed) => {
+      waiting.set(++count, { done, failed });
+      socket.send(JSON.stringify({ id: count, method, params }));
+    });
+
+  const run = async (expression) => {
+    const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value;
+  };
+  const mouse = (type, x, y, more = {}) => send("Input.dispatchMouseEvent", { type, x, y, ...more });
+  /** Lets the page draw what the last action changed. */
+  const settle = () => run("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))");
+
+  await send("Runtime.enable");
+  await send("Log.enable");
+  await send("Page.enable");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
+
+  return {
+    errors,
+    run,
+    quit: () => void send("Browser.close").catch(() => {}),
+    open: (url) => send("Page.navigate", { url }),
+    text: (selector) => run(`document.querySelector(${JSON.stringify(selector)})?.innerText.replace(/\\s+/g, " ")`),
+    async move(x, y) {
+      await mouse("mouseMoved", x, y);
+      await settle();
+    },
+    async click(x, y) {
+      await mouse("mouseMoved", x, y);
+      await mouse("mousePressed", x, y, { button: "left", buttons: 1, clickCount: 1 });
+      await mouse("mouseReleased", x, y, { button: "left", clickCount: 1 });
+      await settle();
+    },
+    async drag(from, to, y) {
+      await mouse("mouseMoved", from, y);
+      await mouse("mousePressed", from, y, { button: "left", buttons: 1, clickCount: 1 });
+      // Small steps, like a hand: the chart starts moving only after the first few pixels.
+      for (let x = from; x !== to; ) {
+        x += Math.sign(to - x) * Math.min(3, Math.abs(to - x));
+        await mouse("mouseMoved", x, y, { button: "left", buttons: 1 });
+      }
+      await settle();
+      await sleep(200); // Holding still before letting go, so the chart doesn't glide on.
+      await mouse("mouseReleased", to, y, { button: "left", clickCount: 1 });
+      await settle();
+    },
+    async wheel(x, y, deltaY) {
+      await mouse("mouseWheel", x, y, { deltaX: 0, deltaY });
+      await settle();
+    },
+    /** What is really on screen: at(x, y) gives "#rrggbb", count(color) how many pixels have it. */
+    async pixels() {
+      await settle();
+      const { data } = await send("Page.captureScreenshot");
+      const rgba = decode(Buffer.from(data, "base64"));
+      const color = (i) => `#${rgba.toString("hex", i, i + 3)}`;
+      return {
+        at: (x, y) => color((y * 1920 + x) * 4),
+        count(wanted) {
+          let n = 0;
+          for (let i = 0; i < rgba.length; i += 4) if (color(i) === wanted) n++;
+          return n;
+        },
+      };
+    },
+  };
+}
+
+/**
+ * Unpacks a screenshot (PNG, 8 bits, no interlacing) to 4 bytes a pixel. Not done inside the page, because Brave
+ * adds random noise to pixels that a page reads.
+ */
+function decode(png) {
+  const width = png.readUInt32BE(16);
+  const height = png.readUInt32BE(20);
+  const size = { 2: 3, 6: 4 }[png[25]];
+  if (png[24] !== 8 || !size || png[28] !== 0) throw new Error("The screenshot has an unexpected format");
+  const parts = [];
+  for (let i = 8; i < png.length; i += png.readUInt32BE(i) + 12)
+    if (png.toString("latin1", i + 4, i + 8) === "IDAT") parts.push(png.subarray(i + 8, i + 8 + png.readUInt32BE(i)));
+  const packed = inflateSync(Buffer.concat(parts));
+  const row = width * size;
+  const bytes = Buffer.alloc(row * height);
+  for (let y = 0; y < height; y++) {
+    const filter = packed[y * (row + 1)];
+    for (let x = 0; x < row; x++) {
+      const at = y * row + x;
+      const left = x >= size ? bytes[at - size] : 0;
+      const up = y ? bytes[at - row] : 0;
+      const corner = y && x >= size ? bytes[at - row - size] : 0;
+      let guess = [0, left, up, (left + up) >> 1][filter];
+      if (filter === 4) {
+        const [a, b, c] = [up - corner, left - corner, left + up - 2 * corner].map(Math.abs);
+        guess = a <= b && a <= c ? left : b <= c ? up : corner;
+      }
+      bytes[at] = packed[y * (row + 1) + 1 + x] + guess;
+    }
+  }
+  const rgba = Buffer.alloc(width * height * 4, 255);
+  for (let i = 0; i < width * height; i++) bytes.copy(rgba, i * 4, i * size, i * size + 3);
+  return rgba;
+}
