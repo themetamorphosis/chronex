@@ -243,7 +243,10 @@ Show a dash when a number can't be worked out, never `NaN` or `Infinity`.
 | `POST /api/sessions/{id}/move` | `{step:"5m"}`, `{back:"5m"}`, `{to:time}`, `{price, limit}` or `{session:"london"}`. Returns `now`, changed candles, account, what filled |
 | `GET /api/sessions/{id}/account` | Balance, positions, orders, last bid and ask, and everything that filled |
 | `POST /api/sessions/{id}/orders` | Place, change, cancel, close, part close, reverse. With `preview: true` it only tells what would happen |
-| `GET /api/sessions/{id}/results` | Statistics and trades |
+| `PATCH /api/sessions/{id}` | `{name}`: rename |
+| `GET /api/sessions/{id}/results?zone&asia&london&new_york` | Statistics, splits, equity curve and trades. The settings are the timezone and session starts for the splits |
+| `GET /api/sessions/{id}/trades.csv?zone` | The trade list as a file |
+| `PUT /api/sessions/{id}/notes/{trade}` | `{note, tags}` of one trade |
 | `GET/PUT/DELETE /api/drawings` | Per symbol |
 | `GET/PUT /api/settings` | One JSON object |
 

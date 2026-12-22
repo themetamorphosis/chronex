@@ -91,6 +91,24 @@ impl App {
         answer
     }
 
+    fn try_get(&self, path: &str) -> (u16, String) {
+        let mut reply = self.web.get(format!("{}{path}", self.url)).call().unwrap();
+        (reply.status().as_u16(), reply.body_mut().read_to_string().unwrap())
+    }
+
+    fn get(&self, path: &str) -> Value {
+        let (status, text) = self.try_get(path);
+        assert_eq!(status, 200, "{text}");
+        serde_json::from_str(&text).unwrap()
+    }
+
+    fn change(&self, how: &str, path: &str, body: Value) -> (u16, Value) {
+        let url = format!("{}{path}", self.url);
+        let request = if how == "PUT" { self.web.put(url) } else { self.web.patch(url) };
+        let mut reply = request.header("content-type", "application/json").send(body.to_string()).unwrap();
+        (reply.status().as_u16(), serde_json::from_str(&reply.body_mut().read_to_string().unwrap()).unwrap())
+    }
+
     /// Session 1, at minute 10.
     fn session(&self, symbol: &str, commission: f64) {
         let body = json!({ "name": "T", "symbol": symbol, "start": START + 600, "commission": commission });
@@ -372,4 +390,84 @@ fn mistakes_are_explained_and_change_nothing() {
     }
     let account = app.account();
     assert_eq!((account["positions"].as_array().unwrap().len(), &account["balance"]), (1, &json!(10000.0)));
+}
+
+#[test]
+fn results_notes_and_the_file_survive_a_restart() {
+    let mut app = App::new();
+    app.session("EUR_USD", 7.0);
+    let url = "/api/sessions/1/results?zone=Etc/GMT-6";
+    let empty = app.get(url);
+    assert_eq!((&empty["trades"], &empty["statistics"]["win_rate"]), (&json!([]), &Value::Null));
+    assert_eq!((&empty["drawdown"], &empty["return"]), (&Value::Null, &json!(0.0)));
+
+    // 1 lot from 1.10010, stopped at 1.09910 in minute 61: -$100 - $7. 1R is $100.
+    app.order(json!({ "place": "market", "side": "buy", "lots": 1, "stop_loss": { "pips": 10 } }));
+    // 1 lot sold at 1.10000, closed at the ask 1.09810 after minute 61: $190 - $7.
+    app.order(json!({ "place": "market", "side": "sell", "lots": 1 }));
+    app.go(json!({ "step": "1h" }));
+    app.go(json!({ "to": after(61) }));
+    app.order(json!({ "close": 2 }));
+    let note = json!({ "note": " Late, \"again\" ", "tags": ["news", " ", "A+", "news "] });
+    let (status, saved) = app.change("PUT", "/api/sessions/1/notes/2", note);
+    assert_eq!((status, saved), (200, json!({ "id": 2, "note": "Late, \"again\"", "tags": ["news", "A+"] })));
+    assert_eq!(app.change("PATCH", "/api/sessions/1", json!({ "name": " Öl: May/1 " })).1["name"], "Öl: May/1");
+
+    app.start();
+    assert_eq!(app.get("/api/sessions")[0]["name"], "Öl: May/1");
+    assert_eq!(app.get("/api/sessions/1")["now"], after(61));
+    let results = app.get(url);
+    let near = |found: &Value, expected: f64| assert!((found.as_f64().unwrap() - expected).abs() < 1e-9, "{found}");
+    near(&results["statistics"]["net"], 76.0);
+    near(&results["return"], 0.0076);
+    near(&results["statistics"]["profit_factor"], 183.0 / 107.0);
+    near(&results["drawdown"], 107.0);
+    near(&results["drawdown_part"], 0.0107);
+    near(&results["curve"][2][1], 10_076.0);
+    assert_eq!(results["curve"][0], json!([after(10), 10_000.0]));
+    let first = &results["trades"][0];
+    assert_eq!(
+        (&first["id"], &first["exit"], &first["why"], &first["r"]),
+        (&json!(1), &json!(1.0991), &json!("stop_loss"), &json!(-1.07))
+    );
+    let second = &results["trades"][1];
+    assert_eq!(
+        (&second["note"], &second["tags"], &second["r"]),
+        (&json!("Late, \"again\""), &json!(["news", "A+"]), &Value::Null)
+    );
+    assert_eq!(results["splits"][3]["groups"][0]["name"], "19:00");
+
+    // 13:40 UTC is 19:40 in UTC+6.
+    let (status, file) = app.try_get("/api/sessions/1/trades.csv?zone=Etc/GMT-6");
+    let expected = "\
+        Trade,Symbol,Side,Lots,Opened (UTC+6),Entry,First stop loss,Closed (UTC+6),Exit,Closed by,Commission,Profit,Pips,R,Unclear,Tags,Note\r\n\
+        1,EUR/USD,Long,1,2024-02-14 19:40,1.10010,1.09910,2024-02-14 20:31,1.09910,Stop loss,7.00,-107.00,-10.0,-1.07,,,\r\n\
+        2,EUR/USD,Short,1,2024-02-14 19:40,1.10000,,2024-02-14 20:31,1.09810,You,7.00,183.00,19.0,,,news; A+,\"Late, \"\"again\"\"\"\r\n";
+    assert_eq!((status, file.as_str()), (200, expected));
+
+    // Undone, and the next trade with that number starts without a note.
+    app.go(json!({ "to": after(5), "undo": true }));
+    app.order(json!({ "place": "market", "side": "buy", "lots": 1 }));
+    app.order(json!({ "place": "market", "side": "buy", "lots": 1 }));
+    app.order(json!({ "close": "all" }));
+    assert_eq!(app.get(url)["trades"][1]["note"], "");
+
+    let note = |body| app.change("PUT", "/api/sessions/1/notes/1", body);
+    let missing = app.change("PUT", "/api/sessions/1/notes/9", json!({ "note": "", "tags": [] }));
+    let unnamed = app.change("PATCH", "/api/sessions/1", json!({ "name": " " }));
+    let bad = [
+        (note(json!({ "note": "a", "tags": "b" })), "list"),
+        (note(json!({ "note": "a" })), "tags"),
+        (missing, "9"),
+        (unnamed, "name"),
+    ];
+    for ((status, answer), word) in bad {
+        assert!(status == 400 && answer["error"].as_str().unwrap().contains(word), "{answer}");
+    }
+    for (query, word) in [("zone=Mars", "Mars"), ("asia=25:00", "25:00"), ("berlin=08:00", "berlin")] {
+        for path in ["results", "trades.csv"] {
+            let (status, answer) = app.try_get(&format!("/api/sessions/1/{path}?{query}"));
+            assert!(status == 400 && answer.contains(word), "{answer}");
+        }
+    }
 }

@@ -51,7 +51,7 @@ test("risk 1%, start at minus the spread, and lose about $100 at the stop loss",
   await setInput("Stop loss", "17");
   await choose("Target in", "r");
   await setInput("Target", "20");
-  await until("the real risk", async () => (await page.text(".outcome")).includes("Real risk$"));
+  await until("the real risk and the target", async () => /Real risk\$.*\+20\.00R/.test(await page.text(".outcome")));
   // $100 / 17 pips is 0.588 lots, rounded down: 0.58 x 17 x $10 = $98.60.
   assert.match(await page.text(".outcome"), /0\.58 lots · 58,000 units Real risk\$98\.60 .*\u2212\$98\.60 · \u22121\.00R .*\+20\.00R/);
   assert.equal((await trades()).account.positions.length, 0, "typing places nothing");

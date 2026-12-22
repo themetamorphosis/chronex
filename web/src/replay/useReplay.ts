@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type RefObject } from "react";
-import { createSession, getSessions, getTrades, previewOrder, Refusal, sendOrder, type Move, type OrderAsk, type Session } from "../api";
+import { createSession, getSessions, getTrades, previewOrder, Refusal, sendOrder, type Move, type OrderAsk, type Session, type SymbolInfo } from "../api";
 import type { ChartHandle } from "../chart/Chart";
 import type { Start, View } from "../chart/History";
 import { START } from "../chart/look";
@@ -24,6 +24,7 @@ export function useReplay(
   chart: RefObject<ChartHandle | null>,
   zone: string,
   starts: Starts,
+  symbols: SymbolInfo[],
 ) {
   /** The clock keeps the time and the trades. This only shows them again. */
   const [, changed] = useReducer((n: number) => n + 1, 0);
@@ -51,7 +52,9 @@ export function useReplay(
     const clock = await resume(session);
     setChoosing(false);
     setOffer(undefined);
-    setView((old) => old && { ...old, clock, goto: { newest: room } });
+    const symbol = symbols.find((s) => s.symbol === session.symbol);
+    remember({ symbol: session.symbol });
+    setView((old) => old && { ...old, symbol: symbol ?? old.symbol, clock, goto: { newest: room } });
   };
   const choose = () => {
     setOffer(undefined);
@@ -67,6 +70,14 @@ export function useReplay(
     if (!clock) return;
     remember({ replay: undefined });
     setView((old) => old && { ...old, clock: undefined, goto: undefined });
+  };
+  /** From the list, also while another one is open. */
+  const openSaved = async (session: Session) => {
+    setPlaying(false);
+    setSelecting(false);
+    setAsking(undefined);
+    setUndoing(undefined);
+    await enter(session, ROOM);
   };
   /** The Replay button. */
   const toggle = async () => {
@@ -208,6 +219,7 @@ export function useReplay(
     speed,
     step,
     resume,
+    openSaved,
     toggle,
     close,
     onStart,

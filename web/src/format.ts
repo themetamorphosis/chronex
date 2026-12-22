@@ -30,6 +30,16 @@ export const pips = (value: number) => `${signed(value, 1)} pips`;
 export const r = (value: number | null) => (value === null ? "\u2014" : `${signed(value, 2)}R`);
 /** 0.50, and more decimals only when they are needed. */
 export const lots = (value: number) => value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 5 });
+/** 55.6% of a part of 1, with `sign` +5.0% */
+export const percent = (part: number, sign = false) => `${sign ? signed(part * 100, 1) : signed(part * 100, 1).replace("+", "")}%`;
+/** 45m, 2h 15m or 3d 4h */
+export const duration = (seconds: number) => {
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  const hours = Math.round(minutes / 60);
+  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
+};
 export const sideName = (side: "buy" | "sell") => (side === "buy" ? "Buy" : "Sell");
 
 /** +0.00280 (+0.26%), counted from the previous close. */

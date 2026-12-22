@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { getSessions, getSymbols, type SymbolInfo } from "./api";
+import { getSessions, getSymbols, type ClosedTrade, type SymbolInfo } from "./api";
 import { Chart, type ChartHandle } from "./chart/Chart";
 import type { View } from "./chart/History";
 import { lookOf, type Look, type ThemeName } from "./chart/look";
@@ -12,7 +12,9 @@ import { ReplayBar } from "./replay/ReplayBar";
 import type { Clock } from "./replay/Clock";
 import { PriceJump } from "./replay/PriceJump";
 import { ReplayButton } from "./replay/ReplayButton";
+import { SessionList } from "./replay/SessionList";
 import { useReplay } from "./replay/useReplay";
+import { BottomPanel } from "./results/BottomPanel";
 import { startsOf, type Starts } from "./sessions";
 import { Settings } from "./settings/Settings";
 import { ChartTypes } from "./toolbar/ChartTypes";
@@ -23,7 +25,6 @@ import { Ranges } from "./toolbar/Ranges";
 import { SymbolButton } from "./toolbar/SymbolButton";
 import { Timezone } from "./toolbar/Timezone";
 import { OrderWindow, type Draft } from "./trading/OrderWindow";
-import { TradePanel } from "./trading/TradePanel";
 import { Undo } from "./trading/Undo";
 import { useDismiss } from "./toolbar/useDismiss";
 import { useKeys } from "./toolbar/useKeys";
@@ -45,6 +46,7 @@ export function App() {
   const [starts, setStarts] = useState(() => startsOf(recall().starts));
   const [labels, setLabels] = useState(() => recall().labels ?? true);
   const [settings, setSettings] = useState(false);
+  const [listingSessions, setListingSessions] = useState(false);
   const [goingTo, setGoingTo] = useState(false);
   const [watching, setWatching] = useState(() => recall().watchlist ?? false);
   /** The open order window, of this clock's session. Every opening is a new object. */
@@ -52,6 +54,8 @@ export function App() {
   const [panel, setPanel] = useState(() => recall().panel);
   const settingsBox = useRef<HTMLDivElement>(null);
   useDismiss(settingsBox, settings, () => setSettings(false));
+  const sessionsBox = useRef<HTMLDivElement>(null);
+  useDismiss(sessionsBox, listingSessions, () => setListingSessions(false));
   const chart = useRef<ChartHandle>(null);
   const look = useMemo(() => lookOf(theme, changes[theme]), [theme, changes]);
   const appearance = useMemo(
@@ -59,7 +63,7 @@ export function App() {
     [type, zone, theme, look, labels, starts],
   );
   const [problem, setProblem] = useState<string>();
-  const replay = useReplay(view, setView, chart, zone, starts);
+  const replay = useReplay(view, setView, chart, zone, starts, symbols);
 
   useEffect(() => {
     const request = new AbortController();
@@ -100,6 +104,11 @@ export function App() {
   const goTo = (time: number) => {
     setGoingTo(false);
     setView((old) => old && { symbol: old.symbol, tf: old.tf, clock: old.clock, goto: { time } });
+  };
+  const showTrade = (trade: ClosedTrade) => {
+    trading?.pause();
+    // The times of fills are the ends of their minutes.
+    goTo(trade.opened - 60);
   };
   const { trading } = replay;
   const count = trading ? trading.account.positions.length + trading.account.orders.length : 0;
@@ -252,11 +261,13 @@ export function App() {
       )}
       {view && replay.asking === "price" && <PriceJump decimals={view.symbol.decimals} onJump={replay.jumpToPrice} onClose={replay.stopAsking} />}
       {replay.undoing && <Undo text={replay.undoing} onYes={replay.undo} onClose={replay.keepTrades} />}
-      {view && trading && listing && <TradePanel trading={trading} decimals={view.symbol.decimals} />}
+      {view?.clock && trading && listing && (
+        <BottomPanel key={view.clock.id} session={view.clock.id} trading={trading} decimals={view.symbol.decimals} zone={zone} starts={starts} onShow={showTrade} />
+      )}
       <footer className="bottom bar">
         {view && <Ranges onPick={pickRange} onGoTo={() => setGoingTo(true)} />}
         {trading && (
-          <button className="account" title="Positions and orders" aria-pressed={listing} onClick={togglePanel}>
+          <button className="account" title="Positions, trades and results" aria-pressed={listing} onClick={togglePanel}>
             <span>Positions {trading.account.positions.length}</span>
             <span>Orders {trading.account.orders.length}</span>
             <span>Balance {format.money(trading.account.balance)}</span>
@@ -268,11 +279,32 @@ export function App() {
       {view && watching && <Watchlist key={view.clock?.id} symbols={symbols} current={view.symbol} session={view.clock?.id} now={replay.now} onPick={pickSymbol} />}
       <aside className="right bar">
         {view && (
-          <button className="tool" title="Watchlist" aria-pressed={watching} onClick={toggleWatchlist}>
-            <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.2">
-              <path d="M7 4.5h14v19H7zM10 9.5h8M10 14h8M10 18.5h8" />
-            </svg>
-          </button>
+          <>
+            <button className="tool" title="Watchlist" aria-pressed={watching} onClick={toggleWatchlist}>
+              <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.2">
+                <path d="M7 4.5h14v19H7zM10 9.5h8M10 14h8M10 18.5h8" />
+              </svg>
+            </button>
+            <div ref={sessionsBox}>
+              <button className="tool" title="Sessions" aria-haspopup="dialog" aria-expanded={listingSessions} onClick={() => setListingSessions(!listingSessions)}>
+                <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round">
+                  <path d="M4.5 21.5v-15h6l2 2.5h11v12.5zM12 12.5v5.5l5-2.75z" />
+                </svg>
+              </button>
+              {listingSessions && (
+                <SessionList
+                  symbols={symbols}
+                  current={view.symbol}
+                  open={view.clock?.id}
+                  now={replay.now}
+                  zone={zone}
+                  onOpen={replay.openSaved}
+                  onCloseReplay={replay.close}
+                  onClose={() => setListingSessions(false)}
+                />
+              )}
+            </div>
+          </>
         )}
       </aside>
     </div>

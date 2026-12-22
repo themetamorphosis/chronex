@@ -27,6 +27,14 @@ impl std::str::FromStr for Session {
 }
 
 impl Session {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Asia => "Asia",
+            Self::London => "London",
+            Self::NewYork => "New York",
+        }
+    }
+
     fn city(self) -> Tz {
         match self {
             Self::Asia => Tokyo,
@@ -73,6 +81,17 @@ pub fn next_session(minutes: &[Minute], now: u32, session: Session, at: NaiveTim
             return new;
         }
     }
+}
+
+/// The session that started last, at `time` or before it. `starts` are on the clocks of their cities.
+pub fn session_at(time: u32, starts: &[(Session, NaiveTime)]) -> Option<Session> {
+    let last_start = |session: Session, at: NaiveTime| {
+        let city = session.city();
+        let today = DateTime::from_timestamp(time as i64, 0)?.with_timezone(&city).date_naive();
+        let start = |days| city.from_local_datetime(&(today - Days::new(days)).and_time(at)).earliest();
+        (0..3).filter_map(start).map(|t| t.timestamp()).find(|&start| start <= time as i64)
+    };
+    starts.iter().filter_map(|&(s, at)| Some((last_start(s, at)?, s))).max_by_key(|(start, _)| *start).map(|(_, s)| s)
 }
 
 /// The clock at the end of the first minute after `now` that reaches `price`, looking no later than `until`.

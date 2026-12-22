@@ -33,8 +33,9 @@ async function ask<T>(path: string, how: RequestInit): Promise<T> {
 }
 
 const get = <T>(path: string, signal?: AbortSignal) => ask<T>(path, { signal });
-const post = <T>(path: string, body: object) =>
-  ask<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const send = <T>(method: string, path: string, body: object) =>
+  ask<T>(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const post = <T>(path: string, body: object) => send<T>("POST", path, body);
 
 export const getSymbols = (signal: AbortSignal) => get<SymbolInfo[]>("/api/symbols", signal);
 
@@ -76,14 +77,22 @@ export async function getCandles(
 export interface Session {
   id: number;
   symbol: string;
+  name: string;
+  /** The replay time it began with. */
+  start: number;
   /** The end of the last minute that may be seen. */
   now: number;
+  /** What it began with. */
+  balance: number;
 }
 
 /** Newest first. */
 export const getSessions = (signal?: AbortSignal) => get<Session[]>("/api/sessions", signal);
-export const createSession = (name: string, symbol: string, start: number) =>
-  post<Session>("/api/sessions", { name, symbol, start });
+/** Without `terms`: $10,000 and no costs. Commission is per lot, slippage in pips. */
+export const createSession = (name: string, symbol: string, start: number, terms?: { balance: number; commission: number; slippage: number }) =>
+  post<Session>("/api/sessions", { name, symbol, start, ...terms });
+export const renameSession = (id: number, name: string) => send<Session>("PATCH", `/api/sessions/${id}`, { name });
+export const deleteSession = (id: number) => ask<{ deleted: number }>(`/api/sessions/${id}`, { method: "DELETE" });
 
 export type Side = "buy" | "sell";
 export type Kind = "market" | "limit" | "stop";
@@ -174,3 +183,59 @@ export type Move =
  */
 export const moveSession = (id: number, move: Move & { tf?: string; undo?: boolean }) =>
   post<OrderReply & { now: number; candles: Candle[] | null; stopped: string | null }>(`/api/sessions/${id}/move`, move);
+
+/** What can't be worked out is null. */
+export interface Statistics {
+  trades: number;
+  net: number;
+  /** From 0 to 1. */
+  win_rate: number | null;
+  profit_factor: number | null;
+  average_r: number | null;
+  expectancy: number | null;
+  largest_win: number | null;
+  largest_loss: number | null;
+  winning_run: number;
+  losing_run: number;
+  /** In seconds. */
+  average_time: number | null;
+}
+/** Everything that came from one order, as far as it is closed. */
+export interface ClosedTrade {
+  id: number;
+  side: Side;
+  lots: number;
+  /** What is not closed yet. */
+  open_lots: number;
+  opened: number;
+  entry: number;
+  closed: number;
+  /** The average, if parts closed at different prices. */
+  exit: number;
+  why: Fill["what"];
+  profit: number;
+  pips: number;
+  r: number | null;
+  unclear: boolean;
+  note: string;
+  tags: string[];
+}
+export interface Results {
+  statistics: Statistics;
+  /** Parts of 1, of the starting balance and of the highest balance. */
+  return: number;
+  drawdown: number | null;
+  drawdown_part: number | null;
+  /** The balance at the start and after everything that closed. */
+  curve: [time: number, balance: number][];
+  splits: { name: string; groups: { name: string; statistics: Statistics }[] }[];
+  /** In the order in which they ended. */
+  trades: ClosedTrade[];
+}
+
+/** `zone` and `starts` say which weekday, hour and session a trade belongs to. */
+export const getResults = (id: number, zone: string, starts: Record<string, string>, signal: AbortSignal) =>
+  get<Results>(`/api/sessions/${id}/results?${new URLSearchParams({ zone, ...starts })}`, signal);
+export const csvAddress = (id: number, zone: string) => `/api/sessions/${id}/trades.csv?${new URLSearchParams({ zone })}`;
+export const saveNote = (id: number, trade: number, note: string, tags: string[]) =>
+  send<{ id: number; note: string; tags: string[] }>("PUT", `/api/sessions/${id}/notes/${trade}`, { note, tags });

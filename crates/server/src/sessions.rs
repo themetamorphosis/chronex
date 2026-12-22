@@ -10,18 +10,20 @@ use std::{
 use axum::{
     Json, Router,
     extract::{Path as UrlPath, Query, State, rejection::JsonRejection},
-    http::StatusCode,
-    routing::{get, post},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post, put},
 };
 use chrono::NaiveTime;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Map, Value, json};
 use tv_core::{Minute, Symbol, Timeframe};
-use tv_sim::{Action, Terms};
+use tv_sim::{Account, Action, Terms};
 
 use crate::{
     api::{self, FAR_FUTURE, MOST, Prices, Reply},
     orders,
+    results::{self, Asked, Note, Notes},
 };
 
 const TABLES: &str = "
@@ -41,7 +43,14 @@ CREATE TABLE IF NOT EXISTS actions (
     time INTEGER NOT NULL,
     action TEXT NOT NULL
 ) STRICT;
-CREATE INDEX IF NOT EXISTS actions_of_session ON actions (session);";
+CREATE INDEX IF NOT EXISTS actions_of_session ON actions (session);
+CREATE TABLE IF NOT EXISTS notes (
+    session INTEGER NOT NULL,
+    trade INTEGER NOT NULL,
+    note TEXT NOT NULL,
+    tags TEXT NOT NULL,
+    PRIMARY KEY (session, trade)
+) STRICT;";
 
 /// The furthest a jump to a price looks, ten years.
 const MOST_DAYS: u64 = 3660;
@@ -88,24 +97,34 @@ fn reply(result: Result<Value, Problem>) -> Reply {
 pub fn router(sessions: Sessions) -> Router {
     type App = State<Arc<Sessions>>;
     type Body = Result<Json<Value>, JsonRejection>;
-    type Asked = Query<HashMap<String, String>>;
+    type Queried = Query<HashMap<String, String>>;
 
     let list = async |State(app): App| reply(app.list());
     let create = async |State(app): App, body: Body| reply(app.create(body));
     let open = async |State(app): App, UrlPath(id): UrlPath<String>| reply(app.show(&id));
     let delete = async |State(app): App, UrlPath(id): UrlPath<String>| reply(app.delete(&id));
     let candles =
-        async |State(app): App, UrlPath(id): UrlPath<String>, Query(query): Asked| reply(app.candles(&id, &query));
+        async |State(app): App, UrlPath(id): UrlPath<String>, Query(query): Queried| reply(app.candles(&id, &query));
     let go = async |State(app): App, UrlPath(id): UrlPath<String>, body: Body| reply(app.go(&id, body));
     let account = async |State(app): App, UrlPath(id): UrlPath<String>| reply(app.account(&id));
     let order = async |State(app): App, UrlPath(id): UrlPath<String>, body: Body| reply(app.order(&id, body));
+    let rename = async |State(app): App, UrlPath(id): UrlPath<String>, body: Body| reply(app.rename(&id, body));
+    let results =
+        async |State(app): App, UrlPath(id): UrlPath<String>, Query(query): Queried| reply(app.results(&id, &query));
+    let csv = async |State(app): App, UrlPath(id): UrlPath<String>, Query(query): Queried| app.csv(&id, &query);
+    let note = async |State(app): App, UrlPath((id, trade)): UrlPath<(String, String)>, body: Body| {
+        reply(app.note(&id, &trade, body))
+    };
     Router::new()
         .route("/api/sessions", get(list).post(create))
-        .route("/api/sessions/{id}", get(open).delete(delete))
+        .route("/api/sessions/{id}", get(open).patch(rename).delete(delete))
         .route("/api/sessions/{id}/candles", get(candles))
         .route("/api/sessions/{id}/move", post(go))
         .route("/api/sessions/{id}/account", get(account))
         .route("/api/sessions/{id}/orders", post(order))
+        .route("/api/sessions/{id}/results", get(results))
+        .route("/api/sessions/{id}/trades.csv", get(csv))
+        .route("/api/sessions/{id}/notes/{trade}", put(note))
         .with_state(Arc::new(sessions))
 }
 
@@ -136,10 +155,7 @@ impl Sessions {
     fn create(&self, body: Result<Json<Value>, JsonRejection>) -> Result<Value, Problem> {
         let body = object(body)?;
         api::known_only(body.keys(), &["name", "symbol", "start", "balance", "commission", "slippage"])?;
-        let name = needed_text(&body, "name")?.trim();
-        if name.is_empty() {
-            return Err("Give the session a name.".to_string().into());
-        }
+        let name = session_name(&body)?;
         let (symbol, minutes) = self.prices(needed_text(&body, "symbol")?)?;
         let start = time(&body, "start")?.ok_or("\"start\" is missing.".to_string())?;
         let start = self.reach(symbol, minutes, start)?;
@@ -188,6 +204,68 @@ impl Sessions {
         Ok(find(&self.db(), id)?.json())
     }
 
+    fn rename(&self, id: &str, body: Result<Json<Value>, JsonRejection>) -> Result<Value, Problem> {
+        let body = object(body)?;
+        api::known_only(body.keys(), &["name"])?;
+        let name = session_name(&body)?;
+        let db = self.db();
+        let session = find(&db, id)?;
+        db.execute("UPDATE sessions SET name = ?1 WHERE id = ?2", params![name, session.id])?;
+        Ok(Session { name: name.to_string(), ..session }.json())
+    }
+
+    /// The session at its `now`, with the notes on its trades.
+    fn played(&self, id: &str) -> Result<(Session, Account, Notes), Problem> {
+        let db = self.db();
+        let session = find(&db, id)?;
+        let (symbol, minutes) = self.prices(&session.symbol)?;
+        let account = tv_sim::play(&session.terms(symbol), minutes, &actions(&db, session.id)?, session.now)?;
+        let notes = notes(&db, session.id)?;
+        Ok((session, account, notes))
+    }
+
+    /// `zone` is the clock for weekdays and hours. `asia`, `london` and `new_york` are the user's own session starts.
+    fn results(&self, id: &str, query: &HashMap<String, String>) -> Result<Value, Problem> {
+        let asked = Asked::read(query)?;
+        let (session, account, notes) = self.played(id)?;
+        Ok(results::json(&account, session.start, &notes, &asked))
+    }
+
+    /// The trade list as a file. Mistakes are answered like everywhere else.
+    fn csv(&self, id: &str, query: &HashMap<String, String>) -> Response {
+        let made = Asked::read(query).map_err(Problem::from).and_then(|asked| {
+            let (session, account, notes) = self.played(id)?;
+            Ok((results::file_name(&session.name), results::csv(&account, &notes, &asked)))
+        });
+        match made {
+            Ok((name, text)) => {
+                let file = format!("attachment; filename=\"{name}.csv\"");
+                let kind = "text/csv; charset=utf-8".to_string();
+                ([(header::CONTENT_TYPE, kind), (header::CONTENT_DISPOSITION, file)], text).into_response()
+            }
+            Err(problem) => reply(Err(problem)).into_response(),
+        }
+    }
+
+    /// `{note: "text", tags: ["one", "two"]}` takes the place of what was there.
+    fn note(&self, id: &str, trade: &str, body: Result<Json<Value>, JsonRejection>) -> Result<Value, Problem> {
+        let body = object(body)?;
+        api::known_only(body.keys(), &["note", "tags"])?;
+        let text = needed_text(&body, "note")?.trim();
+        let tags = results::tags(body.get("tags").ok_or("\"tags\" is missing.".to_string())?)?;
+        // Held until it is saved, so the trade can't be undone in between.
+        let db = self.db();
+        let session = find(&db, id)?;
+        let (symbol, minutes) = self.prices(&session.symbol)?;
+        let account = tv_sim::play(&session.terms(symbol), minutes, &actions(&db, session.id)?, session.now)?;
+        let number = trade.parse().ok().filter(|id| account.fills.iter().any(|f| f.id == *id));
+        let number: u32 = number.ok_or_else(|| format!("There is no trade \"{trade}\"."))?;
+        let saved = serde_json::to_string(&tags).map_err(|e| e.to_string())?;
+        let row = params![session.id, number, text, saved];
+        db.execute("INSERT OR REPLACE INTO notes (session, trade, note, tags) VALUES (?1, ?2, ?3, ?4)", row)?;
+        Ok(json!({ "id": number, "note": text, "tags": tags }))
+    }
+
     /// The trades as they are now, with everything that filled so far.
     fn account(&self, id: &str) -> Result<Value, Problem> {
         let db = self.db();
@@ -207,6 +285,7 @@ impl Sessions {
         let session = find(&db, id)?;
         let db = db.unchecked_transaction()?;
         db.execute("DELETE FROM actions WHERE session = ?1", [session.id])?;
+        db.execute("DELETE FROM notes WHERE session = ?1", [session.id])?;
         db.execute("DELETE FROM sessions WHERE id = ?1", [session.id])?;
         db.commit()?;
         Ok(json!({ "deleted": session.id }))
@@ -299,6 +378,12 @@ impl Sessions {
 
         let db = db.unchecked_transaction()?;
         db.execute("DELETE FROM actions WHERE session = ?1 AND time > ?2", params![session.id, now])?;
+        // The number of an undone trade is given to the next one, which must not get its note.
+        if now < session.now {
+            for trade in notes(&db, session.id)?.into_keys().filter(|id| !account.fills.iter().any(|f| f.id == *id)) {
+                db.execute("DELETE FROM notes WHERE session = ?1 AND trade = ?2", params![session.id, trade])?;
+            }
+        }
         db.execute("UPDATE sessions SET now = ?1 WHERE id = ?2", params![now, session.id])?;
         db.commit()?;
         let changed = tf.and_then(|tf| tv_sim::changed(minutes, session.now, now, tf, MOST));
@@ -408,6 +493,22 @@ fn actions(db: &Connection, session: i64) -> Result<Vec<(u32, Action)>, Problem>
         Ok((time, serde_json::from_str(&text).map_err(damaged)?))
     })
     .collect()
+}
+
+fn notes(db: &Connection, session: i64) -> Result<Notes, Problem> {
+    let mut query = db.prepare("SELECT trade, note, tags FROM notes WHERE session = ?1")?;
+    let rows = query.query_map([session], |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?)))?;
+    rows.map(|row| {
+        let (trade, text, tags) = row?;
+        let damaged = |e| Problem(StatusCode::INTERNAL_SERVER_ERROR, format!("A saved note is damaged: {e}"));
+        Ok((trade, Note { text, tags: serde_json::from_str(&tags).map_err(damaged)? }))
+    })
+    .collect()
+}
+
+fn session_name(body: &Map<String, Value>) -> Result<&str, String> {
+    let name = needed_text(body, "name")?.trim();
+    if name.is_empty() { Err("Give the session a name.".to_string()) } else { Ok(name) }
 }
 
 pub fn pip_points(symbol: &Symbol) -> f64 {
