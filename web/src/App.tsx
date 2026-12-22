@@ -6,14 +6,18 @@ import { lookOf, type Look, type ThemeName } from "./chart/look";
 import type { ChartType } from "./chart/types";
 import { FAVORITES } from "./intervals";
 import { recall, remember } from "./memory";
+import type { Range } from "./ranges";
 import { Settings } from "./settings/Settings";
 import { ChartTypes } from "./toolbar/ChartTypes";
+import { GoTo } from "./toolbar/GoTo";
 import { IntervalBox } from "./toolbar/IntervalBox";
 import { Intervals } from "./toolbar/Intervals";
+import { Ranges } from "./toolbar/Ranges";
 import { SymbolButton } from "./toolbar/SymbolButton";
 import { Timezone } from "./toolbar/Timezone";
 import { useDismiss } from "./toolbar/useDismiss";
 import { useKeys } from "./toolbar/useKeys";
+import { Watchlist } from "./watchlist/Watchlist";
 import { DEFAULT_ZONE } from "./zones";
 
 const toggleFullScreen = () =>
@@ -29,6 +33,8 @@ export function App() {
   const [theme, setTheme] = useState<ThemeName>(() => recall().theme ?? "setup");
   const [changes, setChanges] = useState(() => recall().changes ?? {});
   const [settings, setSettings] = useState(false);
+  const [goingTo, setGoingTo] = useState(false);
+  const [watching, setWatching] = useState(() => recall().watchlist ?? false);
   const settingsBox = useRef<HTMLDivElement>(null);
   useDismiss(settingsBox, settings, () => setSettings(false));
   const chart = useRef<ChartHandle>(null);
@@ -51,16 +57,28 @@ export function App() {
   }, []);
 
   useLayoutEffect(() => void (document.documentElement.dataset.theme = theme), [theme]);
-  useKeys({ "Shift+F": toggleFullScreen });
+  useKeys({ "Shift+F": toggleFullScreen, "Alt+G": () => setGoingTo(true) });
 
   const pickSymbol = (symbol: SymbolInfo) => {
     remember({ symbol: symbol.symbol });
-    setView((old) => old && { ...old, symbol });
+    setView((old) => old && { symbol, tf: old.tf });
   };
   const pickInterval = useCallback((tf: string) => {
     remember({ tf });
-    setView((old) => old && { ...old, tf });
+    setView((old) => old && { symbol: old.symbol, tf });
   }, []);
+  const pickRange = (range: Range, tf: string) => {
+    remember({ tf });
+    setView((old) => old && { symbol: old.symbol, tf, goto: { range } });
+  };
+  const goTo = (time: number) => {
+    setGoingTo(false);
+    setView((old) => old && { symbol: old.symbol, tf: old.tf, goto: { time } });
+  };
+  const toggleWatchlist = () => {
+    remember({ watchlist: !watching });
+    setWatching(!watching);
+  };
   const changeFavorites = (list: string[]) => {
     remember({ favorites: list });
     setFavorites(list);
@@ -84,7 +102,7 @@ export function App() {
   };
 
   return (
-    <div className="screen">
+    <div className={watching ? "screen watching" : "screen"}>
       <header className="top bar">
         {view && (
           <>
@@ -129,10 +147,21 @@ export function App() {
       <aside className="left bar" />
       {view ? <Chart ref={chart} view={view} appearance={appearance} /> : <main className="chart">{problem && <p className="problem">{problem}</p>}</main>}
       {view && <IntervalBox onPick={pickInterval} />}
+      {view && goingTo && <GoTo view={view} zone={zone} onGo={goTo} onClose={() => setGoingTo(false)} />}
       <footer className="bottom bar">
+        {view && <Ranges onPick={pickRange} onGoTo={() => setGoingTo(true)} />}
         <Timezone zone={zone} onPick={pickZone} />
       </footer>
-      <aside className="right bar" />
+      {view && watching && <Watchlist symbols={symbols} current={view.symbol} onPick={pickSymbol} />}
+      <aside className="right bar">
+        {view && (
+          <button className="tool" title="Watchlist" aria-pressed={watching} onClick={toggleWatchlist}>
+            <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.2">
+              <path d="M7 4.5h14v19H7zM10 9.5h8M10 14h8M10 18.5h8" />
+            </svg>
+          </button>
+        )}
+      </aside>
     </div>
   );
 }

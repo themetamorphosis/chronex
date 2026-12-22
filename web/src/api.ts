@@ -2,6 +2,9 @@ export interface SymbolInfo {
   symbol: string;
   name: string;
   decimals: number;
+  /** The start of the oldest and newest minute. */
+  first: number;
+  last: number;
 }
 
 /** Time is the real start of the candle in unix seconds, UTC. */

@@ -39,6 +39,7 @@ export interface Memory {
   changes?: Changes;
   zone?: string;
   axis?: Axis;
+  watchlist?: boolean;
 }
 
 const KEY = "tv-home";
@@ -67,7 +68,7 @@ export function recall(): Memory {
   } catch {
     return {};
   }
-  const { symbol, tf, favorites, place, prices, type, theme, changes, zone, axis } = saved;
+  const { symbol, tf, favorites, place, prices, type, theme, changes, zone, axis, watchlist } = saved;
   const isInterval = (text: unknown) => typeof text === "string" && parse(text) === text;
   const goodPlace =
     place && (place.time === null || Number.isFinite(place.time)) && Number.isFinite(place.offset) && place.spacing > 0;
@@ -84,6 +85,7 @@ export function recall(): Memory {
     changes: goodChanges(changes),
     zone: isZone(zone) ? zone : undefined,
     axis: goodAxis ? axis : undefined,
+    watchlist: watchlist === true,
   };
 }
 

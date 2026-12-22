@@ -1,12 +1,15 @@
 import { PriceScaleMode, type IChartApi } from "lightweight-charts";
 import { getCandles, type Candle, type CandlePage, type SymbolInfo } from "../api";
 import type { Place, PriceRange } from "../memory";
+import { countIn, type Range } from "../ranges";
 import { START } from "./look";
 import type { Appearance, Prices } from "./Prices";
 
 export interface View {
   symbol: SymbolInfo;
   tf: string;
+  /** Where to go. Without it the same date stays in view. */
+  goto?: { range: Range } | { time: number };
 }
 
 /** The candle the legend describes, and the one before it. */
@@ -27,6 +30,8 @@ const KEEP = 20000;
 /** The newest candles are kept for the legend. Heikin Ashi needs some more before them. */
 const NEWEST = 100;
 const RETRY_MS = 2000;
+/** Pixels right of the newest candle after picking a date range, so the symbol name doesn't cover candles. */
+const RANGE_ROOM = 80;
 
 /** Keeps the candles around the visible part loaded, and the visible part where the user left it. */
 export class History {
@@ -112,7 +117,10 @@ export class History {
     const { signal } = (this.opening = new AbortController());
     const ask = (range: { before?: number; after?: number; limit: number }) =>
       getCandles(view.symbol.symbol, view.tf, range, signal);
-    const place = start ?? this.whereAmI();
+    const goto = start ? undefined : view.goto;
+    let place: Place & { bars?: number } = start ?? this.whereAmI();
+    if (goto && "time" in goto) place = { time: goto.time, offset: 0, spacing: place.spacing };
+    if (goto && "range" in goto) place = { time: null, offset: 0, spacing: place.spacing };
     try {
       let newest: CandlePage, older: CandlePage, newer: CandlePage | undefined;
       if (place.time === null) {
@@ -126,6 +134,7 @@ export class History {
         ]);
       }
       if (signal.aborted) return;
+      if (goto && "range" in goto) place.bars = countIn(newest.candles, goto.range);
       this.stopPaging();
       this.view = view;
       this.candles = newer ? [...older.candles, ...newer.candles] : older.candles;
@@ -139,17 +148,22 @@ export class History {
     }
   }
 
-  private show(place: Place, middle: number) {
+  /** With `bars`, that many candles fill the width. */
+  private show(place: Place & { bars?: number }, middle: number) {
     this.prices.show(this.view!, this.newest.at(-1));
     this.draw();
     this.chart.priceScale("right").setAutoScale(true);
 
+    const { bars } = place;
     this.place = place;
     const put = () => {
       const width = this.chart.timeScale().width();
-      const half = (width / place.spacing - 1) / 2;
-      const position = place.time === null ? place.offset : middle + place.offset + half - (this.candles.length - 1);
-      this.moveTo(position, place.spacing, () => {
+      const spacing = bars ? (width - RANGE_ROOM) / bars : place.spacing;
+      const offset = bars ? RANGE_ROOM / spacing : place.offset;
+      this.place = { time: place.time, offset, spacing };
+      const half = (width / spacing - 1) / 2;
+      const position = place.time === null ? offset : middle + offset + half - (this.candles.length - 1);
+      this.moveTo(position, spacing, () => {
         // Other prices can make the price axis wider or narrower, which moves the middle.
         if (this.restorePrices() || this.chart.timeScale().width() !== width) put();
       });

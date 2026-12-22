@@ -63,6 +63,16 @@ button {
   column-gap: 4px;
 }
 
+.screen.watching {
+  grid-template:
+    "top top top top" 38px
+    ". . . ." 4px
+    "left chart panel right" minmax(0, 1fr)
+    "left line panel right" 1px
+    "left bottom panel right" 38px
+    / 52px minmax(0, 1fr) 298px 45px;
+}
+
 .bar {
   background: var(--bar);
 }
@@ -86,8 +96,8 @@ button {
   grid-area: bottom;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  padding-right: 4px;
+  justify-content: space-between;
+  padding: 0 4px;
 }
 
 .clock {
@@ -545,4 +555,173 @@ button {
   border: 1px solid var(--faint);
   border-radius: 4px;
   background: none;
+}
+
+.right {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 6px;
+}
+
+.right .tool {
+  height: 38px;
+}
+
+.right .tool[aria-pressed="true"],
+.ranges button:hover {
+  background: var(--gap);
+}
+
+.ranges {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ranges button {
+  height: 32px;
+  padding: 0 7px;
+  border-radius: 4px;
+}
+
+.ranges .tool {
+  margin-left: 8px;
+  padding: 0;
+}
+
+.go-to {
+  position: fixed;
+  z-index: 20;
+  top: 40%;
+  left: 50%;
+  width: 300px;
+  padding: 8px 16px 16px;
+  border-radius: 6px;
+  background: var(--bar);
+  box-shadow: 0 0 0 1px var(--edge), 0 2px 4px rgb(0 0 0 / 20%);
+  transform: translate(-50%, -50%);
+}
+
+.go-to h2 {
+  margin: 6px 0 4px;
+  font-size: 16px;
+}
+
+.go-to input {
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid var(--faint);
+  border-radius: 6px;
+  background: var(--bar);
+  color: inherit;
+  font: inherit;
+}
+
+.go-to .pick {
+  margin-top: 14px;
+  height: 30px;
+}
+
+.watchlist {
+  grid-area: panel;
+  overflow: auto;
+  background: var(--bar);
+  font-variant-numeric: tabular-nums;
+}
+
+.watchlist h2,
+.watchlist h3 {
+  margin: 0;
+  padding: 12px 12px 8px;
+  font-size: 14px;
+}
+
+.watchlist h3 {
+  color: var(--faint);
+  font-weight: 400;
+}
+
+.watchlist .line {
+  display: grid;
+  grid-template-columns: 1fr 74px 66px 58px;
+  align-items: center;
+  width: 100%;
+  height: 32px;
+  padding: 0 12px;
+  text-align: right;
+}
+
+.watchlist .line > :first-child {
+  text-align: left;
+}
+
+.watchlist .head {
+  height: 24px;
+  border-bottom: 1px solid var(--gap);
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.watchlist button.line:hover,
+.watchlist button.line.active {
+  background: var(--gap);
+}
+
+.watchlist .up {
+  color: #089981;
+}
+
+.watchlist .down {
+  color: #f23645;
+}
+
+.details {
+  margin-top: 16px;
+  border-top: 4px solid var(--gap);
+}
+
+.day-range {
+  padding: 0 12px;
+}
+
+.day-range div {
+  display: flex;
+  justify-content: space-between;
+}
+
+.day-range .track {
+  position: relative;
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 2px;
+  background: var(--gap);
+}
+
+.day-range .track i {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 10px;
+  margin-left: -1px;
+  background: var(--text);
+}
+
+.performance {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 0 12px 12px;
+  text-align: center;
+}
+
+.performance div {
+  padding: 6px 0;
+  border: 1px solid var(--gap);
+  border-radius: 6px;
+}
+
+.performance small {
+  display: block;
+  color: var(--faint);
 }

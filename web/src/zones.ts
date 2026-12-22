@@ -70,12 +70,23 @@ export function offsetName(zone: string, time: number) {
 }
 
 /**
+ * Midnight UTC of the date the trading day of this moment is named after. It begins at 17:00 New York and is named
+ * after the next date.
+ */
+export const dayOf = (time: number) => Math.floor((time + offsetAt(NEW_YORK, time) + 7 * HOUR) / 86400) * 86400;
+
+/** Seconds since the trading day began. */
+export const intoDay = (time: number) => (time + offsetAt(NEW_YORK, time) + 7 * HOUR) % 86400;
+
+/** The real time at which clocks in this zone show `wall`, which is written as if it were UTC. */
+export const fromWall = (wall: number, zone: string) => wall - offsetAt(zone, wall - offsetAt(zone, wall));
+
+/**
  * When the candle that starts at `start` gets its last price, by the server's rules (SPEC.md 3.2). A week or month
  * that ends in a weekend is over when the market closes on Friday.
  */
 export function endOf(start: number, tf: string) {
-  // The trading day begins at 17:00 New York and is named after the next date.
-  const day = new Date(Math.floor((start + offsetAt(NEW_YORK, start) + 7 * HOUR) / 86400) * 86400_000);
+  const day = new Date(dayOf(start) * 1000);
   const beginOf = (months: number, days: number) => {
     let midnight = Date.UTC(day.getUTCFullYear(), day.getUTCMonth() + months, days) / 1000;
     const weekday = new Date(midnight * 1000).getUTCDay();
