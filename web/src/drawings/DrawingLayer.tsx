@@ -22,12 +22,14 @@ interface Props {
   zone: string;
   /** Whether a click means something else right now. */
   resting: boolean;
+  /** Shows what lies between two places on the chart. */
+  onZoom: (from: Pixel, to: Pixel) => void;
   /** Opens the order window with the prices of a drawn position. Only while replaying. */
   onPosition?: (side: Side, prices: { entry: number; target: number; stop: number }) => void;
 }
 
 /** Connects the drawings with the chart, the mouse and the keyboard. */
-export function DrawingLayer({ drawings, prices, box, symbol, zone, resting, onPosition }: Props) {
+export function DrawingLayer({ drawings, prices, box, symbol, zone, resting, onZoom, onPosition }: Props) {
   useDrawings(drawings);
   const painter = useRef<Painter>(null);
   const hand = useRef<Hand>(null);
@@ -51,6 +53,13 @@ export function DrawingLayer({ drawings, prices, box, symbol, zone, resting, onP
       holds.dispose();
     };
   }, [drawings, prices, box]);
+
+  useEffect(() => {
+    drawings.onZoom = (points) => {
+      const [from, to] = points.map((point) => painter.current!.pixelOf(point));
+      if (from && to) onZoom(from, to);
+    };
+  }, [drawings, onZoom]);
 
   useEffect(() => drawings.show(symbol.symbol), [drawings, symbol]);
   useEffect(() => {

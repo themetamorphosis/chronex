@@ -162,7 +162,7 @@ test("colors of Light and Dark", async () => {
   for (const [theme, chart, gap, grid] of [["light", "#ffffff", "#ebebeb", "#d3d3d3"], ["dark", "#000000", "#222222", "#303030"]]) {
     await open({ theme });
     const { at, count } = await page.pixels();
-    for (const [x, y, color] of [[900, 19, chart], [20, 500, chart], [1868, 300, chart], [900, 40, gap], [53, 500, gap]])
+    for (const [x, y, color] of [[900, 19, chart], [20, 700, chart], [1868, 300, chart], [900, 40, gap], [53, 500, gap]])
       assert.equal(at(x, y), color, `${theme} ${x},${y}`);
     const volume = theme === "light" ? ["#92d2cc", "#f7a9a7"] : ["#13534d", "#782a28"];
     for (const color of [grid, "#089981", "#f23645", ...volume]) assert.ok(count(color) > 300, `${theme} ${color}: ${count(color)}`);

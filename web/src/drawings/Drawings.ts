@@ -14,6 +14,10 @@ export class Drawings {
   selected?: string;
   /** A drawing that is being made or moved. Until that's done nothing is saved, and Escape forgets it. */
   draft?: Drawing;
+  /** A measurement that is on the chart until the next click. It is in no list and never saved. */
+  passed?: Drawing;
+  /** Set by the chart. */
+  onZoom?: (points: readonly Point[]) => void;
   options: Options = optionsOf(recall().drawing);
   problem?: string;
   /** The last used tool of each group. */
@@ -40,7 +44,7 @@ export class Drawings {
   show(symbol: string) {
     if (symbol === this.symbol) return;
     this.symbol = symbol;
-    this.draft = this.selected = undefined;
+    this.draft = this.selected = this.passed = undefined;
     if (!this.books.has(symbol)) {
       const server = {
         // One made by a newer version of the app stays on the server, untouched.
@@ -65,9 +69,11 @@ export class Drawings {
   /** What is on the chart, the front one last. */
   get visible(): readonly Drawing[] {
     const { draft } = this;
-    if (this.options.hideAll) return [];
-    if (!draft) return this.list;
-    return this.book?.get(draft.id) ? this.list.map((drawing) => (drawing.id === draft.id ? draft : drawing)) : [...this.list, draft];
+    const passing = [this.passed, draft].filter((it) => it !== undefined && toolOf(it.tool)!.passing !== undefined) as Drawing[];
+    if (this.options.hideAll) return passing;
+    const list = this.passed ? [...this.list, this.passed] : this.list;
+    if (!draft) return list;
+    return this.book?.get(draft.id) ? list.map((drawing) => (drawing.id === draft.id ? draft : drawing)) : [...list, draft];
   }
   get current() {
     return this.options.hideAll ? undefined : this.book?.get(this.selected);
@@ -83,7 +89,7 @@ export class Drawings {
   set(part: Partial<Options>) {
     this.options = { ...this.options, ...part };
     remember({ drawing: this.options });
-    if (part.hideAll) this.tool = this.draft = this.selected = undefined;
+    if (part.hideAll) this.tool = this.draft = this.selected = this.passed = undefined;
     this.tell();
   }
 
@@ -95,15 +101,23 @@ export class Drawings {
 
   /** Without a tool: back to the cursor. */
   pick(tool?: string) {
-    if (tool === this.tool && !this.draft) return;
+    if (tool === this.tool && !this.draft && !this.passed) return;
     this.tool = tool;
-    this.draft = undefined;
+    this.draft = this.passed = undefined;
     if (tool) {
-      this.last[groupOf(tool).title] = tool;
+      const group = groupOf(tool);
+      if (group) this.last[group.title] = tool;
       this.selected = undefined;
       // You want to see what you draw.
-      if (this.options.hideAll) return this.set({ hideAll: false });
+      if (this.options.hideAll && group) return this.set({ hideAll: false });
     }
+    this.tell();
+  }
+
+  /** Takes a measurement off the chart. */
+  forget() {
+    if (!this.passed) return;
+    this.passed = undefined;
     this.tell();
   }
 
@@ -129,6 +143,13 @@ export class Drawings {
     const { draft } = this;
     if (!draft) return;
     this.draft = undefined;
+    const passing = toolOf(draft.tool)?.passing;
+    if (passing) {
+      this.tool = this.selected = undefined;
+      if (passing === "zooms") this.onZoom?.(draft.points);
+      else this.passed = draft;
+      return this.tell();
+    }
     const before = this.book?.get(draft.id);
     if (before?.points.every((p, i) => p.time === draft.points[i].time && p.price === draft.points[i].price)) return this.tell();
     if (!before) {
@@ -189,6 +210,7 @@ export class Drawings {
   cancel() {
     if (this.tool) this.pick();
     else if (this.draft) this.sketch();
+    else if (this.passed) this.forget();
     else this.select();
   }
 }

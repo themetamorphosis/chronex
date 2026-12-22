@@ -8,6 +8,8 @@ import { fibExtension, fibRetracement } from "./fibonacci";
 import { horizontalRay } from "./horizontalRay";
 import { infoLine } from "./infoLine";
 import { longPosition, shortPosition } from "./position";
+import { dateRange, priceRange } from "./ranges";
+import { measure, zoomIn } from "./passing";
 import { ray } from "./ray";
 import { rectangle } from "./rectangle";
 import { noteTool, textTool } from "./text";
@@ -18,14 +20,16 @@ import { verticalLine } from "./verticalLine";
 export const GROUPS: { title: string; tools: Tool[] }[] = [
   { title: "Trend lines", tools: [trendLine, ray, infoLine, extendedLine, arrow, horizontalLine, horizontalRay, verticalLine, crossLine] },
   { title: "Fibonacci", tools: [fibRetracement, fibExtension] },
-  { title: "Positions", tools: [longPosition, shortPosition] },
+  { title: "Positions", tools: [longPosition, shortPosition, priceRange, dateRange] },
   { title: "Brush and shapes", tools: [brush, rectangle] },
   { title: "Text and notes", tools: [textTool, noteTool] },
 ];
 
 export const TOOLS = GROUPS.flatMap((group) => group.tools);
-export const toolOf = (name: string) => TOOLS.find((tool) => tool.name === name);
-export const groupOf = (name: string) => GROUPS.find((group) => group.tools.some((tool) => tool.name === name))!;
+/** Buttons of their own, in no group. */
+const PASSING = [measure, zoomIn];
+export const toolOf = (name: string) => [...TOOLS, ...PASSING].find((tool) => tool.name === name);
+export const groupOf = (name: string) => GROUPS.find((group) => group.tools.some((tool) => tool.name === name));
 export const standardOf = (name: string): Style => ({ ...STANDARD, ...toolOf(name)?.style });
 /** Complete, whatever was saved. */
 export const styleOf = ({ tool, style }: Drawing): Style => ({ ...standardOf(tool), ...style });

@@ -6,6 +6,7 @@ import { useDrawings, type Drawings } from "./Drawings";
 import { Icon, LOCKED, TRASH, UNLOCKED } from "./Icon";
 import type { Tool } from "./model";
 import { GROUPS, toolOf, TOOLS } from "./tools";
+import { measure, zoomIn } from "./tools/passing";
 
 const CURSOR = "M14 4.5v7M14 16.5v7M4.5 14h7M16.5 14h7M14 14h.01";
 const MAGNET = "M7.5 20.5V13a6.5 6.5 0 0 1 13 0v7.5h-4V13a2.5 2.5 0 0 0-5 0v7.5zM7.5 17h4M16.5 17h4";
@@ -107,6 +108,10 @@ export function LeftBar({ drawings, onTool }: { drawings: Drawings; onTool: () =
           </Group>
         );
       })}
+      <hr />
+      {[measure, zoomIn].map(({ name, title, icon }) => (
+        <Button key={name} title={title} icon={icon} on={tool === name} onClick={() => (tool === name ? drawings.pick() : pick(name))} />
+      ))}
       <hr />
       <Group
         title="Magnet strength"

@@ -5,6 +5,7 @@ import {
   type IChartApi,
   type ISeriesApi,
   type ISeriesPrimitive,
+  type Logical,
   type SeriesType,
   type Time,
   type UTCTimestamp,
@@ -139,6 +140,39 @@ export class Prices {
   attach(guest: ISeriesPrimitive<Time>) {
     this.guest = guest;
     this.series!.attachPrimitive(guest);
+  }
+
+  /** The prices the ends of the axis would have if what is between these heights now filled the chart. */
+  pricesBetween(top: number, bottom: number) {
+    const range = this.chart.priceScale("right").getVisibleRange();
+    const height = this.chart.paneSize().height;
+    // A selection without height says nothing about prices.
+    if (!range || bottom - top < 8) return undefined;
+    const base = this.percentBase();
+    // The ends of the range keep their places on screen, which leaves the margins as they are.
+    const after = (end: number) => {
+      const y = this.series!.priceToCoordinate(base ? base * (1 + end / 100) : end);
+      return y === null ? null : this.series!.coordinateToPrice(top + (y * (bottom - top)) / height);
+    };
+    const [from, to] = [after(range.from), after(range.to)];
+    return from === null || to === null ? undefined : { from, to };
+  }
+
+  /**
+   * The same range as the axis counts it, which in percent is from the first candle on screen. That is candle
+   * number `first`, which the chart may only know in its next frame.
+   */
+  onAxis({ from, to }: { from: number; to: number }, first: number) {
+    const base = this.percentBase(first);
+    const value = (price: number) => (base ? (price / base - 1) * 100 : price);
+    return { from: value(from), to: value(to) };
+  }
+
+  /** The price that is 0% on the axis, if it counts in percent. */
+  private percentBase(from: number | undefined = this.chart.timeScale().getVisibleLogicalRange()?.from) {
+    if (from === undefined || this.chart.priceScale("right").options().mode !== PriceScaleMode.Percentage) return undefined;
+    const first = this.series!.dataByIndex(Math.max(Math.floor(from), 0) as Logical, MismatchDirection.NearestRight);
+    return first && ("close" in first ? first.close : "value" in first ? first.value : undefined);
   }
 
   /** What drawings need to know to find their place. */

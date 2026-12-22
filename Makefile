@@ -95,3 +95,10 @@ verify replay-speed: fibonacci
 fibonacci: build
 	node web/tests/fibonacci.units.test.mjs
 	node web/tests/fibonacci.test.mjs
+
+# Step 14, group 3.
+.PHONY: measure
+verify replay-speed: measure
+measure: build
+	node web/tests/measure.units.test.mjs
+	node web/tests/measure.test.mjs

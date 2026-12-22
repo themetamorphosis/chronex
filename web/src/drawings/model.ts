@@ -138,6 +138,8 @@ export interface Tool {
   points: number;
   /** Where it doesn't look like `STANDARD`. */
   style?: Partial<Style>;
+  /** Never saved: once placed it stays until the next click, or zooms the chart and is gone. */
+  passing?: "stays" | "zooms";
   /** Drawn by moving with the button down. Its points also have a place inside their candle. */
   freehand?: boolean;
   /** Which way a trade goes that could be made of it. */

@@ -71,7 +71,9 @@ export class Hand {
   /** Control turns the magnet on or off for a moment, Shift holds the line at 45 degrees. */
   private point(at: Pixel, from?: Point, square?: boolean) {
     const { magnet, strength } = this.drawings.options;
-    return this.painter.pointAt(at, magnet !== this.keys.ctrlKey ? strength : undefined, this.keys.shiftKey ? from : undefined, square);
+    // Zooming takes the place itself, not the nearest price of a candle.
+    const snaps = magnet !== this.keys.ctrlKey && toolOf(this.drawings.tool ?? "")?.passing !== "zooms";
+    return this.painter.pointAt(at, snaps ? strength : undefined, this.keys.shiftKey ? from : undefined, square);
   }
 
   private press = (e: MouseEvent) => {
@@ -81,6 +83,7 @@ export class Hand {
     if (!this.isInside(at)) return;
     this.keys = e;
     const { drawings } = this;
+    drawings.forget();
     if (drawings.tool) {
       this.take(e);
       return this.place(at);

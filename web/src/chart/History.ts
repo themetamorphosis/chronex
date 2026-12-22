@@ -1,5 +1,6 @@
 import { PriceScaleMode, type IChartApi, type Logical } from "lightweight-charts";
 import { getCandles, moveSession, Refusal, type Candle, type CandlePage, type Move, type SymbolInfo } from "../api";
+import type { Pixel } from "../drawings/model";
 import type { Place, PriceRange } from "../memory";
 import { countIn, type Range } from "../ranges";
 import type { Clock } from "../replay/Clock";
@@ -117,6 +118,18 @@ export class History {
   /** Back to the newest candle at the usual zoom. */
   reset() {
     if (this.wanted) void this.open(this.wanted, START);
+  }
+
+  /** Shows what lies between two places on the chart. */
+  zoom(from: Pixel, to: Pixel) {
+    const time = this.chart.timeScale();
+    const [first, last] = [from.x, to.x].map((x) => time.coordinateToLogical(x)!).sort((a, b) => a - b);
+    const prices = this.prices.pricesBetween(Math.min(from.y, to.y), Math.max(from.y, to.y));
+    if (prices) this.chart.priceScale("right").setAutoScale(false);
+    time.setVisibleLogicalRange({ from: first, to: last });
+    if (!prices) return;
+    this.startPrices = this.prices.onAxis(prices, first);
+    this.restorePrices();
   }
 
   /** Loads the same candles again. */

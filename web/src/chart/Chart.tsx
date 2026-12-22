@@ -194,7 +194,7 @@ export function Chart({ view, appearance, selecting, onStart, trading, onOrder, 
       />
       {pointed && <Legend {...pointed} />}
       {pointed && (
-        <DrawingLayer drawings={drawings} prices={drawn.current!} box={box} symbol={pointed.symbol} zone={appearance.zone} resting={selecting} onPosition={trading && placePosition} />
+        <DrawingLayer drawings={drawings} prices={drawn.current!} box={box} symbol={pointed.symbol} zone={appearance.zone} resting={selecting} onZoom={(from, to) => history.current?.zoom(from, to)} onPosition={trading && placePosition} />
       )}
       {pointed && trading && (
         <>

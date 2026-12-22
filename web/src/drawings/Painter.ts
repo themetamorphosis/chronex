@@ -234,7 +234,8 @@ export class Painter implements ISeriesPrimitive<Time> {
   hit(at: Pixel): { drawing: Drawing; handle?: number } | undefined {
     if (!this.chart) return undefined;
     const { current } = this.drawings;
-    const visible = this.visible();
+    // A measurement can't be taken hold of.
+    const visible = this.visible().filter((d) => d !== this.drawings.passed);
     if (current && visible.includes(current)) {
       const form = this.formOf(current);
       // The ends of what was drawn by hand only show that it is selected.

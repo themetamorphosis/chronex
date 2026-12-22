@@ -65,7 +65,7 @@ test("colors are those of My setup", async () => {
   const { at, count } = await page.pixels();
   for (const [part, x, y, color] of [
     ["top bar", 900, 19, "#ffffff"],
-    ["left bar", 20, 500, "#ffffff"],
+    ["left bar", 20, 700, "#ffffff"],
     ["right bar", 1900, 500, "#ffffff"],
     ["bottom bar", 900, 1070, "#ffffff"],
     ["gap under the top bar", 900, 40, "#ebebeb"],
