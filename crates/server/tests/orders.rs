@@ -10,7 +10,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use tv_core::{Minute, SYMBOLS};
+use tv_core::{Minute, SYMBOLS, Symbol};
 
 /// Wednesday 14 February 2024, 13:30 UTC.
 const START: u32 = 1_707_917_400;
@@ -24,29 +24,38 @@ struct App {
     web: ureq::Agent,
 }
 
+/// See `App`.
+fn usual(s: &Symbol) -> Vec<Minute> {
+    let base = if s.id == "EUR_USD" { 110_000 } else { 2_000_000 };
+    let minute = |i: u32| {
+        let p = |up| [base + up; 4];
+        let bid = match i {
+            ..60 => p(0),
+            60 => [base, base, base - 200, base - 200],
+            61..90 => p(-200),
+            90 => [base - 200, base + 500, base - 200, base + 500],
+            _ => p(500),
+        };
+        let spread = if s.id == "EUR_USD" { 10 } else { 100 };
+        Minute { time: START + i * 60, bid, ask: bid.map(|p| p + spread), volume: 1 }
+    };
+    (0..120).map(minute).collect()
+}
+
 impl App {
     fn new() -> App {
+        App::with(usual)
+    }
+
+    fn with(prices: impl Fn(&Symbol) -> Vec<Minute>) -> App {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
         let name = format!("chronex-orders-{}-{}", std::process::id(), COUNT.fetch_add(1, SeqCst));
         let folder = std::env::temp_dir().join(name);
         fs::create_dir_all(folder.join("history")).unwrap();
         fs::write(folder.join("index.html"), "").unwrap();
         for s in SYMBOLS {
-            let base = if s.id == "EUR_USD" { 110_000 } else { 2_000_000 };
-            let minute = |i: u32| {
-                let p = |up| [base + up; 4];
-                let bid = match i {
-                    ..60 => p(0),
-                    60 => [base, base, base - 200, base - 200],
-                    61..90 => p(-200),
-                    90 => [base - 200, base + 500, base - 200, base + 500],
-                    _ => p(500),
-                };
-                let spread = if s.id == "EUR_USD" { 10 } else { 100 };
-                Minute { time: START + i * 60, bid, ask: bid.map(|p| p + spread), volume: 1 }
-            };
             let file = File::create(folder.join("history").join(s.file_name())).unwrap();
-            tv_core::write(file, &(0..120).map(minute).collect::<Vec<_>>(), s.decimals).unwrap();
+            tv_core::write(file, &prices(&s), s.decimals).unwrap();
         }
         let web = ureq::Agent::config_builder().http_status_as_error(false).build().into();
         let mut app = App { folder, child: None, url: String::new(), web };
@@ -162,6 +171,7 @@ fn a_trade_from_order_to_stop_loss() {
                     "at_target": { "profit": 293.0, "pips": 30.0, "r": 2.93 },
                 }],
             },
+            "now": after(10), "revision": format!("{}.1", after(10)),
             "quotes": { "bid": 1.1, "ask": 1.1001, "spread": 1.0 },
             "filled": [{
                 "time": after(10), "id": 1, "what": "market", "side": "buy", "price": 1.1001, "units": 100000,
@@ -313,8 +323,15 @@ fn a_preview_tells_everything_and_changes_nothing() {
         serde_json::from_str::<Value>(&reply.body_mut().read_to_string().unwrap()).unwrap()
     };
     assert_eq!((&session()["account"]["orders"], &session()["filled"]), (&json!([]), &json!([])));
-    // Placed for real it is exactly what the preview told.
-    assert_eq!(app.order(limit), preview);
+    // Placed for real it is exactly what the preview told. Only then the session is another one.
+    let mut placed = app.order(limit);
+    assert_eq!(
+        (&preview["revision"], &placed["revision"]),
+        (&json!(format!("{}.0", after(10))), &session()["revision"])
+    );
+    assert_ne!(placed["revision"], preview["revision"]);
+    placed["revision"] = preview["revision"].clone();
+    assert_eq!(placed, preview);
     assert_eq!(session()["account"], preview["account"]);
 
     // A change that is refused is a normal answer here, and leaves the order as it was.
@@ -470,4 +487,226 @@ fn results_notes_and_the_file_survive_a_restart() {
             assert!(status == 400 && answer.contains(word), "{answer}");
         }
     }
+}
+
+/// The answer to a move got lost, or another tab made it: the browser still shows an older time.
+#[test]
+fn nothing_happens_to_a_session_that_is_not_as_the_browser_has_it() {
+    let app = App::new();
+    app.session("EUR_USD", 0.0);
+    let state = || app.get("/api/sessions/1/account");
+    let old = state()["revision"].clone();
+    let buy = |revision: &Value, preview: bool| {
+        let body = json!({ "place": "market", "side": "buy", "lots": 1, "revision": revision, "preview": preview });
+        app.try_post("/api/sessions/1/orders", body)
+    };
+    let new = app.go(json!({ "step": "1m", "revision": old }))["revision"].clone();
+    let before = state();
+    assert_eq!((&before["now"], &before["revision"]), (&json!(after(11)), &new));
+    for (status, answer) in [
+        buy(&old, false),
+        buy(&old, true),
+        app.try_post("/api/sessions/1/move", json!({ "step": "1m", "revision": old })),
+        app.try_post("/api/sessions/1/move", json!({ "to": after(5), "revision": old })),
+    ] {
+        assert!(status == 412 && answer["error"].as_str().unwrap().contains("changed"), "{status} {answer}");
+    }
+    assert_eq!(state(), before);
+
+    // As it is now, both work, and each makes it another one. Also an order that fills nothing.
+    let (status, bought) = buy(&new, false);
+    assert_eq!((status, &bought["now"]), (200, &json!(after(11))));
+    assert_ne!(bought["revision"], new);
+    let limit = json!({ "place": "limit", "side": "buy", "price": 1.05, "lots": 1, "revision": bought["revision"] });
+    let placed = app.order(limit);
+    assert_ne!(placed["revision"], bought["revision"]);
+    assert_eq!(state()["revision"], placed["revision"]);
+    // Undone and done again at the same time: it looks the same, but isn't.
+    app.go(json!({ "to": after(10), "undo": true }));
+    app.go(json!({ "to": after(11) }));
+    app.order(json!({ "place": "market", "side": "sell", "lots": 1 }));
+    assert_eq!(buy(&bought["revision"], false).0, 412);
+    let (status, answer) = app.try_post("/api/sessions/1/move", json!({ "step": "1m", "revision": 5 }));
+    assert!(status == 400 && answer["error"].as_str().unwrap().contains("revision"), "{answer}");
+}
+
+#[test]
+fn a_yes_to_undoing_one_trade_does_not_undo_two() {
+    let app = App::new();
+    app.session("EUR_USD", 0.0);
+    let trade = json!({ "place": "market", "side": "buy", "lots": 1 });
+    let asked = app.order(trade.clone())["revision"].clone();
+    let back = |revision: &Value, undo: bool| {
+        let body = json!({ "to": after(9), "revision": revision, "undo": undo });
+        app.try_post("/api/sessions/1/move", body)
+    };
+    let (status, answer) = back(&asked, false);
+    assert!(status == 409 && answer["error"].as_str().unwrap().ends_with("undoes 1 trade."), "{answer}");
+    // Before the yes, another tab trades at the same time.
+    let now = app.order(trade)["revision"].clone();
+    assert_eq!(back(&asked, true).0, 412);
+    assert_eq!(app.get("/api/sessions/1/account")["account"]["positions"].as_array().unwrap().len(), 2);
+    let (status, answer) = back(&now, false);
+    assert!(status == 409 && answer["error"].as_str().unwrap().ends_with("undoes 2 trades."), "{answer}");
+    let (status, answer) = back(&now, true);
+    assert_eq!((status, &answer["now"], &answer["account"]["positions"]), (200, &json!(after(9)), &json!([])));
+}
+
+#[test]
+fn a_jump_that_ends_right_where_something_fills_says_so() {
+    let app = App::new();
+    app.session("EUR_USD", 0.0);
+    app.order(json!({ "place": "limit", "side": "buy", "price": 1.099, "lots": 1, "target": { "pips": 40 } }));
+    for jump in [json!({ "to": after(61) }), json!({ "price": 1.09805, "limit": 1 })] {
+        let answer = app.go(jump.clone());
+        assert_eq!((&answer["now"], answer["filled"].as_array().unwrap().len()), (&json!(after(61)), 1), "{jump}");
+        assert_eq!(answer["stopped"], "Limit order 1 filled at 1.09900.", "{jump}");
+        app.go(json!({ "to": after(10), "undo": true }));
+    }
+    // A step that isn't a jump still says nothing.
+    app.go(json!({ "to": after(60) }));
+    let answer = app.go(json!({ "step": "1m" }));
+    assert_eq!((answer["filled"].as_array().unwrap().len(), &answer["stopped"]), (1, &Value::Null));
+}
+
+/// Slippage as the session was started with it, in pips: a point is 0.1 pip on both symbols.
+#[test]
+fn slippage_in_fills_and_in_what_a_waiting_stop_order_would_bring() {
+    let near = |found: &Value, expected: f64| {
+        assert!((found.as_f64().unwrap() - expected).abs() < 1e-6, "{found} is not {expected}");
+    };
+    let start = |symbol: &str, slippage: f64| {
+        let app = App::new();
+        let body = json!({ "name": "T", "symbol": symbol, "start": START + 600, "slippage": slippage });
+        app.post("/api/sessions", body);
+        app
+    };
+    // 0.2 pips. Euro: in at the ask 1.10010 + 0.00002, out at the bid 1.10000 - 0.00002. Gold: a pip is $0.01, so
+    // $0.002: in at 2000.100 + 0.002, out at 2000.000 - 0.002. $0.104 x 100 ounces.
+    for (symbol, entry, exit, profit) in [("EUR_USD", 1.10012, 1.09998, -14.0), ("XAU_USD", 2000.102, 1999.998, -10.4)]
+    {
+        let app = start(symbol, 0.2);
+        let bought = app.order(json!({ "place": "market", "side": "buy", "lots": 1 }));
+        near(&bought["filled"][0]["price"], entry);
+        let closed = app.order(json!({ "close": 1 }));
+        near(&closed["filled"][0]["price"], exit);
+        near(&closed["filled"][0]["profit"], profit);
+    }
+
+    // One pip. Every order is 0.50 lots with 10 or 20 pips to its stop loss, so $5 a pip.
+    let app = start("EUR_USD", 1.0);
+    let place = |kind: &str, side: &str, price: f64, stop: f64, target: f64| {
+        let answer = app.order(json!({
+            "place": kind, "side": side, "price": price, "lots": 0.5,
+            "stop_loss": { "price": stop }, "target": { "price": target },
+        }));
+        answer["account"]["orders"].as_array().unwrap().last().unwrap().clone()
+    };
+    // Bought at 1.10310. The stop loss 1.10100 fills at 1.10090: 22 pips. The target 1.10700 is 39 pips away.
+    let buy = place("stop", "buy", 1.103, 1.101, 1.107);
+    near(&buy["at_stop"]["profit"], -110.0);
+    near(&buy["at_target"]["profit"], 195.0);
+    near(&buy["at_stop"]["pips"], -21.0);
+    near(&buy["at_target"]["pips"], 39.0);
+    // The size still counts from the order's own price: 20 pips.
+    near(&buy["risk"], 100.0);
+    // Sold at 1.09890: the stop loss 1.10100 fills at 1.10110, 22 pips, and the target 1.09810 is 8 pips away.
+    let sell = place("stop", "sell", 1.099, 1.101, 1.0981);
+    near(&sell["at_stop"]["profit"], -110.0);
+    near(&sell["at_target"]["profit"], 40.0);
+    // A limit order never slips on the way in: 20 pips and 1 on the way out, and 40 pips.
+    let limit = place("limit", "sell", 1.12, 1.122, 1.116);
+    near(&limit["at_stop"]["profit"], -105.0);
+    near(&limit["at_target"]["profit"], 200.0);
+
+    // And that is what really happens. Minute 61 fills the sell stop and minute 62 opens at its target. Minute 91 goes
+    // through the buy stop and its stop loss.
+    let filled = app.go(json!({ "step": "D" }))["filled"].clone();
+    let found: Vec<_> = filled.as_array().unwrap().iter().filter(|f| !f["profit"].is_null()).collect();
+    assert_eq!([&found[0]["what"], &found[1]["what"]], ["target", "stop_loss"]);
+    near(&found[0]["profit"], 40.0);
+    near(&found[1]["profit"], -110.0);
+}
+
+/// Prices that jump around, with holes in time. The same ones for the same number.
+fn random_prices(symbol: &Symbol) -> Vec<Minute> {
+    let (mut price, size) = if symbol.id == "EUR_USD" { (110_000, 15) } else { (2_000_000, 300) };
+    let mut time = START;
+    let minute = |_| {
+        let open = price;
+        let close = open + fastrand::i32(-size..=size);
+        let (high, low) = (open.max(close) + fastrand::i32(0..size), open.min(close) - fastrand::i32(0..size));
+        price = close + if fastrand::u32(..15) == 0 { fastrand::i32(-8 * size..=8 * size) } else { 0 };
+        let bid = [open, high, low, close];
+        let spread = fastrand::i32(1..size);
+        let made = Minute { time, bid, ask: bid.map(|p| p + spread), volume: 1 };
+        time += if fastrand::u32(..25) == 0 { 60 * fastrand::u32(2..600) } else { 60 };
+        made
+    };
+    (0..400).map(minute).collect()
+}
+
+/// Two sessions get the same orders at the same times. One goes there minute by minute, the other jumps. At each of
+/// those times, everything about them must be the same.
+#[test]
+fn jumping_and_walking_give_the_same_trades() {
+    fastrand::seed(11);
+    let (mut fills, mut stops) = (0, 0);
+    for round in 0..12 {
+        let app = App::with(random_prices);
+        let symbol = &SYMBOLS[round % 2];
+        let file = File::open(app.folder.join("history").join(symbol.file_name())).unwrap();
+        let ends: Vec<u32> = tv_core::read(file, symbol.decimals).unwrap().iter().map(|m| m.time + 60).collect();
+        for _ in 0..2 {
+            let body = json!({ "name": "T", "symbol": symbol.id, "start": ends[0], "commission": 7, "slippage": 0.3 });
+            app.post("/api/sessions", body);
+        }
+        let mut at = 0;
+        while at + 1 < ends.len() {
+            let end = (at + fastrand::usize(1..40)).min(ends.len() - 1);
+            for end in &ends[at + 1..=end] {
+                let answer = app.post("/api/sessions/1/move", json!({ "step": "1m" }));
+                assert_eq!(answer["now"], *end);
+            }
+            loop {
+                let answer = app.post("/api/sessions/2/move", json!({ "to": ends[end] }));
+                let filled = answer["filled"].as_array().unwrap();
+                assert_eq!(filled.is_empty(), answer["stopped"].is_null(), "{answer}");
+                assert!(filled.iter().all(|f| f["time"] == answer["now"]), "a fill was passed: {answer}");
+                stops += !filled.is_empty() as usize;
+                if answer["now"] == ends[end] {
+                    break;
+                }
+            }
+            at = end;
+            let [walked, jumped] = [1, 2].map(|id| {
+                let mut state = app.get(&format!("/api/sessions/{id}/account"));
+                state.as_object_mut().unwrap().remove("revision");
+                state
+            });
+            assert_eq!(walked, jumped, "round {round}");
+
+            let quotes = &walked["quotes"];
+            let side = if fastrand::bool() { "buy" } else { "sell" };
+            let price = quotes[if side == "buy" { "ask" } else { "bid" }].as_f64().unwrap();
+            let pips = || fastrand::u32(1..=80) as f64 / 10.0 * if symbol.id == "EUR_USD" { 1.0 } else { 20.0 };
+            let (kind, up) = [("limit", side == "sell"), ("stop", side == "buy")][fastrand::usize(..2)];
+            let away = pips() * symbol.pip * if up { 1.0 } else { -1.0 };
+            let level = |r: bool| if r { json!({ "r": 1.5 }) } else { json!({ "pips": pips() }) };
+            let order = match fastrand::u32(..6) {
+                0..=2 => json!({
+                    "place": kind, "side": side, "price": price + away, "risk_percent": 1,
+                    "stop_loss": level(false), "target": level(true),
+                }),
+                3 | 4 => {
+                    json!({ "place": "market", "side": side, "lots": 0.37, "stop_loss": level(false), "target": level(false) })
+                }
+                _ => json!({ "close": "all" }),
+            };
+            let [one, two] = [1, 2].map(|id| app.try_post(&format!("/api/sessions/{id}/orders"), order.clone()));
+            assert_eq!((one.0, &one.1["account"], &one.1["filled"]), (two.0, &two.1["account"], &two.1["filled"]));
+        }
+        fills += app.get("/api/sessions/1/account")["filled"].as_array().unwrap().len();
+    }
+    assert!(fills > 150 && stops > 80, "{fills} fills, {stops} stops");
 }

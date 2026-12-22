@@ -81,7 +81,8 @@ fn paging_gives_every_candle_once() {
 #[test]
 fn five_thousand_candles_are_fast() {
     for (symbol, minutes) in [&*EUR, &*XAU] {
-        for name in ALL {
+        // Also typed ones: lengths that don't fit in an hour or a day, and nearly a whole day.
+        for name in ALL.into_iter().chain(["7m", "11m", "97m", "1439m"]) {
             let tf: Timeframe = name.parse().unwrap();
             for (before, after) in [(None, None), (None, Some(0))] {
                 let start = Instant::now();

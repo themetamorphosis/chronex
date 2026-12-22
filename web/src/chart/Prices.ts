@@ -127,7 +127,7 @@ export class Prices {
     this.series.attachPrimitive(this.trades);
   }
 
-  /** Changes symbol or interval. */
+  /** Changes symbol or interval. Without a newest candle there is no last price. */
   show(view: View, newest?: Candle) {
     this.view = view;
     const dated = isDated(view.tf);
@@ -137,6 +137,7 @@ export class Prices {
     });
     this.formatPrices();
     if (newest) this.setLast(newest);
+    else this.lastPrice.set(undefined);
   }
 
   private setLast([time, , , , close]: Candle) {

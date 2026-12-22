@@ -1,0 +1,380 @@
+// Answers that come late, get lost or are about a session that changed meanwhile, in a real browser: the chart, the
+// prices, the trades and the clock must always belong together. Run with `make verify`.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { until } from "./browser.mjs";
+import { app, page, ALT, open, press, setInput, shows } from "./looks.mjs";
+import { ask, at, back, forward, has, legend, memory, ohlc, openSession, pickInBar, playPause, session } from "./replay.mjs";
+import { source } from "./source.mjs";
+
+const { money, price } = await source("format.ts");
+const NOW = at("2024-02-14T13:47Z");
+/** EUR/USD, middle prices: the last minute at 13:47 and the one after it. */
+const [AT_47, AT_48] = ["1.07123", "1.07098"];
+const HERE = { time: NOW - 60, offset: 0, spacing: 6 };
+const button = ".replay-button > button";
+const problem = () => page.text(".problem");
+const label = (line) => page.text(`[data-line="${line}"]`);
+const away = () => page.move(900, 19);
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const trades = async (id) => ask(`/api/sessions/${id ?? (await memory()).replay}/account`);
+const post = async (path, body) =>
+  (await fetch(`${app.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+/** The browser itself notes answers that aren't ok. Nothing else may be there. */
+const onlyRefusals = () => {
+  for (const error of page.errors.splice(0)) assert.match(error, /40[09]|412/);
+};
+
+/**
+ * From now on the page's requests can be disturbed. A rule is `[what, method and address]`, and the first that fits
+ * counts: `hold` keeps the answer back until `release`, `lose` lets the server do it but drops its answer, `fail`
+ * never reaches the server.
+ */
+async function disturb(...rules) {
+  await page.run(`(() => {
+    window.net ??= { real: window.fetch.bind(window), log: [] };
+    net.rules = ${JSON.stringify(rules)};
+    net.gate ??= new Promise((open) => (net.open = open));
+    window.fetch = async (path, how = {}) => {
+      const name = (how.method ?? "GET") + " " + path;
+      net.log.push(name);
+      const [what] = net.rules.find(([, pattern]) => new RegExp(pattern).test(name)) ?? [];
+      if (what === "fail") throw new TypeError("Failed to fetch");
+      const answer = await net.real(path, how);
+      if (what === "lose") throw new TypeError("Failed to fetch");
+      if (what === "hold") await new Promise((done, failed) => {
+        net.gate.then(done);
+        how.signal?.addEventListener("abort", () => failed(how.signal.reason));
+      });
+      return answer;
+    };
+  })()`);
+}
+const release = () => page.run(`(() => { net.rules = []; net.open(); net.gate = undefined; })()`);
+const requests = () => page.run("net.log");
+/** Every price in the legend, the newest candle's if the mouse is beside the chart. */
+const closing = async () => {
+  await away();
+  return (await legend()).match(/ C([\d.]+)/)?.[1];
+};
+
+async function startAtDate() {
+  await press(button);
+  await until("the bar or the question", async () => (await has(".replay-bar")) || (await has(".replay-button .menu")));
+  if (await has(".replay-button .menu")) await press(".replay-button .menu button", "Start new");
+  await until("the bar", () => has(".replay-bar"));
+  await pickInBar("Where to start", "Select date");
+  await until("the date box", () => has(".go-to"));
+  await setInput("Date", "2024-02-14");
+  await setInput("Time", "19:47");
+  await press(".go-to button", "Start");
+}
+
+test("Alt+R while a replay opens shows and asks for nothing later", async () => {
+  await open({ tf: "1m", place: HERE }, "1m");
+  await disturb(["hold", "sessions/\\d+/candles"]);
+  await startAtDate();
+  await until("the clock", async () => (await page.text(".clock")).includes("Wed 14 Feb '24 19:47:00"));
+  assert.equal(await closing(), AT_47, "what was already loaded ends at the start");
+  await page.move(1700, 500);
+  assert.ok((await legend()).includes(AT_47), "also right of it");
+  await page.shortcut("KeyR", ALT);
+  await page.drag(300, 1500, 500, 100);
+  await wait(300);
+  assert.equal(await closing(), AT_47);
+  const log = await requests();
+  const since = log.slice(log.findIndex((r) => r === "POST /api/sessions"));
+  assert.deepEqual(since.filter((r) => r.includes("/api/candles")), [], "only the session is asked");
+  await release();
+  await wait(500);
+  assert.equal(await closing(), AT_47);
+  const { candles } = await ask(`/api/sessions/${(await memory()).replay}/candles?tf=1m&limit=1`);
+  assert.ok((await legend()).includes(ohlc(candles[0])));
+  assert.deepEqual(page.errors, []);
+});
+
+test("if the candles of a replay can't be loaded, later ones still go away", async () => {
+  await open({ tf: "4h", place: { ...HERE, time: at("2024-02-14T10:00Z") } }, "4h");
+  await disturb(["fail", "sessions/\\d+/candles"]);
+  await startAtDate();
+  await until("the problem", async () => (await problem())?.includes("Can't reach the server"));
+  // The 4h candle of 10:00 runs until 14:00, so the one before it is the last that may be seen.
+  const [before] = (await ask(`/api/candles?symbol=EUR_USD&tf=4h&before=${at("2024-02-14T10:00Z")}&limit=1`)).candles;
+  await away();
+  assert.ok((await legend()).includes(ohlc(before)), await legend());
+  // Scrolling doesn't bring them back.
+  await page.drag(1500, 300, 500, 100);
+  await wait(300);
+  const log = await requests();
+  assert.deepEqual(log.slice(log.indexOf("POST /api/sessions")).filter((r) => r.includes("/api/candles")), []);
+  await release();
+  await page.shortcut("KeyR", ALT);
+  await until("the unfinished candle", async () => (await closing()) === AT_47);
+  assert.equal(await has(".problem"), false);
+  assert.deepEqual(page.errors, []);
+});
+
+test("going back hides later candles at once, also when the new ones don't come", async () => {
+  await openSession("EUR_USD", at("2024-03-20T13:47Z"), { tf: "1h" }, open);
+  await disturb(["fail", "/candles"]);
+  await pickInBar("Where to start", "Select date");
+  await until("the date box", () => has(".go-to"));
+  await setInput("Date", "2024-02-14");
+  await setInput("Time", "19:47");
+  await press(".go-to button", "Start");
+  await until("the clock", async () => (await page.text(".clock")).includes("14 Feb '24 19:47:00"));
+  await until("the problem", async () => (await problem())?.includes("Can't reach the server"));
+  const [before] = (await ask(`/api/candles?symbol=EUR_USD&tf=1h&before=${at("2024-02-14T13:00Z")}&limit=1`)).candles;
+  await away();
+  assert.ok((await legend()).includes(ohlc(before)), await legend());
+  await release();
+  await forward();
+  await until("the next candle", async () => (await page.text(".clock")).includes("20:00:00"));
+  const [candle] = (await ask(`/api/sessions/${(await memory()).replay}/candles?tf=1h&limit=1`)).candles;
+  await until("it on the chart", async () => (await away(), await legend()).includes(ohlc(candle)));
+  assert.deepEqual(page.errors, []);
+});
+
+test("Continue doesn't open a session any more once another symbol is chosen", async () => {
+  const { id } = await post("/api/sessions", { name: "Late", symbol: "EUR_USD", start: NOW });
+  await open({ symbol: "EUR_USD", tf: "15m" }, "15m");
+  await disturb(["hold", `sessions/${id}/account`]);
+  await press(button);
+  await until("the question", () => has(".replay-button .menu"));
+  await press(".replay-button .menu button", "Continue");
+  await press(".symbol-button");
+  await press(".symbol .menu button", "XAUUSD");
+  await until("gold", async () => (await legend()).startsWith("Gold"));
+  await release();
+  await wait(500);
+  assert.ok((await legend()).startsWith("Gold"), await legend());
+  assert.equal(await page.text(".symbol-button"), "XAUUSD");
+  for (const part of [".replay-bar", ".quotes", ".account"]) assert.equal(await has(part), false, part);
+  assert.equal((await memory()).replay, undefined);
+
+  // The same for a new session, and when the replay is closed before it is there.
+  await disturb(["hold", "POST /api/sessions"]);
+  await startAtDate();
+  await press('[title="Close replay"]');
+  await release();
+  await wait(500);
+  assert.equal(await has(".replay-bar"), false);
+  assert.equal((await memory()).replay, undefined);
+  await disturb(["hold", "POST /api/sessions"], ["fail", "/account"]);
+  await startAtDate();
+  await press('[title="Close replay"]');
+  await page.run(`(() => { net.rules = [["fail", "/account"]]; net.open(); })()`);
+  await wait(500);
+  assert.equal(await has(".replay-bar"), false, "a failure doesn't open it again");
+  assert.equal(await has(".problem"), false);
+  assert.deepEqual(page.errors, []);
+});
+
+test("the order button waits for the answer about exactly this order", async () => {
+  await openSession("EUR_USD", NOW, { tf: "15m", size: { value: "0.1", unit: "lots" } }, open);
+  const place = () => page.run(`(({ disabled, innerText }) => ({ disabled, text: innerText }))(document.querySelector(".place"))`);
+  await disturb();
+  await press(".quotes .buy");
+  await setInput("Stop loss", "20");
+  await until("the preview", async () => (await page.text(".outcome")).includes("$20.00"));
+  assert.deepEqual(await place(), { disabled: false, text: "Buy 0.10 lots" });
+  await disturb(["hold", "/orders"]);
+  await setInput("Size", "1");
+  await wait(50);
+  assert.deepEqual(await place(), { disabled: true, text: "Buy" });
+  await press(".place");
+  await wait(300);
+  assert.equal((await page.text(".outcome")).includes("$20.00"), false, "the old numbers are gone");
+  assert.equal((await trades()).account.positions.length, 0);
+  await release();
+  await until("the new preview", async () => (await place()).text === "Buy 1.00 lots");
+  assert.ok((await page.text(".outcome")).includes("$200.00"));
+
+  // The same order, but the price moved on.
+  await disturb(["hold", "/orders"]);
+  await forward();
+  await until("a step", async () => (await page.text(".clock")).includes("20:00:00"));
+  assert.equal((await place()).disabled, true);
+  await release();
+  await until("the preview", async () => !(await place()).disabled);
+  await press(".place");
+  await until("a position", async () => (await trades()).account.positions.length);
+  assert.equal((await trades()).account.positions[0].lots, 1);
+  assert.deepEqual(page.errors, []);
+});
+
+test("a lost answer to a step: the screen catches up before anything is traded", async () => {
+  await openSession("EUR_USD", NOW, { tf: "1m", watchlist: true, panel: true }, open);
+  await disturb(["lose", "/move"]);
+  await forward();
+  await until("the time of the server", async () => (await page.text(".clock")).includes("19:48:00"));
+  const { quotes } = await trades();
+  assert.equal(quotes.ask, 1.07099);
+  await until("its prices", async () => (await page.text(".quotes")).includes(price(quotes.ask, 5)));
+  assert.ok((await problem())?.includes("got lost"), await problem());
+  await until("its candle", async () => (await closing()) === AT_48);
+  await until("the watchlist", async () => (await page.text(".watchlist")).includes(AT_48));
+
+  // Now the server can't be asked either. Nothing is traded until it is known how things are.
+  await disturb();
+  await post(`/api/sessions/${(await memory()).replay}/orders`, { place: "limit", side: "buy", price: 1.05, lots: 1 });
+  await disturb(["lose", "/move"], ["fail", "/account"], ["fail", "/candles"]);
+  await forward();
+  await until("the reason", async () => (await problem())?.includes("changed somewhere else") || (await problem())?.includes("Can't reach"));
+  await release();
+  // This only brings the screen up to date.
+  await forward();
+  await until("the order of the other tab", async () => (await page.text(".account"))?.includes("Orders 1"));
+  assert.equal((await session()).now, NOW + 60);
+  assert.ok((await page.text(".clock")).includes("19:48:00"));
+
+  await disturb(["lose", "/move"], ["fail", "/account"]);
+  await forward();
+  await until("the reason", async () => (await problem())?.includes("Can't reach"));
+  assert.ok((await page.text(".clock")).includes("19:48:00"));
+  assert.equal((await session()).now, NOW + 120);
+  await press('[title="Cancel order 1"]');
+  await wait(300);
+  assert.equal((await trades()).account.orders.length, 1, "an old screen can't cancel anything");
+  await release();
+  await press('[title="Cancel order 1"]');
+  await until("the time of the server", async () => (await page.text(".clock")).includes("19:49:00"));
+  assert.ok((await problem())?.includes("got lost"), await problem());
+  assert.equal((await trades()).account.orders.length, 1, "first look, then again");
+  await press('[title="Cancel order 1"]');
+  await until("no order", async () => (await trades()).account.orders.length === 0);
+  onlyRefusals();
+});
+
+test("another tab moves the clock: this one shows it and does nothing", async () => {
+  const { id } = await openSession("EUR_USD", NOW, { tf: "15m", panel: true }, open);
+  await disturb();
+  await press(".quotes .buy");
+  await until("the preview", async () => (await page.text(".place")).includes("lots"));
+  await post(`/api/sessions/${id}/move`, { step: "1h" });
+  await press(".place");
+  await until("the new time", async () => (await page.text(".clock")).includes("20:00:00"));
+  await until("the reason", async () => (await page.text(".order-window .refused"))?.includes("changed somewhere else"));
+  assert.equal((await trades()).account.positions.length, 0);
+  // Also when only candles were asked.
+  await post(`/api/sessions/${id}/move`, { step: "1h" });
+  await press(".intervals > button", "5m");
+  await until("the new time", async () => (await page.text(".clock")).includes("21:00:00"));
+  await shows("5m");
+  const [candle] = (await ask(`/api/sessions/${id}/candles?tf=5m&limit=1`)).candles;
+  await until("the newest candle", async () => (await away(), await legend()).includes(ohlc(candle)));
+  onlyRefusals();
+});
+
+test("a yes to undoing one trade doesn't undo two", async () => {
+  const { id } = await openSession("EUR_USD", NOW, { tf: "1m" }, open);
+  await forward();
+  await until("a step", async () => (await page.text(".clock")).includes("19:48:00"));
+  await disturb();
+  await press(".quotes .buy");
+  await until("the preview", async () => (await page.text(".place")).includes("lots"));
+  await press(".place");
+  await until("a trade", () => has('[data-line="entry-1"]'));
+  const question = () => page.text('[aria-label="Undo trades"]');
+  await back();
+  await until("the question", async () => (await question())?.includes("undoes 1 trade."));
+  await post(`/api/sessions/${id}/orders`, { place: "market", side: "sell", lots: 1 });
+  await press('[aria-label="Undo trades"] button', "Go back");
+  await until("the new question", async () => (await question())?.includes("undoes 2 trades."));
+  assert.equal((await trades()).account.positions.length, 2);
+  assert.ok((await page.text(".account")).includes("Positions 2"));
+  await press('[aria-label="Undo trades"] button', "Go back");
+  await until("both gone", async () => (await trades()).account.positions.length === 0);
+  assert.equal((await session()).now, NOW);
+  onlyRefusals();
+});
+
+test("the watchlist hides later prices at once after a step back", async () => {
+  await openSession("EUR_USD", NOW + 60, { tf: "1m", watchlist: true }, open);
+  const list = () => page.text(".watchlist");
+  await until("the watchlist", async () => (await list()).includes(AT_48));
+  for (const how of ["hold", "fail"]) {
+    await disturb([how, "candles.*tf=D"]);
+    await back();
+    await until("the earlier time", async () => (await page.text(".clock")).includes("19:47:00"));
+    await wait(100);
+    assert.equal((await list()).includes(AT_48), false, `${how}: ${await list()}`);
+    assert.equal(await has(".day-range"), false, "nor the range of that day");
+    await release();
+    if (how === "fail") break;
+    await until("the earlier price", async () => (await list()).includes(AT_47));
+    await forward();
+    await until("the later price", async () => (await list()).includes(AT_48));
+  }
+  assert.deepEqual(page.errors, []);
+});
+
+test("dragging: the money is always about the price where the line is", async () => {
+  await openSession("EUR_USD", NOW, { tf: "15m", speed: 10, step: "1m" }, open);
+  const id = (await memory()).replay;
+  await post(`/api/sessions/${id}/orders`, { place: "market", side: "buy", lots: 1, stop_loss: { pips: 10 }, target: { pips: 60 } });
+  await post(`/api/sessions/${id}/orders`, { place: "limit", side: "sell", price: 1.0745, lots: 1, stop_loss: { pips: 10 } });
+  await page.reload();
+  await until("the lines", () => has('[data-line="stop-1"]'));
+  await wait(300);
+  const placeOf = (line) => page.run(`(() => { const b = document.querySelector('[data-line="${line}"]').getBoundingClientRect(); return b.y + b.height / 2; })()`);
+
+  // At full speed, with a step under way whose answer is late.
+  await disturb();
+  await playPause();
+  await until("some steps", async () => (await session()).now > NOW + 180);
+  await disturb(["hold", "/move"], ["hold", "preview"], ["hold", "/orders"]);
+  await wait(200);
+  const y = await placeOf("stop-1");
+  const before = (await trades()).account.positions[0].stop_loss;
+  await page.dragDown(1200, y, y + 60, async () => {
+    assert.equal(await label("stop-1").then((text) => text.includes("$")), false, `${await label("stop-1")} has no answer yet`);
+    await release();
+    await until("the money at this price", async () => (await label("stop-1")).includes("$"));
+    const shown = await label("stop-1");
+    await page.run("window.shown = " + JSON.stringify(shown));
+  });
+  await until("a changed stop", async () => (await trades()).account.positions[0].stop_loss < before);
+  const [p] = (await trades()).account.positions;
+  const shown = await page.run("window.shown");
+  assert.ok(shown.includes(`${money(p.at_stop.profit, true)} ·`), `${shown} is not ${p.at_stop.profit}`);
+  await until("its label", async () => (await label("stop-1")).includes(`${money(p.at_stop.profit, true)} ·`));
+  assert.ok(await has('[title^="Play"]'), "paused");
+
+  // The price of a waiting order, which its stop loss depends on too.
+  for (const name of ["price-2", "stop-2"]) assert.ok((await label(name)).includes("$"), `${name} is on screen: ${await label(name)}`);
+  await disturb(["hold", "/orders"]);
+  const line = await placeOf("price-2");
+  await page.dragDown(1200, line, line + 20, async () => {
+    for (const name of ["price-2", "stop-2"]) assert.equal((await label(name)).includes("$"), false, `${name}: ${await label(name)}`);
+    assert.ok((await label("stop-1")).includes("$"), "the other trade has nothing to do with it");
+    await release();
+    await until("both again", async () => (await label("price-2")).includes("$") && (await label("stop-2")).includes("$"));
+  });
+  await until("a moved order", async () => (await trades()).account.orders[0].price < 1.0745);
+  assert.deepEqual(page.errors, []);
+});
+
+test("a step size of your own", async () => {
+  await openSession("EUR_USD", NOW, { tf: "4h" }, open);
+  const typed = '.replay-menu input[aria-label="Own step size"]';
+  const type = async (text) => {
+    if (!(await has(typed))) await press('.replay-menu [title="Step size"]');
+    await setInput("Own step size", text);
+    await page.run(`document.querySelector('${typed}').focus()`);
+    await page.key("Enter");
+  };
+  for (const [text, reason] of [["4h", "smaller than 4h"], ["0", "Use 1 to 1440 minutes"], ["x", "Use 1 to 1440 minutes"]]) {
+    await type(text);
+    assert.ok((await page.text(".replay-menu .menu"))?.includes(reason), `${text}: ${await page.text(".replay-menu .menu")}`);
+  }
+  await type("7");
+  assert.equal(await has(typed), false, "closed");
+  assert.equal(await page.text('.replay-menu [title="Step size"]'), "7m");
+  await forward();
+  await until("the end of its candle", async () => (await session()).now === at("2024-02-14T13:52Z"));
+  await forward();
+  await until("seven minutes more", async () => (await session()).now === at("2024-02-14T13:59Z"));
+  assert.equal((await memory()).step, "7m");
+  assert.deepEqual(page.errors, []);
+});

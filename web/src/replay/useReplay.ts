@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type RefObject } from "react";
-import { createSession, getSessions, getTrades, previewOrder, Refusal, sendOrder, type Move, type OrderAsk, type Session, type SymbolInfo } from "../api";
+import { createSession, getSessions, getTrades, previewOrder, Refusal, sendOrder, type Move, type OrderAsk, type Preview, type Session, type SymbolInfo } from "../api";
 import type { ChartHandle } from "../chart/Chart";
 import type { Start, View } from "../chart/History";
 import { START } from "../chart/look";
@@ -33,7 +33,7 @@ export function useReplay(
   /** The open question: where to start, or where to jump to. */
   const [asking, setAsking] = useState<"start" | "date" | "price">();
   /** Going back that would undo trades, waiting for a yes. */
-  const [undoing, setUndoing] = useState<{ text: string; how: Move; room?: number }>();
+  const [undoing, setUndoing] = useState<{ text: string; how: Move; room?: number; revision: string }>();
   const [offer, setOffer] = useState<Session>();
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(() => recall().speed ?? 1);
@@ -42,14 +42,26 @@ export function useReplay(
   const clock = view?.clock;
   const step = view && ownStep && length(ownStep) < length(view.tf) ? ownStep : undefined;
 
+  /** Counts what the user chose, so an answer that comes after another choice can be told from the newest one. */
+  const choice = useRef(0);
+  useEffect(() => void choice.current++, [view?.symbol.symbol]);
+
   /** The clock of a saved session, for the view that will show it. */
-  const resume = async (session: Session, signal?: AbortSignal) => {
-    const { now, ...trades } = await getTrades(session.id, signal);
+  const resume = async (session: Session, signal?: AbortSignal) =>
+    new Clock(session.id, await getTrades(session.id, signal), changed, async () => chart.current?.refresh());
+  /** Shows the session on a chart of its own symbol, unless the user chose something else while it was loading. */
+  const enter = async (find: () => Session | Promise<Session>, room: number) => {
+    const mine = ++choice.current;
+    let session: Session, clock: Clock;
+    try {
+      session = await find();
+      clock = await resume(session);
+    } catch (e) {
+      if (mine !== choice.current) return;
+      throw e;
+    }
+    if (mine !== choice.current) return;
     remember({ replay: session.id });
-    return new Clock(session.id, now, trades, changed);
-  };
-  const enter = async (session: Session, room: number) => {
-    const clock = await resume(session);
     setChoosing(false);
     setOffer(undefined);
     const symbol = symbols.find((s) => s.symbol === session.symbol);
@@ -62,6 +74,7 @@ export function useReplay(
     setSelecting(true);
   };
   const close = () => {
+    choice.current++;
     setPlaying(false);
     setSelecting(false);
     setChoosing(false);
@@ -77,14 +90,16 @@ export function useReplay(
     setSelecting(false);
     setAsking(undefined);
     setUndoing(undefined);
-    await enter(session, ROOM);
+    await enter(() => session, ROOM);
   };
   /** The Replay button. */
   const toggle = async () => {
     if (clock || choosing) return close();
     if (offer) return setOffer(undefined);
+    const mine = ++choice.current;
     try {
       const saved = (await getSessions()).find((s) => s.symbol === view?.symbol.symbol);
+      if (mine !== choice.current) return;
       if (saved) setOffer(saved);
       else choose();
     } catch (e) {
@@ -100,7 +115,7 @@ export function useReplay(
     if (clock) return void send({ to: time }, room);
     try {
       const { symbol } = view.symbol;
-      await enter(await createSession(`${ticker(symbol)} ${crosshairTime(shifted(time, zone))}`, symbol, time), room);
+      await enter(() => createSession(`${ticker(symbol)} ${crosshairTime(shifted(time, zone))}`, symbol, time), room);
     } catch (e) {
       chart.current?.tell((e as Error).message);
       setChoosing(true);
@@ -121,8 +136,8 @@ export function useReplay(
   };
   const toEnd = () => view && begin({ time: view.symbol.last + 60, room: ROOM });
 
-  /** Tells whether the clock moved. Going back over trades asks first. */
-  const send = async (how: Move, room?: number, undo?: boolean) => {
+  /** Tells whether the clock moved. Going back over trades asks first, and `undo` is the revision that was asked about. */
+  const send = async (how: Move, room?: number, undo?: string): Promise<boolean> => {
     if (!clock || !chart.current) return false;
     try {
       const moved = await chart.current.move(clock, how, room, undo);
@@ -130,7 +145,9 @@ export function useReplay(
       return moved;
     } catch (e) {
       if (!(e instanceof Refusal)) throw e;
-      setUndoing({ text: e.message, how, room });
+      // The yes was about other trades than there are now, so ask again.
+      if (e.status === 412) return send(how, room);
+      setUndoing({ text: e.message, how, room, revision: clock.trades.revision });
       return false;
     }
   };
@@ -183,7 +200,7 @@ export function useReplay(
   const order = async (ask: OrderAsk) => {
     if (!clock) return;
     try {
-      await clock.turn(async () => clock.set(clock.now, await sendOrder(clock.id, ask)));
+      await clock.send(async (revision) => clock.set(await sendOrder(clock.id, ask, revision)));
     } catch (e) {
       return (e as Error).message;
     }
@@ -198,7 +215,11 @@ export function useReplay(
       chart.current?.tell(refused);
       return refused;
     },
-    preview: (ask: OrderAsk) => previewOrder(clock.id, ask).catch((e: Error) => ({ refused: e.message, account: undefined })),
+    /** In turn too, so it is about the time that is on screen. */
+    preview: (ask: OrderAsk, signal: AbortSignal): Promise<Preview> =>
+      clock
+        .send(async (revision) => (signal.aborted ? {} : previewOrder(clock.id, ask, revision, signal)), false)
+        .catch((e: Error) => ({ refused: e.message })),
     pause: () => setPlaying(false),
   };
 
@@ -208,7 +229,7 @@ export function useReplay(
     undoing: undoing?.text,
     undo: () => {
       setUndoing(undefined);
-      if (undoing) void send(undoing.how, undoing.room, true);
+      if (undoing) void send(undoing.how, undoing.room, undoing.revision);
     },
     keepTrades: () => setUndoing(undefined),
     open: choosing || clock !== undefined,
@@ -224,7 +245,11 @@ export function useReplay(
     close,
     onStart,
     choose,
-    continueOffer: () => offer && void enter(offer, ROOM).catch((e: Error) => chart.current?.tell(e.message)),
+    continueOffer: () => {
+      if (!offer) return;
+      setOffer(undefined);
+      void enter(() => offer, ROOM).catch((e: Error) => chart.current?.tell(e.message));
+    },
     closeOffer: () => setOffer(undefined),
     select: () => {
       setPlaying(false);

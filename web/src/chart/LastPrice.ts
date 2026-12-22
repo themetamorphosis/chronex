@@ -46,7 +46,7 @@ export class LastPrice implements ISeriesPrimitive<Time> {
     this.chart = undefined;
   }
 
-  set(last: Last) {
+  set(last?: Last) {
     this.last = last;
     this.chart?.requestUpdate();
   }

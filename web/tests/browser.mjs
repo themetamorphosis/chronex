@@ -45,13 +45,14 @@ async function stop(program) {
   await Promise.race([ended, sleep(3000).then(() => program.kill("SIGKILL"))]);
 }
 
-export async function start() {
+/** With `history`, a folder with other prices than the real ones. */
+export async function start(history = join(ROOT, "data/history")) {
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
   const profile = mkdtempSync(join(tmpdir(), "chronex-test-"));
   // The real prices, but sessions of its own: a test must never touch the saved ones.
   const data = mkdtempSync(join(tmpdir(), "chronex-data-"));
-  symlinkSync(join(ROOT, "data/history"), join(data, "history"));
+  symlinkSync(history, join(data, "history"));
   const server = spawn("target/release/chronex", ["serve", "--port", port, "--data", data], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
   const browser = spawn(
     findBrowser(),

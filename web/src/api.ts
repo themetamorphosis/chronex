@@ -12,7 +12,7 @@ export interface SymbolInfo {
 /** Time is the real start of the candle in unix seconds, UTC. */
 export type Candle = [time: number, open: number, high: number, low: number, close: number, volume: number];
 
-/** An answer that isn't ok. `status` 409 means it needs a yes first. */
+/** An answer that isn't ok. `status` 409 means it needs a yes first, 412 that the session isn't as the browser has it. */
 export class Refusal extends Error {
   constructor(
     text: string,
@@ -33,9 +33,9 @@ async function ask<T>(path: string, how: RequestInit): Promise<T> {
 }
 
 const get = <T>(path: string, signal?: AbortSignal) => ask<T>(path, { signal });
-const send = <T>(method: string, path: string, body: object) =>
-  ask<T>(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-const post = <T>(path: string, body: object) => send<T>("POST", path, body);
+const send = <T>(method: string, path: string, body: object, signal?: AbortSignal) =>
+  ask<T>(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
+const post = <T>(path: string, body: object, signal?: AbortSignal) => send<T>("POST", path, body, signal);
 
 export const getSymbols = (signal: AbortSignal) => get<SymbolInfo[]>("/api/symbols", signal);
 
@@ -44,6 +44,8 @@ export interface CandlePage {
   candles: Candle[];
   more_before: boolean;
   more_after: boolean;
+  /** Only of a session: its time when it gave these. */
+  now?: number;
 }
 
 /**
@@ -68,8 +70,16 @@ export async function getCandles(
   // than twice as many candles fit in a period as whole ones. If prices were closed for all of it, look further.
   for (let span = (limit / 2) * length(tf) * 60; ; span *= 2) {
     const page = await load({ before: after + span, limit });
-    const candles = page.candles.filter(([time]) => time > after);
-    if (candles.length || !page.more_after) return { candles, more_before: true, more_after: page.more_after };
+    let { candles, more_before } = page;
+    if (page.more_after && !candles.some(([time]) => time > after)) continue;
+    // A longer period can have more than fit in one answer, and that has the last of them. The first are needed.
+    while (more_before && candles[0][0] > after) {
+      const earlier = await load({ before: candles[0][0], limit });
+      candles = [...earlier.candles, ...candles];
+      more_before = earlier.more_before;
+    }
+    candles = candles.filter(([time]) => time > after);
+    return { candles: candles.slice(0, limit), more_before: true, more_after: page.more_after || candles.length > limit, now: page.now };
   }
 }
 
@@ -143,6 +153,9 @@ export interface Fill {
   price: number;
 }
 export interface OrderReply {
+  now: number;
+  /** Stands for the session exactly like this. Whoever changes it says which one they saw. */
+  revision: string;
   account: Account;
   /** The last visible prices, the spread in pips. */
   quotes: { bid: number; ask: number; spread: number };
@@ -161,11 +174,13 @@ export type OrderAsk =
   | { reverse: number };
 
 /** The trades of a session, with everything that filled so far. */
-export const getTrades = (id: number, signal?: AbortSignal) => get<OrderReply & { now: number }>(`/api/sessions/${id}/account`, signal);
-export const sendOrder = (id: number, order: OrderAsk) => post<OrderReply>(`/api/sessions/${id}/orders`, order);
+export const getTrades = (id: number, signal?: AbortSignal) => get<OrderReply>(`/api/sessions/${id}/account`, signal);
+/** Refused with 412 if the session has another revision by now. */
+export const sendOrder = (id: number, order: OrderAsk, revision: string) => post<OrderReply>(`/api/sessions/${id}/orders`, { ...order, revision });
 /** The same answer without doing it, or why it would be refused. */
-export const previewOrder = (id: number, order: OrderAsk) =>
-  post<Partial<OrderReply> & { refused?: string }>(`/api/sessions/${id}/orders`, { ...order, preview: true });
+export type Preview = Partial<OrderReply> & { refused?: string };
+export const previewOrder = (id: number, order: OrderAsk, revision: string, signal: AbortSignal) =>
+  post<Preview>(`/api/sessions/${id}/orders`, { ...order, revision, preview: true }, signal);
 
 export type Move =
   /** A jump stops where a trade opens or closes. */
@@ -179,10 +194,11 @@ export type Move =
 
 /**
  * `candles` is every candle from the first that changed on, or null when they have to be loaded again. `stopped` is why
- * a jump ended early. Going back over trades is refused with 409 until `undo` is true.
+ * a jump ended there. Going back over trades is refused with 409 until `undo` is true, and with 412 if the session has
+ * another revision by now.
  */
-export const moveSession = (id: number, move: Move & { tf?: string; undo?: boolean }) =>
-  post<OrderReply & { now: number; candles: Candle[] | null; stopped: string | null }>(`/api/sessions/${id}/move`, move);
+export const moveSession = (id: number, move: Move & { tf?: string; undo?: boolean; revision: string }) =>
+  post<OrderReply & { candles: Candle[] | null; stopped: string | null }>(`/api/sessions/${id}/move`, move);
 
 /** What can't be worked out is null. */
 export interface Statistics {

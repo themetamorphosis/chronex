@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import type { Kind, OrderAsk, OrderReply, Outcome, Side } from "../api";
+import type { Kind, OrderAsk, Outcome, Side } from "../api";
 import * as format from "../format";
 import { recall, remember, SIZE_UNITS, type SizeUnit } from "../memory";
 import type { Trading } from "../replay/useReplay";
+import { usePreview } from "./usePreview";
 
 /** What the window starts with. */
 export interface Draft {
@@ -31,7 +32,8 @@ export function OrderWindow({ trading, decimals, onPlaced, onClose, ...start }: 
   const [size, setSize] = useState(() => recall().size ?? { value: "0.1", unit: "lots" as SizeUnit });
   const [stop, setStop] = useState({ value: "", unit: "pips" as LevelUnit });
   const [target, setTarget] = useState({ value: "", unit: "pips" as LevelUnit });
-  const [answer, setAnswer] = useState<Partial<OrderReply> & { refused?: string }>();
+  /** Why placing it failed, for as long as nothing changes. */
+  const [failed, setFailed] = useState<string>();
   const [busy, setBusy] = useState(false);
 
   const complete = size.value !== "" && (kind === "market" || price !== "");
@@ -43,16 +45,11 @@ export function OrderWindow({ trading, decimals, onPlaced, onClose, ...start }: 
     ...(stop.value !== "" && { stop_loss: { [stop.unit]: Number(stop.value) } }),
     ...(target.value !== "" && { target: { [target.unit]: Number(target.value) } }),
   };
-  const asked = complete ? JSON.stringify(ask) : undefined;
-
   // Again after every step of the replay, because a market order follows the price.
+  const { answer, last } = usePreview(trading, complete ? ask : undefined);
   const { account } = trading;
-  useEffect(() => {
-    if (!asked) return setAnswer(undefined);
-    let old = false;
-    void trading.preview(JSON.parse(asked)).then((answer) => old || setAnswer(answer));
-    return () => void (old = true);
-  }, [asked, account]);
+  const asked = JSON.stringify(ask);
+  useEffect(() => setFailed(undefined), [asked, account]);
 
   useEffect(() => {
     const escape = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -64,7 +61,7 @@ export function OrderWindow({ trading, decimals, onPlaced, onClose, ...start }: 
     setBusy(true);
     const refused = await trading.order(ask);
     setBusy(false);
-    if (refused) return setAnswer({ refused });
+    if (refused) return setFailed(refused);
     remember({ size });
     onPlaced();
   };
@@ -83,8 +80,8 @@ export function OrderWindow({ trading, decimals, onPlaced, onClose, ...start }: 
     </label>
   );
   // The new one is always the last.
-  const position = kind === "market" ? answer?.account?.positions.at(-1) : undefined;
-  const order = kind === "market" ? undefined : answer?.account?.orders.at(-1);
+  const position = kind === "market" ? last?.account?.positions.at(-1) : undefined;
+  const order = kind === "market" ? undefined : last?.account?.orders.at(-1);
   const made = position ?? order;
   const result = (name: string, at: number | null, outcome: Outcome | null) =>
     at !== null &&
@@ -147,9 +144,10 @@ export function OrderWindow({ trading, decimals, onPlaced, onClose, ...start }: 
       {level("Stop loss", stop, setStop, ["pips", "price"])}
       {level("Target", target, setTarget, ["pips", "price", "r"])}
       <div className="outcome">
-        {answer?.refused && <p className="refused">{answer.refused}</p>}
+        {(failed ?? last?.refused) && <p className="refused">{failed ?? last?.refused}</p>}
         {made && (
-          <>
+          // After a step of the replay these are old. The new ones come at once, or these go away.
+          <div className={answer ? undefined : "old"}>
             <p>
               <span>Size</span>
               {format.lots(made.lots)} lots · {format.price(made.units, 0)} units
@@ -160,13 +158,13 @@ export function OrderWindow({ trading, decimals, onPlaced, onClose, ...start }: 
             </p>
             {result("Stop loss", made.stop_loss, made.at_stop)}
             {result("Target", made.target, made.at_target)}
-          </>
+          </div>
         )}
       </div>
-      <button className={`place ${side}`} disabled={!made || busy}>
+      <button className={`place ${side}`} disabled={!answer?.account || busy}>
         {format.sideName(side)}
         {kind !== "market" && ` ${kind}`}
-        {made && ` ${format.lots(made.lots)} lots`}
+        {made && <span className={answer ? undefined : "old"}> {format.lots(made.lots)} lots</span>}
       </button>
     </form>
   );

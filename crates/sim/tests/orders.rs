@@ -57,6 +57,21 @@ fn risk_sizes() {
     assert_eq!(units(&eur, &buy(Size::Risk(2.0), pips(20.0), None)), Ok(1_000));
 }
 
+/// The balance is a little under $10,000 after losing $0.00004, so 1% is just not enough for 0.50 lots any more.
+#[test]
+fn a_risk_just_under_a_step_is_rounded_down_too() {
+    let mut s = Replay::new(&[[107085; 4], [107091; 4]]);
+    s.ask(&buy(Size::Units(1.0), None, None)).unwrap();
+    s.now += 60;
+    let a = s.ask(&Ask::Close { id: 1, size: None }).unwrap();
+    assert!((a.balance - 9_999.999_96).abs() < 1e-9, "{}", a.balance);
+    assert_eq!(units(&a, &buy(Size::RiskPercent(1.0), Some(Level::Pips(20.0)), None)), Ok(49_000));
+    assert_eq!(units(&a, &buy(Size::Risk(99.999_999_6), Some(Level::Pips(20.0)), None)), Ok(49_000));
+    // What a computer makes of an exact amount is still that amount: 0.1 + 0.2 dollars is enough for 0.30.
+    assert_eq!(units(&a, &buy(Size::Risk(1000.0 * (0.1 + 0.2)), Some(Level::Pips(20.0)), None)), Ok(150_000));
+    assert_eq!(units(&a, &buy(Size::Risk(1000.0 * 0.29), Some(Level::Pips(20.0)), None)), Ok(145_000));
+}
+
 /// Every risk from $1 to $500 with every distance: never more than asked, and one step more would be.
 #[test]
 fn risk_is_rounded_down_and_never_a_step_too_far() {

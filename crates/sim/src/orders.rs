@@ -173,15 +173,14 @@ impl Account {
         }
         let symbol = self.terms.symbol;
         let step = symbol.lot / STEPS;
-        // In whole millionths of a dollar: dividing fractions could turn exactly 0.50 lots into 0.49.
-        let millionths = (money.min(1e12) * 1e6).round() as i128;
-        let one_step = distance as i128 * step as i128 * 1_000_000;
-        let steps = millionths * 10i128.pow(symbol.decimals) / one_step;
+        let least = self.terms.money(distance, step);
+        // A computer's fractions are off in their 16th digit, which could turn exactly 0.50 lots into 0.49. So the
+        // 12th digit may be off, which is far less than the smallest amount a trade can bring.
+        let steps = (money.min(1e12) * (1.0 + 1e-12) / least).floor() as i64;
         if steps == 0 {
-            let least = self.terms.money(distance, step);
             return Err(format!("The smallest size, 0.01 lots, already risks ${least:.2} with that stop loss."));
         }
-        Ok(steps as i64 * step)
+        Ok(steps * step)
     }
 }
 
