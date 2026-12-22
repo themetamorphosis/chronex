@@ -16,7 +16,8 @@ The person using it places every trade by hand while replaying old prices.
 5. Run the step's checks yourself. For anything visible, open the app in a browser at 1920x1080, take a screenshot, compare it with the
    reference picture and fix the differences.
 6. Stop. Report what works, what doesn't and what you didn't check. Never say something works if you didn't see it work.
-7. Commit only after the user says the step is accepted.
+7. When the step is done and `make verify` passes with no error, commit it, merge it into `main` if it is on a branch, and push `main`.
+   Don't wait to be asked. If anything fails, don't commit or push. The GitHub repository is public.
 
 ## Never
 
