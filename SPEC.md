@@ -264,15 +264,15 @@ Show a dash when a number can't be worked out, never `NaN` or `Infinity`.
 | `GET /api/sessions/{id}/account` | `now`, `revision`, balance, positions, orders, last bid and ask, and everything that filled |
 | `POST /api/sessions/{id}/orders` | Place, change, cancel, close, part close, reverse. With `preview: true` it only tells what would happen |
 | `PATCH /api/sessions/{id}` | `{name}`: rename |
-| `GET /api/sessions/{id}/results?zone&asia&london&new_york` | Statistics, splits, equity curve and trades. The settings are the timezone and session starts for the splits |
-| `GET /api/sessions/{id}/trades.csv?zone` | The trade list as a file |
+| `GET /api/sessions/{id}/results?zone&asia&london&new_york&revision` | Statistics, splits, equity curve and trades. The settings are the timezone and session starts for the splits |
+| `GET /api/sessions/{id}/trades.csv?zone&revision` | The trade list as a file |
 | `PUT /api/sessions/{id}/notes/{trade}` | `{note, tags}` of one trade |
 | `GET/PUT/DELETE /api/drawings` | Per symbol. `PUT {symbol, drawings}` adds or replaces by id, `DELETE {symbol, ids}` removes |
 | `GET /api/drawings/places?symbol&tf&times&session` | How many candles start at or before each time, cut off at the session's `now`. Keeps a line in place while one end isn't loaded |
 | `GET /api/indicators?symbol&tf&from&until&ask&session` | Values, boxes and times for the candles in that range, cut off at the session's `now`. `ask` is a list, see `read` in `indicators.rs` |
 | `GET/PUT /api/settings` | One JSON object |
 
-`revision` stands for the session exactly as it is. The browser sends the one it shows with every move and order. If the session has changed since, for
+`revision` stands for the session exactly as it is. The browser sends the one it shows with every move, order and question about results. If the session has changed since, for
 example in another tab, nothing is done and the answer is 412. Then the browser first shows the session as it is now.
 
 Times are unix seconds, UTC. Mistakes return 400 with a sentence a person can understand. While a session is open the browser uses only its session calls.

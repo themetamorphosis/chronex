@@ -48,6 +48,11 @@ export class Clock {
     return true;
   }
 
+  /** Another tab may have changed the session. Then everything on screen is brought up to date. */
+  async check() {
+    if (await this.turn(() => this.read())) await this.reload();
+  }
+
   /** One thing at a time: while candles load the clock can't move, so none is missed in between. */
   turn<T>(job: () => Promise<T>): Promise<T> {
     const mine = this.last.then(job);
@@ -58,13 +63,15 @@ export class Clock {
   /**
    * Asks the server something about the session as it is on screen, in turn. The server refuses if it has another
    * revision. Then, and when the answer to a change got lost, everything on screen is brought up to date first, and
-   * the error says so: whoever wanted something has to look again.
+   * the error says so: whoever wanted something has to look again. With `seen`, the revision that somebody decided on,
+   * nothing is asked if a step that was still under way has changed it before it's this one's turn.
    */
-  async send<T>(ask: (revision: string) => Promise<T>, changes = true): Promise<T> {
+  async send<T>(ask: (revision: string) => Promise<T>, changes = true, seen?: string): Promise<T> {
     let different = false;
     try {
       return await this.turn(async () => {
         if (this.unsure && (different = await this.read())) throw new Error(LOST);
+        if (seen !== undefined && seen !== this.trades.revision) throw new Error(MOVED);
         try {
           return await ask(this.trades.revision);
         } catch (e) {
@@ -83,4 +90,5 @@ export class Clock {
   }
 }
 
+const MOVED = "The replay moved on before this was sent, so nothing was done. These are the prices now.";
 const LOST = "An answer of the server got lost. This is how the session is now.";

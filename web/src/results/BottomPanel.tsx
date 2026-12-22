@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { csvAddress, type ClosedTrade } from "../api";
+import { csvAddress, getFile, Refusal, type ClosedTrade } from "../api";
+import { download } from "../chart/saveImage";
 import type { Trading } from "../replay/useReplay";
 import type { Starts } from "../sessions";
 import { TradePanel } from "../trading/TradePanel";
@@ -21,7 +22,18 @@ const TABS = ["Positions", "Trades", "Results"] as const;
 /** Under the chart: what is open, what is closed, and how it went. */
 export function BottomPanel({ session, trading, decimals, zone, starts, onShow }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Positions");
-  const { results, problem, setProblem, refresh } = useResults(session, trading.fills, zone, starts);
+  const { results, problem, setProblem, refresh } = useResults(session, trading, zone, starts);
+  const address = csvAddress(session, trading.revision, zone);
+  const save = async () => {
+    try {
+      const { name, file } = await getFile(address);
+      download(file, name);
+      setProblem(undefined);
+    } catch (e) {
+      if (e instanceof Refusal && e.status === 412) await trading.check().catch(() => {});
+      setProblem((e as Error).message);
+    }
+  };
   return (
     <section className={tab === "Positions" ? "bottom-panel" : "bottom-panel tall"}>
       <header>
@@ -35,7 +47,15 @@ export function BottomPanel({ session, trading, decimals, zone, starts, onShow }
         </div>
         {problem && <span className="refused">{problem}</span>}
         {results && results.trades.length > 0 && (
-          <a className="pick" href={csvAddress(session, zone)} download>
+          <a
+            className="pick"
+            href={address}
+            download
+            onClick={(e) => {
+              e.preventDefault();
+              void save();
+            }}
+          >
             Export CSV
           </a>
         )}

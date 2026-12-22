@@ -196,13 +196,17 @@ export function useReplay(
     };
   }, [playing, clock, speed]);
 
-  /** Gives the reason if it is refused. In turn with the clock, so it happens at the time that is on screen. */
+  /** What is on screen now. An order is about exactly this, also if it has to wait for its turn. */
+  const seen = clock?.trades.revision;
+  /** Gives the reason if it is refused, and the account that is the newest by then. */
   const order = async (ask: OrderAsk) => {
     if (!clock) return;
     try {
-      await clock.send(async (revision) => clock.set(await sendOrder(clock.id, ask, revision)));
+      await clock.send(async (revision) => clock.set(await sendOrder(clock.id, ask, revision)), true, seen);
     } catch (e) {
-      return (e as Error).message;
+      // Looking again only helps if it stands still.
+      if (clock.trades.revision !== seen) setPlaying(false);
+      return { text: (e as Error).message, account: clock.trades.account };
     }
   };
   const trading = clock && {
@@ -211,7 +215,7 @@ export function useReplay(
     order,
     /** The same, and the chart tells the reason. */
     act: async (ask: OrderAsk) => {
-      const refused = await order(ask);
+      const refused = (await order(ask))?.text;
       chart.current?.tell(refused);
       return refused;
     },
@@ -221,6 +225,7 @@ export function useReplay(
         .send(async (revision) => (signal.aborted ? {} : previewOrder(clock.id, ask, revision, signal)), false)
         .catch((e: Error) => ({ refused: e.message })),
     pause: () => setPlaying(false),
+    check: () => clock.check(),
   };
 
   return {

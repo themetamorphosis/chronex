@@ -214,10 +214,12 @@ impl Sessions {
         Ok(Session { name: name.to_string(), ..session }.json())
     }
 
-    /// The session at its `now`, with the notes on its trades.
-    fn played(&self, id: &str) -> Result<(Session, Account, Notes), Problem> {
+    /// The session at its `now`, with the notes on its trades. With a `revision` only if it still has that one: whoever
+    /// shows an earlier time must not get what happened after it.
+    fn played(&self, id: &str, query: &HashMap<String, String>) -> Result<(Session, Account, Notes), Problem> {
         let db = self.db();
         let session = find(&db, id)?;
+        unchanged(&db, &session, query.get("revision").map(|text| json!(text)).as_ref())?;
         let (symbol, minutes) = self.prices(&session.symbol)?;
         let account = tv_sim::play(&session.terms(symbol), minutes, &actions(&db, session.id)?, session.now)?;
         let notes = notes(&db, session.id)?;
@@ -225,16 +227,17 @@ impl Sessions {
     }
 
     /// `zone` is the clock for weekdays and hours. `asia`, `london` and `new_york` are the user's own session starts.
+    /// See `played` for `revision`.
     fn results(&self, id: &str, query: &HashMap<String, String>) -> Result<Value, Problem> {
         let asked = Asked::read(query)?;
-        let (session, account, notes) = self.played(id)?;
+        let (session, account, notes) = self.played(id, query)?;
         Ok(results::json(&account, session.start, &notes, &asked))
     }
 
     /// The trade list as a file. Mistakes are answered like everywhere else.
     fn csv(&self, id: &str, query: &HashMap<String, String>) -> Response {
         let made = Asked::read(query).map_err(Problem::from).and_then(|asked| {
-            let (session, account, notes) = self.played(id)?;
+            let (session, account, notes) = self.played(id, query)?;
             Ok((results::file_name(&session.name), results::csv(&account, &notes, &asked)))
         });
         match made {

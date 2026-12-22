@@ -530,6 +530,25 @@ fn nothing_happens_to_a_session_that_is_not_as_the_browser_has_it() {
     assert!(status == 400 && answer["error"].as_str().unwrap().contains("revision"), "{answer}");
 }
 
+/// Another tab moved the session on: the results of that later time aren't for a browser that still shows the old one.
+#[test]
+fn results_and_the_file_are_only_given_for_the_time_on_screen() {
+    let app = App::new();
+    app.session("EUR_USD", 0.0);
+    app.order(json!({ "place": "market", "side": "buy", "lots": 1, "target": { "pips": 30 } }));
+    let shown = app.get("/api/sessions/1/account")["revision"].as_str().unwrap().to_string();
+    let later = app.go(json!({ "to": after(100) }));
+    assert_eq!(later["filled"].as_array().unwrap().len(), 1);
+    let ask = |path: &str, revision: &str| app.try_get(&format!("/api/sessions/1/{path}?revision={revision}"));
+    for path in ["results", "trades.csv"] {
+        let (status, answer) = ask(path, &shown);
+        assert_eq!(status, 412, "{path}: {answer}");
+        assert!(answer.contains("changed") && !answer.contains("1.1031"), "{answer}");
+        let (status, answer) = ask(path, later["revision"].as_str().unwrap());
+        assert!(status == 200 && answer.contains("1.1031"), "{path}: {answer}");
+    }
+}
+
 #[test]
 fn a_yes_to_undoing_one_trade_does_not_undo_two() {
     let app = App::new();

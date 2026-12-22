@@ -2,6 +2,14 @@ import type { IChartApi } from "lightweight-charts";
 
 const two = (n: number) => String(n).padStart(2, "0");
 
+export function download(file: Blob, name: string) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+}
+
 /** Downloads the chart as a picture, with the legend, which is text on top of the chart and not part of it. */
 export function saveImage(chart: IChartApi, area: HTMLElement, name: string) {
   const picture = chart.takeScreenshot(true);
@@ -26,10 +34,6 @@ export function saveImage(chart: IChartApi, area: HTMLElement, name: string) {
     const now = new Date();
     const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(two).join("-");
     const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(two).join("-");
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(file);
-    link.download = `${name}_${date}_${time}.png`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    download(file, `${name}_${date}_${time}.png`);
   });
 }

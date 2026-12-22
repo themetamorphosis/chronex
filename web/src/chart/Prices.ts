@@ -226,6 +226,16 @@ export class Prices {
     else this.lastPrice.set(undefined);
   }
 
+  /**
+   * The replay that the candles are for from now on, while its own ones are still loading. Whoever asks for more
+   * about them must ask that session, or it could get later prices.
+   */
+  replay(clock?: View["clock"]) {
+    if (!this.view || this.view.clock === clock) return;
+    this.view = { ...this.view, clock };
+    this.follower?.changed();
+  }
+
   private setLast([time, , , , close]: Candle) {
     const { symbol, tf, clock } = this.view!;
     this.newest = time;

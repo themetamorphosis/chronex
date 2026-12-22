@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Kind, OrderAsk, Outcome, Side } from "../api";
+import type { Account, Kind, OrderAsk, Outcome, Side } from "../api";
 import * as format from "../format";
 import { recall, remember, SIZE_UNITS, type SizeUnit } from "../memory";
 import type { Trading } from "../replay/useReplay";
@@ -38,7 +38,7 @@ export function OrderWindow({ trading, decimals, onPlaced, onClose, ...start }: 
   const [stop, setStop] = useState(() => levelOf(start.stop));
   const [target, setTarget] = useState(() => levelOf(start.target));
   /** Why placing it failed, for as long as nothing changes. */
-  const [failed, setFailed] = useState<string>();
+  const [failure, setFailure] = useState<{ text: string; asked: string; account: Account }>();
   const [busy, setBusy] = useState(false);
 
   const complete = size.value !== "" && (kind === "market" || price !== "");
@@ -54,7 +54,7 @@ export function OrderWindow({ trading, decimals, onPlaced, onClose, ...start }: 
   const { answer, last } = usePreview(trading, complete ? ask : undefined);
   const { account } = trading;
   const asked = JSON.stringify(ask);
-  useEffect(() => setFailed(undefined), [asked, account]);
+  const failed = failure?.asked === asked && failure.account === account ? failure.text : undefined;
 
   useEffect(() => {
     const escape = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -66,7 +66,7 @@ export function OrderWindow({ trading, decimals, onPlaced, onClose, ...start }: 
     setBusy(true);
     const refused = await trading.order(ask);
     setBusy(false);
-    if (refused) return setFailed(refused);
+    if (refused) return setFailure({ ...refused, asked });
     remember({ size });
     onPlaced();
   };

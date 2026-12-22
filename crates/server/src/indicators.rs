@@ -17,7 +17,7 @@ use chrono::NaiveTime;
 use chrono_tz::Tz;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
-use tv_core::{Study, Symbol, Timeframe, hours, moments, studies};
+use tv_core::{Checkpoints, Study, Symbol, Timeframe, hours, moments};
 
 use crate::api::{self, FAR_FUTURE, MOST, Prices, Reply};
 
@@ -27,6 +27,8 @@ const MOST_WIDTH: f64 = 50.0;
 
 struct Indicators {
     prices: Prices,
+    /// For each of the symbols, in the same order.
+    notes: Vec<Checkpoints>,
     db: Mutex<Connection>,
 }
 
@@ -39,7 +41,11 @@ enum Asked {
 
 pub fn router(file: &Path, prices: Prices) -> Result<Router, String> {
     let db = Connection::open(file).map_err(|e| format!("can't use {}: {e}", file.display()))?;
-    let app = Arc::new(Indicators { prices, db: Mutex::new(db) });
+    let app = Arc::new(Indicators {
+        notes: prices.iter().map(|_| Checkpoints::default()).collect(),
+        prices,
+        db: Mutex::new(db),
+    });
     let find = async |State(app): State<Arc<Indicators>>, Query(query): Query<HashMap<String, String>>| -> Reply {
         app.find(&query).map(Json).map_err(|(status, text)| (status, Json(json!({ "error": text }))))
     };
@@ -73,7 +79,8 @@ impl Indicators {
             return Err(wrong(format!("Ask for at most {MOST} candles at once.")));
         }
         let list: Vec<_> = asked.iter().filter_map(|a| if let Asked::Study(s) = a { Some(*s) } else { None }).collect();
-        let (times, values) = studies(minutes, tf, &list, from, until);
+        let which = self.prices.iter().position(|(s, _)| s.id == symbol.id).unwrap_or_default();
+        let (times, values) = self.notes[which].studies(minutes, tf, &list, from, until);
         let mut values = values.into_iter();
         let price = |points: i64| symbol.middle(points);
         let results: Vec<Value> = asked

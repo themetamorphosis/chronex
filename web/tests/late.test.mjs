@@ -378,3 +378,153 @@ test("a step size of your own", async () => {
   assert.equal((await memory()).step, "7m");
   assert.deepEqual(page.errors, []);
 });
+
+test("a click while a step is under way doesn't trade at the price after it", async () => {
+  await openSession("EUR_USD", NOW, { tf: "1m", panel: true, size: { value: "100", unit: "risk" } }, open);
+  const id = (await memory()).replay;
+  const positions = async () => (await trades(id)).account.positions;
+  await disturb();
+  await press(".quotes .buy");
+  await setInput("Stop loss", "20");
+  await until("the preview", async () => (await page.text(".place")).includes("lots"));
+  /** Does something while the answer to a step is on its way. */
+  const during = async (what) => {
+    const { now } = await session();
+    await disturb(["hold", "/move"]);
+    await forward();
+    await until("the step on the server", async () => (await session()).now > now);
+    await what();
+    await release();
+    await until("the step on screen", async () => (await page.text(".clock")).includes(new Date(((await session()).now + 6 * 3600) * 1000).toISOString().slice(11, 19)));
+    await wait(300);
+  };
+  await during(() => press(".place"));
+  assert.deepEqual(await positions(), [], "it was approved for another price");
+  assert.ok((await page.text(".order-window .refused"))?.includes("moved on"), await page.text(".order-window"));
+  // Looked at again, it goes through.
+  await until("the new preview", async () => !(await page.run(`document.querySelector(".place").disabled`)));
+  await press(".place");
+  await until("a position", async () => (await positions()).length === 1);
+
+  await during(() => press('[title="Close position 1"]'));
+  assert.equal((await positions()).length, 1, "the same for closing");
+  assert.ok((await problem())?.includes("moved on"), await problem());
+  const { stop_loss } = (await positions())[0];
+  await during(() => press(".trade-panel button", "Break-even"));
+  assert.equal((await positions())[0].stop_loss, stop_loss, "and for changing");
+  await press('[title="Close position 1"]');
+  await until("no position", async () => (await positions()).length === 0);
+  // Steps themselves are about no price, so all of them count.
+  const { now } = await session();
+  await disturb(["hold", "/move"]);
+  for (let i = 0; i < 3; i++) await forward();
+  await release();
+  await until("three steps", async () => (await session()).now === now + 180);
+  assert.deepEqual(page.errors, []);
+});
+
+test("a late step of one session never reaches the chart of another", async () => {
+  const other = await post("/api/sessions", { name: "Other", symbol: "EUR_USD", start: NOW });
+  await openSession("EUR_USD", NOW - 60, { tf: "4h", step: "15m" }, open);
+  const { id } = await session();
+  for (const how of ["hold", "fail"]) {
+    await disturb(["hold", `sessions/${id}/move`], [how, `sessions/${other.id}/candles`]);
+    await pickInBar("Step size", "Auto");
+    await forward();
+    await until("the end of the candle", async () => (await ask(`/api/sessions/${id}`)).now === at("2024-02-14T14:00Z"));
+    await press('[title="Sessions"]');
+    await until("the list", () => has(`[data-session="${other.id}"]`));
+    await press(`[data-session="${other.id}"] .pick`, "Open");
+    await until("the other session", async () => (await memory()).replay === other.id);
+    await until("its question", async () => (await requests()).some((r) => r.includes(`sessions/${other.id}/candles`)));
+    // Only the step's answer comes now.
+    await page.run(`(() => { const { rules } = net; net.rules = rules.slice(1); const { open } = net; net.held = net.gate; net.gate = new Promise((done) => (net.open = done)); open(); })()`);
+    await wait(300);
+    const [whole] = (await ask(`/api/candles?symbol=EUR_USD&tf=4h&before=${NOW}&limit=1`)).candles;
+    await away();
+    assert.ok(!(await legend()).includes(ohlc(whole)), `${how}: ${await legend()}`);
+    await release();
+    await page.shortcut("KeyR", ALT);
+    await until("its own candle", async () => (await closing()) === AT_47);
+    if (how === "fail") break;
+    await ask(`/api/sessions/${id}`);
+    await post(`/api/sessions/${id}/move`, { to: NOW - 60 });
+    await press('[title="Sessions"]');
+    await until("the list", () => has(`[data-session="${id}"]`));
+    await press(`[data-session="${id}"] .pick`, "Open");
+    await until("the first again", async () => (await memory()).replay === id && (await page.text(".clock")).includes("19:46:00"));
+    await wait(300);
+  }
+  assert.deepEqual(page.errors, []);
+});
+
+test("results from after the replay time are hidden at once, and another tab's never come", async () => {
+  const made = await openSession("EUR_USD", NOW, { tf: "1m", panel: true }, open);
+  const path = `/api/sessions/${made.id}`;
+  const panel = () => page.text(".bottom-panel");
+  await post(`${path}/orders`, { place: "market", side: "buy", lots: 1 });
+  await post(`${path}/move`, { step: "15m" });
+  const { revision } = await post(`${path}/orders`, { close: "all" });
+  await page.reload();
+  await until("the panel", () => has('[role="tab"]'));
+  await press('[role="tab"]', "Trades");
+  await until("the trade", () => has('[data-trade="1"]'));
+  assert.ok((await page.run(`document.querySelector("[download]").href`)).includes(`revision=${revision}`));
+  await disturb(["fail", "/results"]);
+  await back();
+  await until("the question", () => has('[aria-label="Undo trades"]'));
+  await press('[aria-label="Undo trades"] button', "Go back");
+  await until("the earlier time", async () => (await session()).now < NOW + 780);
+  await wait(200);
+  assert.equal(await has('[data-trade="1"]'), false, "the exit hasn't happened yet");
+  assert.ok(!(await panel()).includes("Trades 1"), await panel());
+  assert.equal(await has("[download]"), false);
+  await release();
+
+  // Another tab closes a trade later on. This one asks about its own time and then shows how things are.
+  await post(`${path}/move`, { to: NOW, undo: true });
+  await post(`${path}/orders`, { place: "market", side: "buy", lots: 1 });
+  await page.reload();
+  await until("the panel", () => has('[role="tab"]'));
+  await disturb(["hold", "/results"]);
+  await post(`${path}/move`, { step: "15m" });
+  await post(`${path}/orders`, { close: "all" });
+  const log = await page.record();
+  await press('[role="tab"]', "Trades");
+  // Something that makes it ask again.
+  await press(".clock");
+  await press(".timezone .menu button", "Tokyo");
+  await wait(300);
+  assert.ok((await page.text(".clock")).includes("22:47:00"), "nothing is known yet");
+  await release();
+  await until("the time of the other tab", async () => (await page.text(".clock")).includes(new Date(((await session()).now + 9 * 3600) * 1000).toISOString().slice(11, 19)));
+  await until("its trade", () => has('[data-trade="1"]'));
+  page.stopRecording();
+  const asked = log.filter((e) => e.url.includes("/results"));
+  assert.ok(asked.length && asked.every((e) => e.url.includes("revision=")), "it says which time it shows");
+  onlyRefusals();
+});
+
+test("nothing is asked without its session while a replay opens, also not by indicators and drawings", async () => {
+  for (const how of ["hold", "fail"]) {
+    await open({ tf: "1m", place: { ...HERE, time: at("2024-02-14T14:20Z") } }, "1m");
+    await disturb([how, "sessions/\\d+/candles"]);
+    await startAtDate();
+    await until("the clock", async () => (await page.text(".clock")).includes("Wed 14 Feb '24 19:47:00"));
+    await press('[title="Indicators"]');
+    await press(".indicator-window .list button", "FX SPEEDRUNNER");
+    await press(".indicator-window .list button", "Moving Average Simple").catch(() => {});
+    await page.key("Escape");
+    await wait(500);
+    const log = await requests();
+    const since = log.slice(log.indexOf("POST /api/sessions"));
+    const { id } = await session();
+    const asked = since.filter((r) => /indicators|places/.test(r));
+    assert.ok(asked.every((r) => r.includes(`session=${id}`)), `${how}: ${asked}`);
+    await release();
+    await page.shortcut("KeyR", ALT);
+    await until("the candles", async () => (await closing()) === AT_47);
+    await until("indicators of the session", async () => (await requests()).some((r) => r.includes("/api/indicators") && r.includes(`session=${id}`)));
+  }
+  assert.deepEqual(page.errors, []);
+});

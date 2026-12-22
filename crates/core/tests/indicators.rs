@@ -4,7 +4,7 @@ use std::{fs::File, path::Path};
 
 use chrono::NaiveTime;
 use chrono_tz::{America::New_York, Asia::Tokyo, Europe::London, Tz};
-use tv_core::{Minute, Study, Symbol, Timeframe, hours, moments, read, studies};
+use tv_core::{Checkpoints, Minute, Study, Symbol, Timeframe, hours, moments, read, studies};
 
 fn at(text: &str) -> u32 {
     chrono::DateTime::parse_from_rfc3339(text).unwrap().timestamp() as u32
@@ -57,6 +57,69 @@ fn averages_by_hand() {
 fn rsi_by_hand() {
     // Up 1, 1, 0 and down 0, 0, 1: averages 2/3 and 1/3. Then up 2: 10/9 and 2/9.
     check(Study::Rsi(3), 1.0, &[&[N], &[N], &[N], &[Some(66.666_666_7)], &[Some(83.333_333_3)]]);
+}
+
+/// The price falls once at 12:01 and then stands still. The average loss gets smaller forever but never becomes nothing,
+/// so RSI stays 0, whichever candles somebody asks for.
+#[test]
+fn a_fall_long_ago_still_counts() {
+    let noon = at("2024-02-14T12:00:00Z");
+    let minutes: Vec<_> = (0..66).map(|i| (noon + i * 60, if i == 0 { 101 } else { 100 })).collect();
+    let minutes: Vec<_> = minutes.into_iter().map(|(time, p)| minute(time, p, p, p, 1)).collect();
+    let last = minutes[65].time;
+    for from in [noon, noon + 600, last] {
+        let (_, values) = studies(&minutes, tf("1m"), &[Study::Rsi(2)], from, last);
+        assert_eq!(values[0].last().unwrap(), &[Some(0.0)], "from {from}");
+    }
+}
+
+/// Averages that never quite forget are the same to the last digit, whatever part of the history is asked for.
+#[test]
+fn where_the_question_begins_changes_nothing() {
+    let start = at("2024-02-12T00:00:00Z");
+    // Quiet for hours at a time, with a jump now and then.
+    let price = |i: u32| 107_000 + (i / 190 * 7919 % 301) as i32;
+    let minutes: Vec<_> = (0..4000).map(|i| (start + i * 60, price(i))).collect();
+    let minutes: Vec<_> = minutes.into_iter().map(|(t, p)| minute(t, p + 3, p - 2, p, 1)).collect();
+    let list =
+        [Study::Rsi(2), Study::Rsi(14), Study::Ema(3), Study::Atr(2), Study::Macd { fast: 2, slow: 3, signal: 2 }];
+    for name in ["1m", "3m", "15m", "4h"] {
+        let last = minutes[3999].time;
+        let (times, all) = studies(&minutes, tf(name), &list, start, last);
+        for i in (0..times.len()).step_by(37) {
+            let (_, one) = studies(&minutes, tf(name), &list, times[i], times[i]);
+            for (study, (one, all)) in list.iter().zip(one.iter().zip(&all)) {
+                assert_eq!(one[0], all[i], "{study:?} on {name}, candle {i}");
+            }
+        }
+    }
+}
+
+/// What was noted on the way never changes a value, in whatever order somebody asks and wherever the prices end.
+#[test]
+fn notes_change_nothing() {
+    fastrand::seed(15);
+    let start = at("2024-02-12T00:00:00Z");
+    let minutes: Vec<_> = (0..60_000)
+        .map(|i| {
+            let p = 107_000 + if i % 5000 < 3000 { fastrand::i32(0..50) } else { 0 };
+            minute(start + i * 60, p + 3, p - 2, p, 1)
+        })
+        .collect();
+    let list = [Study::Rsi(2), Study::Ema(500), Study::Atr(14), Study::Macd { fast: 12, slow: 26, signal: 9 }];
+    let notes = Checkpoints::default();
+    for _ in 0..60 {
+        let name = ["1m", "7m", "4h", "D"][fastrand::usize(..4)];
+        let seen = &minutes[..fastrand::usize(1..minutes.len())];
+        let [from, until] = [0, 300].map(|more| seen[fastrand::usize(..seen.len())].time + more * 60);
+        let (from, until) = (from.min(until), until.max(from).min(from + 900 * 60));
+        let some = &list[fastrand::usize(..4)..];
+        assert_eq!(
+            notes.studies(seen, tf(name), some, from, until),
+            studies(seen, tf(name), some, from, until),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -226,6 +289,8 @@ fn closed_candles_never_change_on_real_prices() {
         let whole = |v: &Option<f64>| v.map(|v| (v / 2e5 * 1e8).round() as i64);
         values.iter().map(|rows| rows[i].iter().map(whole).collect()).collect()
     };
+    // As the server does it. What was noted for the short histories never gets to see the longer one.
+    let notes = Checkpoints::default();
     for name in ["1m", "15m", "4h", "D"] {
         let tf = tf(name);
         let end = minutes.partition_point(|m| m.time < at("2024-06-14T15:07:00Z"));
@@ -236,7 +301,7 @@ fn closed_candles_never_change_on_real_prices() {
         // Each candle as it was in the moment it closed, asked for alone.
         for (i, candle) in page.iter().enumerate().take(page.len() - 1) {
             let seen = &minutes[..minutes.partition_point(|m| m.time < page[i + 1].time)];
-            let (_, then) = studies(seen, tf, &list, candle.time, candle.time);
+            let (_, then) = notes.studies(seen, tf, &list, candle.time, candle.time);
             assert_eq!(written(&then, 0), written(&later, i), "{name} candle {i}");
         }
     }

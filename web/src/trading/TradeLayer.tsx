@@ -74,6 +74,9 @@ export function TradeLayer({ lines, box, trading, decimals, selecting }: Props) 
     };
   }, [lines]);
 
+  /** A drag can take several steps of the replay. What counts is what is on screen when it ends. */
+  const current = useRef(trading);
+  useLayoutEffect(() => void (current.current = trading));
   const begin = (id: number, what: What, press: { button: number; preventDefault: () => void; stopPropagation: () => void }) => {
     if (press.button !== 0 || selecting) return;
     press.preventDefault();
@@ -93,7 +96,7 @@ export function TradeLayer({ lines, box, trading, decimals, selecting }: Props) 
     };
     const drop = async () => {
       end();
-      if (price !== undefined) await trading.act(moveTo(id, what, price));
+      if (price !== undefined) await current.current.act(moveTo(id, what, price));
       setDrag(undefined);
     };
     const escape = (e: KeyboardEvent) => {

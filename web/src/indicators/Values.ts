@@ -99,12 +99,10 @@ export class Values {
     const longest = length(tf) * 60 * 1.1 + 4 * DAY;
     const open = (start: number) => start >= time || (start > time - longest && endOf(start, tf) > time);
     for (const { have, rows, boxes, moments } of this.known.values()) {
-      for (const start of have) {
-        if (!open(start)) continue;
-        have.delete(start);
-        if (back) rows.delete(start);
-      }
+      for (const start of have) if (open(start)) have.delete(start);
       if (!back) continue;
+      // Also ones that are asked for again already.
+      for (const start of rows.keys()) if (open(start)) rows.delete(start);
       for (const list of boxes) for (const [start, [, , last]] of list) if (open(last)) list.delete(start);
       for (const list of moments) for (const start of list) if (open(start)) list.delete(start);
     }

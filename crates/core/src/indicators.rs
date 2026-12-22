@@ -1,9 +1,12 @@
 //! Indicators, worked out from candles. Nothing here knows about replays: whoever asks gives only the minutes that may
 //! be seen, so no value can depend on a later one.
 
-use std::collections::VecDeque;
+use std::{
+    collections::VecDeque,
+    sync::{Mutex, PoisonError},
+};
 
-use crate::{Candle, Minute, Timeframe, candles};
+use crate::{Candle, Minute, Timeframe, candles, candles::Walk};
 
 /// Lengths are in candles.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -31,23 +34,33 @@ pub enum Study {
 /// One value for each line, in points like the candles, except RSI. None where there aren't enough candles before it.
 pub type Values = Vec<Option<f64>>;
 
-/// Averages that never quite forget are begun this many lengths earlier. What came before that would change a value
-/// by less than 0.00000000001%, so it doesn't matter which part of the history somebody asks for.
-const MEMORY: usize = 16;
+/// Averages that never quite forget have to begin at the first candle of all, or a value would depend on which part of
+/// the history somebody asks for. That is too much to do again every time, so how they stood is written down on the way.
+///
+/// Belongs to one symbol. The minutes may end earlier or later every time, as they do in replays, but they must always
+/// be the same ones.
+#[derive(Default)]
+pub struct Checkpoints(Mutex<Vec<Noted>>);
+
+struct Noted {
+    of: (Timeframe, Study),
+    /// By `next`.
+    points: Vec<Point>,
+}
+
+/// How an average stood after the minutes before number `next`, which is the first of a candle.
+#[derive(Clone)]
+struct Point {
+    next: usize,
+    state: Running,
+}
+
+/// So many minutes are at least between two of them.
+const APART: usize = 10_000;
+/// For so many averages, the last used ones.
+const MOST_NOTED: usize = 50;
 
 impl Study {
-    /// How many candles before the first one that is asked for have to be known.
-    fn before(self) -> usize {
-        match self {
-            Self::Ema(n) => MEMORY * n,
-            Self::Sma(n) | Self::Bollinger { length: n, .. } => n,
-            // These forget half as fast as an EMA of the same length.
-            Self::Rsi(n) | Self::Atr(n) => 2 * MEMORY * n,
-            Self::Macd { fast, slow, signal } => MEMORY * (fast.max(slow) + signal),
-            Self::Vwap | Self::Previous => 0,
-        }
-    }
-
     fn lines(self) -> usize {
         match self {
             Self::Previous => 4,
@@ -65,100 +78,174 @@ pub fn studies(
     from: u32,
     until: u32,
 ) -> (Vec<u32>, Vec<Vec<Values>>) {
-    let (from, _) = tf.candle_at(from);
-    let wanted = between(minutes, tf, from, until);
-    let most = list.iter().map(|s| s.before()).max().unwrap_or(0);
-    let mut all = if most > 0 { candles(minutes, tf, Some(from), None, most).candles } else { Vec::new() };
-    let earlier = all.len();
-    all.extend(&wanted);
-    let values = list.iter().map(|study| {
-        let skipped = study.before().min(earlier);
-        let part = &all[earlier - skipped..];
-        match study {
+    Checkpoints::default().studies(minutes, tf, list, from, until)
+}
+
+impl Checkpoints {
+    /// The same as `studies`, but quick after the first time.
+    pub fn studies(
+        &self,
+        minutes: &[Minute],
+        tf: Timeframe,
+        list: &[Study],
+        from: u32,
+        until: u32,
+    ) -> (Vec<u32>, Vec<Vec<Values>>) {
+        let (from, _) = tf.candle_at(from);
+        let wanted = between(minutes, tf, from, until);
+        let mut running = self.running(minutes, tf, list, from, wanted.len()).into_iter();
+        let values = list.iter().map(|study| match *study {
             Study::Vwap => vwap(minutes, tf, &wanted),
             Study::Previous => previous(minutes, tf, &wanted),
-            _ => compute(*study, part).split_off(skipped),
+            Study::Sma(n) | Study::Bollinger { length: n, .. } => {
+                let mut part = candles(minutes, tf, Some(from), None, n).candles;
+                let earlier = part.len();
+                part.extend(&wanted);
+                windows(*study, n, &part).split_off(earlier)
+            }
+            _ => running.next().unwrap_or_default(),
+        });
+        let values = values.collect();
+        (wanted.iter().map(|c| c.time).collect(), values)
+    }
+
+    /// The values of the averages in the list, for `count` candles from `from` on.
+    fn running(&self, minutes: &[Minute], tf: Timeframe, list: &[Study], from: u32, count: usize) -> Vec<Vec<Values>> {
+        let first = minutes.partition_point(|m| m.time < from);
+        let mut noted = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all: Vec<_> = list
+            .iter()
+            .filter_map(|study| {
+                let start = Point { next: 0, state: Running::new(*study)? };
+                let of = (tf, *study);
+                let at = noted.iter().position(|n| n.of == of);
+                let entry = at.map_or(Noted { of, points: vec![] }, |i| noted.remove(i));
+                let known = entry.points.partition_point(|p| p.next <= first);
+                let now = known.checked_sub(1).map_or(start, |i| entry.points[i].clone());
+                Some((entry, now, Vec::with_capacity(count)))
+            })
+            .collect();
+        let begin = all.iter().map(|(_, now, _)| now.next).min().unwrap_or(minutes.len());
+        let mut at = begin;
+        for (candle, end) in Walk::new(minutes, tf, begin) {
+            if at >= first && all.iter().all(|(.., rows)| rows.len() == count) {
+                break;
+            }
+            for (entry, now, rows) in &mut all {
+                if now.next != at {
+                    continue;
+                }
+                let row = now.state.next(&candle);
+                now.next = end;
+                if at >= first {
+                    rows.push(row);
+                }
+                // The last candle can still change. One with a minute after it is over.
+                if end < minutes.len() && end >= entry.points.last().map_or(0, |p| p.next) + APART {
+                    entry.points.push(now.clone());
+                }
+            }
+            at = end;
         }
-    });
-    let values = values.collect();
-    (wanted.iter().map(|c| c.time).collect(), values)
+        let (entries, rows): (Vec<_>, _) = all.into_iter().map(|(entry, _, rows)| (entry, rows)).unzip();
+        noted.extend(entries);
+        let extra = noted.len().saturating_sub(MOST_NOTED);
+        noted.drain(..extra);
+        rows
+    }
 }
 
 fn between(minutes: &[Minute], tf: Timeframe, from: u32, until: u32) -> Vec<Candle> {
     candles(minutes, tf, Some(until + 1), from.checked_sub(1), usize::MAX).candles
 }
 
-fn compute(study: Study, candles: &[Candle]) -> Vec<Values> {
-    let closes: Vec<_> = candles.iter().map(|c| Some(c.close as f64)).collect();
-    let rows = |lines: Vec<Vec<Option<f64>>>| {
-        (0..candles.len()).map(|i| lines.iter().map(|line| line[i]).collect()).collect::<Vec<Values>>()
-    };
-    match study {
-        Study::Ema(n) => rows(vec![smooth(&closes, n, ema_weight(n))]),
-        Study::Sma(n) => windows(candles, n, |sum, _| vec![Some(sum as f64 / n as f64)], study.lines()),
-        Study::Bollinger { length: n, width } => {
-            let bands = |sum: i128, squares: i128| {
-                let middle = sum as f64 / n as f64;
-                // Whole numbers until here, so nothing is lost when the prices are nearly the same.
-                let away = width * ((n as i128 * squares - sum * sum) as f64).sqrt() / n as f64;
-                vec![Some(middle), Some(middle + away), Some(middle - away)]
-            };
-            windows(candles, n, bands, study.lines())
-        }
-        Study::Macd { fast, slow, signal } => {
-            let (quick, calm) = (smooth(&closes, fast, ema_weight(fast)), smooth(&closes, slow, ema_weight(slow)));
-            let macd: Vec<_> = quick.iter().zip(&calm).map(|(q, c)| Some((*q)? - (*c)?)).collect();
-            let signal = smooth(&macd, signal, ema_weight(signal));
-            let histogram = macd.iter().zip(&signal).map(|(m, s)| Some((*m)? - (*s)?)).collect();
-            rows(vec![histogram, macd, signal])
-        }
-        Study::Atr(n) => {
-            let ranges = candles.iter().enumerate().map(|(i, c)| {
+/// An average on its way from candle to candle.
+#[derive(Clone)]
+enum Running {
+    Ema(Smooth),
+    Macd { quick: Smooth, calm: Smooth, signal: Smooth },
+    Atr { before: Option<i64>, range: Smooth },
+    Rsi { before: Option<i64>, up: Smooth, down: Smooth },
+}
+
+impl Running {
+    /// None for what doesn't need everything before it.
+    fn new(study: Study) -> Option<Running> {
+        let ema = |length: usize| Smooth::new(length, 2.0 / (length as f64 + 1.0));
+        let wilder = |length: usize| Smooth::new(length, 1.0 / length as f64);
+        Some(match study {
+            Study::Ema(n) => Running::Ema(ema(n)),
+            Study::Macd { fast, slow, signal } => {
+                Running::Macd { quick: ema(fast), calm: ema(slow), signal: ema(signal) }
+            }
+            Study::Atr(n) => Running::Atr { before: None, range: wilder(n) },
+            Study::Rsi(n) => Running::Rsi { before: None, up: wilder(n), down: wilder(n) },
+            Study::Sma(_) | Study::Bollinger { .. } | Study::Vwap | Study::Previous => return None,
+        })
+    }
+
+    fn next(&mut self, candle: &Candle) -> Values {
+        let close = candle.close;
+        match self {
+            Running::Ema(average) => vec![average.next(close as f64)],
+            Running::Macd { quick, calm, signal } => {
+                let (quick, calm) = (quick.next(close as f64), calm.next(close as f64));
+                let macd = quick.zip(calm).map(|(q, c)| q - c);
+                let signal = macd.and_then(|m| signal.next(m));
+                vec![macd.zip(signal).map(|(m, s)| m - s), macd, signal]
+            }
+            Running::Atr { before, range } => {
                 // The first one has no close before it, so only its own range counts.
-                let before = if i > 0 { candles[i - 1].close } else { c.close };
-                Some((c.high.max(before) - c.low.min(before)) as f64)
-            });
-            rows(vec![smooth(&ranges.collect::<Vec<_>>(), n, 1.0 / n as f64)])
+                let before = before.replace(close).unwrap_or(close);
+                vec![range.next((candle.high.max(before) - candle.low.min(before)) as f64)]
+            }
+            Running::Rsi { before, up, down } => {
+                let Some(before) = before.replace(close) else { return vec![None] };
+                let change = close - before;
+                let averages = up.next(change.max(0) as f64).zip(down.next((-change).max(0) as f64));
+                let strength = |(up, down)| if down == 0.0 { 100.0 } else { 100.0 - 100.0 / (1.0 + up / down) };
+                vec![averages.map(strength)]
+            }
         }
-        Study::Rsi(n) => {
-            let changes = |sign: i64| {
-                let change =
-                    |i: usize| (i > 0).then(|| (sign * (candles[i].close - candles[i - 1].close)).max(0) as f64);
-                smooth(&(0..candles.len()).map(change).collect::<Vec<_>>(), n, 1.0 / n as f64)
-            };
-            let strength = changes(1).into_iter().zip(changes(-1)).map(|(up, down)| {
-                let (up, down) = (up?, down?);
-                Some(if down == 0.0 { 100.0 } else { 100.0 - 100.0 / (1.0 + up / down) })
-            });
-            rows(vec![strength.collect()])
-        }
-        Study::Vwap | Study::Previous => unreachable!("these need more than candles"),
     }
 }
 
-fn ema_weight(length: usize) -> f64 {
-    2.0 / (length as f64 + 1.0)
-}
-
 /// Begins with the plain average of the first `length` values. After that every new one counts for `weight`.
-fn smooth(values: &[Option<f64>], length: usize, weight: f64) -> Vec<Option<f64>> {
-    let (mut sum, mut count, mut last) = (0.0, 0, None);
-    let next = values.iter().map(|value| {
-        let value = (*value)?;
-        if let Some(old) = last {
-            last = Some(old + weight * (value - old));
-        } else {
-            sum += value;
-            count += 1;
-            last = (count == length).then(|| sum / length as f64);
-        }
-        last
-    });
-    next.collect()
+#[derive(Clone)]
+struct Smooth {
+    length: usize,
+    weight: f64,
+    sum: f64,
+    count: usize,
+    last: Option<f64>,
 }
 
-/// For each candle, what `make` says about the sum of the last `length` closes and of their squares.
-fn windows(candles: &[Candle], length: usize, make: impl Fn(i128, i128) -> Values, lines: usize) -> Vec<Values> {
+impl Smooth {
+    fn new(length: usize, weight: f64) -> Smooth {
+        Smooth { length, weight, sum: 0.0, count: 0, last: None }
+    }
+
+    fn next(&mut self, value: f64) -> Option<f64> {
+        if let Some(old) = self.last {
+            self.last = Some(old + self.weight * (value - old));
+        } else {
+            self.sum += value;
+            self.count += 1;
+            self.last = (self.count == self.length).then(|| self.sum / self.length as f64);
+        }
+        self.last
+    }
+}
+
+/// What only looks at the last `length` closes: their sum and that of their squares are enough.
+fn windows(study: Study, length: usize, candles: &[Candle]) -> Vec<Values> {
+    let make = |sum: i128, squares: i128| {
+        let middle = sum as f64 / length as f64;
+        let Study::Bollinger { width, .. } = study else { return vec![Some(middle)] };
+        // Whole numbers until here, so nothing is lost when the prices are nearly the same.
+        let away = width * ((length as i128 * squares - sum * sum) as f64).sqrt() / length as f64;
+        vec![Some(middle), Some(middle + away), Some(middle - away)]
+    };
     let (mut sum, mut squares) = (0, 0);
     let mut inside = VecDeque::with_capacity(length + 1);
     let next = candles.iter().map(|c| {
@@ -171,7 +258,7 @@ fn windows(candles: &[Candle], length: usize, make: impl Fn(i128, i128) -> Value
             sum -= old;
             squares -= old * old;
         }
-        if inside.len() == length { make(sum, squares) } else { vec![None; lines] }
+        if inside.len() == length { make(sum, squares) } else { vec![None; study.lines()] }
     });
     next.collect()
 }

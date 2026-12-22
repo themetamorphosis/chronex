@@ -9,7 +9,7 @@ mod timings;
 
 pub use candles::{Candle, Page, candles};
 pub use history::{HEADER, Minute, check_order, read, write};
-pub use indicators::{Study, Values, studies};
+pub use indicators::{Checkpoints, Study, Values, studies};
 pub use timeframe::{Timeframe, market_open};
 pub use timings::{Hours, hours, moments};
 

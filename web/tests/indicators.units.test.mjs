@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { source } from "./source.mjs";
 
+const { Values } = await source("indicators/Values.ts");
 const { indicatorsOf, isShown, KINDS, shapesOf, standardOf } = await source("indicators/kinds.ts");
 
 test("the timings have the hours of the user's own chart", () => {
@@ -58,4 +59,48 @@ test("shown on the chosen intervals only", () => {
   assert.deepEqual(shown, ["5m", "15m", "1h", "W"]);
   const timings = { id: 1, kind: "timings", hidden: false, ...standardOf("timings") };
   assert.ok(isShown(timings, "4h") && !isShown(timings, "D"));
+});
+
+// Only for its timers.
+globalThis.window ??= globalThis;
+const at = (text) => Date.parse(text) / 1000;
+/** Values for candles that the test chooses. `answer` makes what the server says of `{from, until, now, asks}`. */
+function valuesOf(kind, settings, current, answer) {
+  const asked = [];
+  globalThis.fetch = (path, { signal }) => {
+    const query = Object.fromEntries(new URL(path, "http://test").searchParams);
+    const question = { from: Number(query.from), until: Number(query.until), asks: JSON.parse(query.ask), session: query.session };
+    const now = current.now;
+    return new Promise((done, failed) => {
+      signal.addEventListener("abort", () => failed(signal.reason));
+      asked.push({ ...question, reply: () => done(new Response(JSON.stringify({ now, ...answer({ ...question, now }) }))), fail: () => failed(new Error("no")) });
+    });
+  };
+  const it = { id: 1, kind, hidden: false, ...standardOf(kind) };
+  it.settings = { ...it.settings, ...settings };
+  const values = new Values(() => current, { list: [it] }, () => {});
+  return { values, asked };
+}
+const settled = () => new Promise((done) => setTimeout(done, 20));
+
+test("after going back no value from later stays, also if its candle was being asked for again", async () => {
+  const [early, open] = [at("2024-02-14T14:00Z") - 4 * 3600, at("2024-02-14T14:00Z")].map((t) => t - 4 * 3600);
+  const current = { symbol: "EUR_USD", decimals: 5, tf: "4h", candles: [[early], [open]], session: 1, now: at("2024-02-14T13:47Z") };
+  const { values, asked } = valuesOf("sma", { length: 1 }, current, () => ({ times: [early, open], results: [[[1.09], [1.12]]] }));
+  values.update();
+  asked[0].reply();
+  await settled();
+  assert.deepEqual(values.row(1, open), [1.12]);
+  current.now += 60;
+  assert.equal(values.update(), false);
+  assert.deepEqual(values.row(1, open), [1.12], "going forward it stays until the new one is here");
+  current.now -= 120;
+  assert.equal(values.update(), true);
+  assert.equal(values.row(1, open), undefined);
+  assert.deepEqual(values.row(1, early), [1.09], "what was over stays");
+  // The answer about the later time comes only now.
+  asked[1].reply();
+  await settled();
+  assert.equal(values.row(1, open), undefined);
+  values.dispose();
 });

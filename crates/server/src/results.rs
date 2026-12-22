@@ -27,7 +27,7 @@ pub struct Asked {
 impl Asked {
     pub fn read(query: &HashMap<String, String>) -> Result<Asked, String> {
         const SESSIONS: [&str; 3] = ["asia", "london", "new_york"];
-        known_only(query.keys(), &[&["zone"], &SESSIONS[..]].concat())?;
+        known_only(query.keys(), &[&["zone", "revision"], &SESSIONS[..]].concat())?;
         let zone = match query.get("zone") {
             Some(name) => name.parse().map_err(|_| format!("Unknown timezone \"{name}\"."))?,
             None => Tz::UTC,

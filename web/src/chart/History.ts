@@ -182,6 +182,7 @@ export class History {
     this.wanted = view;
     if (view.clock !== this.view?.clock) this.stopPaging();
     if (view.clock) this.hideAfter(view.clock.now);
+    this.prices.replay(view.clock);
     const { signal } = (this.opening = new AbortController());
     const load = () => this.load(view, signal, start);
     // The replay clock stands still meanwhile, so all answers are of the same time.
@@ -214,6 +215,7 @@ export class History {
       if (clock && [newest, older, newer].some((page) => page && page.now !== clock.now)) {
         // Another tab moved it. These may be later than the time on screen.
         await clock.read();
+        if (signal.aborted) return;
         this.hideAfter(clock.now);
         return this.load(view, signal, start);
       }
@@ -246,7 +248,7 @@ export class History {
     const removed = old - this.candles.length;
     if (removed) this.moreAfter = false;
     this.newest = this.moreAfter ? seen(this.newest) : this.candles.slice(-NEWEST);
-    this.prices.show(this.view, this.newest.at(-1));
+    this.prices.show({ ...this.view, clock: this.wanted?.clock }, this.newest.at(-1));
     this.draw();
     this.place = place;
     if (removed && at) this.moveTo(at.position + removed, at.spacing);
@@ -408,7 +410,9 @@ export class History {
         stopped = why;
         const before = clock.now;
         clock.set(rest);
-        complete = !jump && candles !== null && this.view!.clock === clock && this.change(candles);
+        // Another session or none can be wanted by now, while this one's candles are still on screen.
+        const mine = this.wanted?.clock === clock && this.view?.clock === clock;
+        complete = !jump && candles !== null && mine && this.change(candles);
         if (complete) this.until = clock.now;
         else if (this.wanted?.clock === clock) this.hideAfter(clock.now);
         return clock.now !== before;

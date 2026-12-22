@@ -250,10 +250,19 @@ export interface Results {
   trades: ClosedTrade[];
 }
 
-/** `zone` and `starts` say which weekday, hour and session a trade belongs to. */
-export const getResults = (id: number, zone: string, starts: Record<string, string>, signal: AbortSignal) =>
-  get<Results>(`/api/sessions/${id}/results?${new URLSearchParams({ zone, ...starts })}`, signal);
-export const csvAddress = (id: number, zone: string) => `/api/sessions/${id}/trades.csv?${new URLSearchParams({ zone })}`;
+/** `zone` and `starts` say which weekday, hour and session a trade belongs to. Refused with 412 like an order. */
+export const getResults = (id: number, revision: string, zone: string, starts: Record<string, string>, signal: AbortSignal) =>
+  get<Results>(`/api/sessions/${id}/results?${new URLSearchParams({ zone, ...starts, revision })}`, signal);
+export const csvAddress = (id: number, revision: string, zone: string) => `/api/sessions/${id}/trades.csv?${new URLSearchParams({ zone, revision })}`;
+/** The file and its name. */
+export async function getFile(address: string) {
+  const reply = await fetch(address).catch(() => {
+    throw new Error("Can't reach the server. Is it running?");
+  });
+  if (!reply.ok) throw new Refusal((await reply.json().catch(() => null))?.error ?? `The server answered with error ${reply.status}.`, reply.status);
+  const name = reply.headers.get("content-disposition")?.match(/filename="(.+)"/)?.[1] ?? "trades.csv";
+  return { name, file: await reply.blob() };
+}
 export const saveNote = (id: number, trade: number, note: string, tags: string[]) =>
   send<{ id: number; note: string; tags: string[] }>("PUT", `/api/sessions/${id}/notes/${trade}`, { note, tags });
 
