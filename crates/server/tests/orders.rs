@@ -729,3 +729,72 @@ fn jumping_and_walking_give_the_same_trades() {
     }
     assert!(fills > 150 && stops > 80, "{fills} fills, {stops} stops");
 }
+
+/// A note and tags are saved on their own, and only for the trade they were written about.
+#[test]
+fn a_note_stays_with_its_own_trade() {
+    let app = App::new();
+    app.session("EUR_USD", 0.0);
+    let buy = || app.order(json!({ "place": "market", "side": "buy", "lots": 1 }));
+    let url = "/api/sessions/1/results";
+    let write = |trade: u32, body| app.change("PATCH", &format!("/api/sessions/1/notes/{trade}"), body);
+    buy();
+    // Also with an order that never filled between them.
+    app.order(json!({ "place": "limit", "side": "buy", "price": 1.05, "lots": 1 }));
+    buy();
+    app.order(json!({ "close": "all" }));
+    let trades = app.get(url)["trades"].clone();
+    let (first, third) = (&trades[0], &trades[1]);
+    assert_eq!((&first["id"], &third["id"]), (&json!(1), &json!(3)));
+    let (one, three) = (&first["opening"], &third["opening"]);
+    assert_eq!(write(1, json!({ "opening": one, "note": " Late " })).1, json!({ "id": 1, "note": "Late", "tags": [] }));
+    let (status, saved) = write(1, json!({ "opening": one, "tags": ["news", "news"] }));
+    assert_eq!((status, saved), (200, json!({ "id": 1, "note": "Late", "tags": ["news"] })), "the note is still there");
+    assert_eq!(write(3, json!({ "opening": three, "note": "C" })).0, 200);
+    for (trade, body) in [
+        (1, json!({ "opening": three, "note": "a" })),
+        (1, json!({ "note": "a" })),
+        (1, json!({ "opening": one })),
+        (9, json!({ "opening": one, "note": "a" })),
+        (0, json!({ "opening": one, "note": "a" })),
+        (1, json!({ "opening": one, "tags": "a" })),
+    ] {
+        let (status, answer) = write(trade, body);
+        assert!(status == 412 || status == 400, "{status} {answer}");
+    }
+
+    // Undone, and another trade gets the number.
+    app.go(json!({ "to": after(5), "undo": true }));
+    buy();
+    app.order(json!({ "close": "all" }));
+    let (status, answer) = write(1, json!({ "opening": one, "note": "Late" }));
+    assert!(status == 412 && answer["error"].as_str().unwrap().contains("undone"), "{status} {answer}");
+    let now = &app.get(url)["trades"][0];
+    assert_eq!((&now["id"], &now["note"], &now["tags"]), (&json!(1), &json!(""), &json!([])));
+    assert_eq!(write(1, json!({ "opening": now["opening"], "note": "New" })).0, 200);
+}
+
+/// Adding up the file gives what the account has, also when a trade brings less than a cent.
+#[test]
+fn the_file_has_every_part_of_a_cent() {
+    let app = App::new();
+    app.session("EUR_USD", 7.0);
+    // 40 euros over the spread of a pip: -$0.004, and $7 a lot is $0.0028.
+    for _ in 0..3 {
+        app.order(json!({ "place": "market", "side": "buy", "units": 40 }));
+        app.order(json!({ "close": "all" }));
+    }
+    // A third closes at 1.10000 and the rest at 1.09800.
+    app.order(json!({ "place": "market", "side": "buy", "units": 3000 }));
+    app.order(json!({ "close": 4, "units": 1000 }));
+    app.go(json!({ "to": after(70) }));
+    app.order(json!({ "close": "all" }));
+    let (_, file) = app.try_get("/api/sessions/1/trades.csv");
+    let rows: Vec<Vec<&str>> = file.lines().skip(1).map(|line| line.split(',').collect()).collect();
+    assert_eq!(rows.len(), 4);
+    assert_eq!((rows[0][10], rows[0][11]), ("0.0028", "-0.0068"));
+    assert_eq!((rows[3][8], rows[3][10]), ("1.09866667", "0.21"));
+    let sum: f64 = rows.iter().map(|row| row[11].parse::<f64>().unwrap()).sum();
+    let net = app.get("/api/sessions/1/results")["statistics"]["net"].as_f64().unwrap();
+    assert!((sum - net).abs() < 1e-7, "{sum} {net}");
+}

@@ -8,13 +8,15 @@ export interface Loaded {
   tf: string;
   /** The replay session. */
   session?: number;
+  /** The replay time. */
+  now?: number;
   /** Oldest first, never empty. */
   candles: Candle[];
   /** The start of the newest candle there is, which may not be loaded. */
   newest: number;
 }
 
-/** For each time how many candles start at or before it. */
+/** For each time how many candles start at or before it, and while the market is closed a part more: see `exactly`. */
 type Count = (loaded: Loaded, times: number[]) => Promise<number[]>;
 
 const RETRY_MS = 2000;
@@ -159,9 +161,23 @@ function find(candles: Candle[], time: number) {
   return from - 1;
 }
 
+/** Of the loaded candle that began last by then. */
+export const startOf = (candles: Candle[], time: number): number | undefined => candles[find(candles, time)]?.[0];
+
 function inside({ candles, tf }: Loaded, time: number) {
   const place = find(candles, time);
-  if (place === candles.length - 1) return place;
-  const [end, next] = [endOf(candles[place][0], tf), candles[place + 1][0]];
-  return time < end || next <= end ? place : place + (time - end) / (next - end);
+  return place + (place === candles.length - 1 ? 0 : between(candles[place][0], candles[place + 1][0], tf, time));
 }
+
+/** How far this time is on the way from the end of one candle to the start of the next. Inside a candle it's 0. */
+function between(start: number, next: number, tf: string, time: number) {
+  const end = endOf(start, tf);
+  return time < end || next <= end ? 0 : (time - end) / (next - end);
+}
+
+/** The server's counts, made as exact as places among loaded candles are. `around` has the candle before and after. */
+export const exactly = (counts: number[], around: [start: number | null, next: number | null][], tf: string, times: number[]) =>
+  counts.map((count, i) => {
+    const [start, next] = around[i];
+    return start === null || next === null ? count : count + between(start, next, tf, times[i]);
+  });

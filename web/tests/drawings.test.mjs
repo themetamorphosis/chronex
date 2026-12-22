@@ -449,6 +449,28 @@ test("in a replay: right of the newest candle it follows the calendar, stays at 
   assert.deepEqual(page.errors, []);
 });
 
+test("Ctrl+Z with the button still down takes the drag back for good", async () => {
+  await begin();
+  await trendLine();
+  await page.dragTo([300, 700], [1300, 300], { modifiers: CTRL });
+  const [line] = await drawn(1);
+  for (const [from, to] of [[[800, 500], [900, 640]], [[1300, 300], [1400, 500]]]) {
+    await page.dragTo(from, to, { modifiers: CTRL, during: undo });
+    await new Promise((done) => setTimeout(done, 200));
+    assert.deepEqual(await saved(), [line], "as it was before");
+  }
+  // While a new one is drawn: that one goes, and the old one stays.
+  await trendLine();
+  await page.dragTo([400, 800], [1000, 900], { modifiers: CTRL, during: undo });
+  await new Promise((done) => setTimeout(done, 200));
+  assert.deepEqual(await saved(), [line]);
+  await page.key("Escape");
+  // Nothing was moved yet, so this undoes the line, and the mouse has nothing in its hand any more.
+  await page.dragTo([800, 500], [900, 640], { steps: 0, during: undo });
+  await drawn(0);
+  assert.deepEqual(page.errors, []);
+});
+
 test("while the server is gone, drawing goes on and the chart says that it isn't saved", async () => {
   await begin();
   await app.stopServer();

@@ -220,6 +220,8 @@ export interface Statistics {
 /** Everything that came from one order, as far as it is closed. */
 export interface ClosedTrade {
   id: number;
+  /** Stands for what the user did to open it. Never used again, unlike `id` after an undo. */
+  opening: number;
   side: Side;
   lots: number;
   /** What is not closed yet. */
@@ -263,24 +265,25 @@ export async function getFile(address: string) {
   const name = reply.headers.get("content-disposition")?.match(/filename="(.+)"/)?.[1] ?? "trades.csv";
   return { name, file: await reply.blob() };
 }
-export const saveNote = (id: number, trade: number, note: string, tags: string[]) =>
-  send<{ id: number; note: string; tags: string[] }>("PUT", `/api/sessions/${id}/notes/${trade}`, { note, tags });
+/** What isn't given stays as it is. `opening` is the one of the trade that it was written about: its number can by now belong to another. */
+export const saveNote = (id: number, trade: number, opening: number, part: { note: string } | { tags: string[] }) =>
+  send<{ id: number; note: string; tags: string[] }>("PATCH", `/api/sessions/${id}/notes/${trade}`, { opening, ...part });
 
 export const getDrawings = (symbol: string) => get<Drawing[]>(`/api/drawings?${new URLSearchParams({ symbol })}`);
 /** Adds these, or puts them in place of the ones with the same id. */
 export const saveDrawings = (symbol: string, drawings: Drawing[]) => send<{ saved: number }>("PUT", "/api/drawings", { symbol, drawings });
 export const deleteDrawings = (symbol: string, ids: string[]) => send<{ deleted: number }>("DELETE", "/api/drawings", { symbol, ids });
-/** For each time how many candles start at or before it, as far as the session may tell. */
+/** For each time how many candles start at or before it, as far as the session may tell, and when the last of those and the next one start. */
 export const getPlaces = async (symbol: string, tf: string, times: number[], session?: number) => {
-  const query = new URLSearchParams({ symbol, tf, times: times.join(","), ...(session !== undefined && { session: String(session) }) });
-  return (await get<{ places: number[] }>(`/api/drawings/places?${query}`)).places;
+  const query = new URLSearchParams({ symbol, tf, times: times.join(","), around: "true", ...(session !== undefined && { session: String(session) }) });
+  return get<{ places: number[]; around: [number | null, number | null][] }>(`/api/drawings/places?${query}`);
 };
 
 /** A session of one day: its real beginning, the starts of its first and last candle, and its highest and lowest price. */
 export type HoursBox = [start: number, first: number, last: number, high: number, low: number];
 /** See `indicators::find` in the server. For each question the values of every candle, boxes, or times. */
-export const getIndicators = (symbol: string, tf: string, from: number, until: number, asks: object[], signal: AbortSignal, session?: number) => {
-  const query = { symbol, tf, from: String(from), until: String(until), ask: JSON.stringify(asks), ...(session !== undefined && { session: String(session) }) };
+export const getIndicators = (symbol: string, tf: string, from: number, until: number, asks: object[], signal: AbortSignal, session?: number, averaged = false) => {
+  const query = { symbol, tf, from: String(from), until: String(until), ask: JSON.stringify(asks), ...(averaged && { candles: "heikin" }), ...(session !== undefined && { session: String(session) }) };
   type Result = (number | null)[][] | HoursBox[] | number[];
   return get<{ times: number[]; results: Result[]; now: number | null }>(`/api/indicators?${new URLSearchParams(query)}`, signal);
 };

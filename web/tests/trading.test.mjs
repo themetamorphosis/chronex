@@ -140,6 +140,7 @@ test("a stop loss and target from the entry's label, and x takes them away", asy
   await until("its label", () => has('[title="Remove target 1"]'));
   await press('[title="Remove stop loss 1"]');
   await until("no stop loss", async () => (await trades()).account.positions[0].stop_loss === null);
+  await until("no label", async () => !(await has('[title="Remove stop loss 1"]')));
   await press('[title="Close position 1"]');
   await until("nothing open", async () => (await trades()).account.positions.length === 0);
   assert.deepEqual(page.errors, []);

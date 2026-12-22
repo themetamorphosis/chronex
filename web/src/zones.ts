@@ -5,8 +5,8 @@ export const DEFAULT_ZONE = "Etc/GMT-6";
 const NEW_YORK = "America/New_York";
 
 /**
- * From west to east. All of them change their clocks in the weekend while the market is closed, so no two candles
- * ever get the same time on the chart.
+ * From west to east. Most of them change their clocks in the weekend while the market is closed, but not all of them
+ * always did.
  */
 export const ZONES: [zone: string, name: string][] = [
   ["Etc/UTC", "UTC"],
@@ -58,7 +58,7 @@ export function offsetAt(zone: string, time: number) {
   return offset === remembered(zone, week + WEEK) ? offset : remembered(zone, Math.floor(time / HOUR) * HOUR);
 }
 
-/** The chart library treats every time as UTC, so times are shifted just before drawing. */
+/** Whoever writes a time writes it as UTC, so it is shifted just before. This never goes back into a real time. */
 export const shifted = (time: number, zone: string) => time + offsetAt(zone, time);
 
 /** UTC, UTC+6, UTC-5, UTC+5:30 */

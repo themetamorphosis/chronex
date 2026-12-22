@@ -23,13 +23,17 @@ struct Server {
 impl Server {
     /// Two hours of made-up prices.
     fn new(name: &str) -> Server {
+        Server::with(name, (0..120).map(|i| START + i * 60).collect())
+    }
+
+    /// With a price in each of these minutes.
+    fn with(name: &str, times: Vec<u32>) -> Server {
         let folder = std::env::temp_dir().join(format!("chronex-drawings-{name}-{}", std::process::id()));
         fs::create_dir_all(folder.join("history")).unwrap();
         fs::write(folder.join("index.html"), "").unwrap();
         for s in SYMBOLS {
-            let minutes: Vec<_> = (0..120)
-                .map(|i| Minute { time: START + i * 60, bid: [107112; 4], ask: [107113; 4], volume: 1 })
-                .collect();
+            let minutes: Vec<_> =
+                times.iter().map(|&time| Minute { time, bid: [107112; 4], ask: [107113; 4], volume: 1 }).collect();
             tv_core::write(File::create(folder.join("history").join(s.file_name())).unwrap(), &minutes, s.decimals)
                 .unwrap();
         }
@@ -149,6 +153,36 @@ fn mistakes_are_explained_and_change_nothing() {
     assert_eq!(server.delete(json!({ "symbol": "EUR_USD", "ids": [5] })).0, 400);
     assert_eq!(server.get("/api/drawings").0, 400);
     assert_eq!(server.get("/api/drawings?symbol=EUR_USD"), (200, json!([])));
+}
+
+/// Gold is closed from 17:00 to 18:00 in New York, so the candle of 17:00 has its first price an hour later.
+#[test]
+fn places_count_a_candle_from_its_start_once_it_has_a_price() {
+    let evening = 1_707_948_000; // 14 February 2024, 17:00 in New York
+    let minutes = (evening - 7200..evening).chain(evening + 3600..evening + 14_400).step_by(60).collect();
+    let server = Server::with("gold", minutes);
+    let session = |now: u32| {
+        let start = json!({ "name": "Test", "symbol": "XAU_USD", "start": now });
+        let request =
+            server.web.post(format!("{}/api/sessions", server.url)).header("content-type", "application/json");
+        read(request.send(start.to_string())).1["id"].to_string()
+    };
+    let places = |more: &str| {
+        let answer = server.get(&format!("/api/drawings/places?symbol=XAU_USD&tf=4h&around=true{more}"));
+        assert_eq!(answer.0, 200, "{}", answer.1);
+        answer.1
+    };
+    let (late, early) = (session(evening + 10_800), session(evening));
+    let noon = evening - 14_400;
+    let expected = json!({ "places": [2], "around": [[evening, null]] });
+    assert_eq!(places(&format!("&times={evening}&session={late}")), expected);
+    assert_eq!(places(&format!("&times={evening}")), expected);
+    let both = places(&format!("&times={evening},{}&session={late}", evening + 9000));
+    assert_eq!(both["places"], json!([2, 2]), "another question at once changes nothing");
+    let expected = json!({ "places": [1, 0], "around": [[noon, null], [null, noon]] });
+    assert_eq!(places(&format!("&times={evening},5&session={early}")), expected, "it has no price yet");
+    let expected = json!({ "places": [1], "around": [[noon, evening]] });
+    assert_eq!(places(&format!("&times={}&session={late}", evening - 1)), expected);
 }
 
 #[test]

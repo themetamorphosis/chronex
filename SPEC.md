@@ -240,7 +240,7 @@ Show a dash when a number can't be worked out, never `NaN` or `Infinity`.
 
 ### 6.1 Indicators and timings
 
-- Worked out in Rust from the chart's own candles, as TradingView does. RSI and ATR use Wilder's average. EMA begins at the plain average.
+- Worked out in Rust from the chart's own candles, as TradingView does, also when those are Heikin Ashi. The timings always use real prices. RSI and ATR use Wilder's average. EMA begins at the plain average.
 - VWAP and the previous day follow the trading day of 3.2, which begins at 17:00 New York.
 - FX SPEEDRUNNER - TIMINGS (from the user's screenshots of 22 December 2026), each on its city's own clock: Asian range 08:00 to 14:00 Tokyo;
   lines at 07:00 and 08:00 London and at 07:00 and 08:00 New York; New York reversal 08:30 to 09:45; London close 15:00 to 17:00 London.
@@ -266,10 +266,10 @@ Show a dash when a number can't be worked out, never `NaN` or `Infinity`.
 | `PATCH /api/sessions/{id}` | `{name}`: rename |
 | `GET /api/sessions/{id}/results?zone&asia&london&new_york&revision` | Statistics, splits, equity curve and trades. The settings are the timezone and session starts for the splits |
 | `GET /api/sessions/{id}/trades.csv?zone&revision` | The trade list as a file |
-| `PUT /api/sessions/{id}/notes/{trade}` | `{note, tags}` of one trade |
+| `PUT/PATCH /api/sessions/{id}/notes/{trade}` | `PUT {note, tags}` of one trade. `PATCH {opening, note, tags}` changes only what is given, and only if the trade is still the one with that `opening` in the results |
 | `GET/PUT/DELETE /api/drawings` | Per symbol. `PUT {symbol, drawings}` adds or replaces by id, `DELETE {symbol, ids}` removes |
-| `GET /api/drawings/places?symbol&tf&times&session` | How many candles start at or before each time, cut off at the session's `now`. Keeps a line in place while one end isn't loaded |
-| `GET /api/indicators?symbol&tf&from&until&ask&session` | Values, boxes and times for the candles in that range, cut off at the session's `now`. `ask` is a list, see `read` in `indicators.rs` |
+| `GET /api/drawings/places?symbol&tf&times&session&around` | How many candles start at or before each time, cut off at the session's `now`. Keeps a line in place while one end isn't loaded. With `around=true` also when the candles before and after it start, for times in a weekend |
+| `GET /api/indicators?symbol&tf&from&until&ask&session&candles` | Values, boxes and times for the candles in that range, cut off at the session's `now`. `ask` is a list, see `read` in `indicators.rs`. `candles=heikin` when those are on the chart |
 | `GET/PUT /api/settings` | One JSON object |
 
 `revision` stands for the session exactly as it is. The browser sends the one it shows with every move, order and question about results. If the session has changed since, for
@@ -277,7 +277,7 @@ example in another tab, nothing is done and the answer is 412. Then the browser 
 
 Times are unix seconds, UTC. Mistakes return 400 with a sentence a person can understand. While a session is open the browser uses only its session calls.
 
-**lightweight-charts traps:** it treats all times as UTC, so shift times for the chosen timezone just before drawing and keep the real time next to it.
+**lightweight-charts traps:** it treats all times as UTC, so give it the real times and shift them for the chosen timezone only where it writes them (`timeScale.ts`): in Karachi an hour came twice while the market was open.
 Times must be strictly increasing. Daily and longer candles use their date and ignore the timezone. When older candles load, move the visible range by the number added, or the chart jumps.
 
 ---

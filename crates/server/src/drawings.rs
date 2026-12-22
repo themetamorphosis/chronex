@@ -134,9 +134,10 @@ impl Drawings {
     }
 
     /// `?symbol&tf&times=1,2,3`: for each time how many candles start at or before it. With `session`, times after
-    /// its `now` count as `now`, so nothing can be learned about later candles.
+    /// its `now` count as `now`, so nothing can be learned about later candles. With `around=true` also when the last
+    /// of those candles and the one after it start, or null.
     fn places(&self, query: &HashMap<String, String>) -> Result<Value, Problem> {
-        api::known_only(query.keys(), &["symbol", "tf", "times", "session"])?;
+        api::known_only(query.keys(), &["symbol", "tf", "times", "session", "around"])?;
         let (_, minutes) = api::find_symbol(&self.prices, api::needed(query, "symbol")?)?;
         let tf: Timeframe = api::needed(query, "tf")?.parse()?;
         let times = api::needed(query, "times")?.split(',').map(|t| t.parse::<i64>()).collect::<Result<Vec<_>, _>>();
@@ -148,10 +149,17 @@ impl Drawings {
             Some(id) => self.now(id)? - 1,
         };
         let times: Vec<u32> = times.into_iter().map(|t| t.clamp(0, last) as u32).collect();
-        let newest = times.iter().copied().max().unwrap_or(0);
-        let starts = starts(&minutes[..minutes.partition_point(|m| m.time <= newest)], tf);
+        // Every candle that has a price by then counts, also if its first price came after the time that was asked.
+        let starts = starts(&minutes[..minutes.partition_point(|m| m.time as i64 <= last)], tf);
         let places: Vec<_> = times.iter().map(|t| starts.partition_point(|start| start <= t)).collect();
-        Ok(json!({ "places": places }))
+        match query.get("around").map(String::as_str) {
+            None => Ok(json!({ "places": places })),
+            Some("true") => {
+                let around = places.iter().map(|n| (n.checked_sub(1).and_then(|i| starts.get(i)), starts.get(*n)));
+                Ok(json!({ "places": places, "around": around.collect::<Vec<_>>() }))
+            }
+            Some(_) => Err("\"around\" can only be true.".to_string().into()),
+        }
     }
 
     fn now(&self, session: &str) -> Result<i64, Problem> {

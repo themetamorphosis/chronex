@@ -161,3 +161,19 @@ fn mistakes_are_explained() {
         assert!(body["error"].as_str().unwrap().contains(word), "{body}");
     }
 }
+
+#[test]
+fn heikin_ashi_values_are_of_the_candles_that_are_drawn() {
+    let server = Server::new("heikin");
+    let ask = json!([{ "kind": "sma", "length": 1 }, { "kind": "hours", "zone": "Europe/London", "start": "08:00", "end": "09:00" }]);
+    let from = START.to_string();
+    let get = |candles| {
+        server
+            .ask(&ask, &[("symbol", "EUR_USD"), ("tf", "1h"), ("from", &from), ("until", &from), ("candles", candles)])
+    };
+    // The first hour goes from 1.07000 up to 1.07059: open and low, high and close.
+    let (status, body) = get("heikin");
+    assert_eq!((status, &body["results"][0]), (200, &json!([[1.070295]])));
+    let (status, body) = get("round");
+    assert!(status == 400 && body["error"].as_str().unwrap().contains("round"), "{body}");
+}

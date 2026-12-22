@@ -1,4 +1,4 @@
-import { createChart, PriceScaleMode, type IChartApi, type MouseEventParams } from "lightweight-charts";
+import { PriceScaleMode, type IChartApi, type MouseEventParams } from "lightweight-charts";
 import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { DrawingLayer } from "../drawings/DrawingLayer";
 import type { Drawings } from "../drawings/Drawings";
@@ -19,6 +19,7 @@ import { TradeLayer } from "../trading/TradeLayer";
 import { History, type Pointed, type Start, type View } from "./History";
 import { Legend } from "./Legend";
 import { CHART, START } from "./look";
+import { makeChart } from "./timeScale";
 import { PriceMenu } from "./PriceMenu";
 import { Prices, type Appearance } from "./Prices";
 import { saveImage } from "./saveImage";
@@ -74,9 +75,9 @@ export function Chart({ view, appearance, selecting, onStart, trading, onOrder, 
   const start = useRef({ axis, appearance });
 
   useEffect(() => {
-    const made = createChart(box.current!, CHART);
+    const { chart: made, scale } = makeChart(box.current!, CHART);
     made.priceScale("right").applyOptions(axisOptions(start.current.axis));
-    const prices = new Prices(made, start.current.appearance);
+    const prices = new Prices(made, scale, start.current.appearance);
 
     let timer: number | undefined;
     const save = () => {

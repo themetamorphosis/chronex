@@ -152,7 +152,8 @@ impl Account {
             Size::Units(units) => whole(units)?,
             Size::Risk(money) => self.risk_units(money, risk)?,
             Size::RiskPercent(percent) if percent > 0.0 && percent <= 100.0 => {
-                self.risk_units(self.balance * percent / 100.0, risk)?
+                // Adding up hundreds of profits leaves fractions behind that no account has.
+                self.risk_units((self.balance * 1e8).round() / 1e8 * percent / 100.0, risk)?
             }
             Size::RiskPercent(_) => return Err("The risk must be more than 0% and at most 100%.".to_string()),
         };
@@ -174,9 +175,9 @@ impl Account {
         let symbol = self.terms.symbol;
         let step = symbol.lot / STEPS;
         let least = self.terms.money(distance, step);
-        // A computer's fractions are off in their 16th digit, which could turn exactly 0.50 lots into 0.49. So the
-        // 12th digit may be off, which is far less than the smallest amount a trade can bring.
-        let steps = (money.min(1e12) * (1.0 + 1e-12) / least).floor() as i64;
+        // A computer's fractions are off in their 16th digit, which could turn exactly 0.50 lots into 0.49. So only
+        // that digit may be off: anything more really is less money.
+        let steps = (money.min(1e12) * (1.0 + 1e-15) / least).floor() as i64;
         if steps == 0 {
             return Err(format!("The smallest size, 0.01 lots, already risks ${least:.2} with that stop loss."));
         }

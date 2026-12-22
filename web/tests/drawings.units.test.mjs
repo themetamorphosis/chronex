@@ -4,10 +4,10 @@ import { test } from "node:test";
 import { source } from "./source.mjs";
 
 const { numberAt, startAt } = await source("drawings/calendar.ts");
-const { Places } = await source("drawings/places.ts");
+const { exactly, Places } = await source("drawings/places.ts");
 const { Book } = await source("drawings/Book.ts");
 const { clip, direction, distance } = await source("drawings/geometry.ts");
-const { within } = await source("drawings/moment.ts");
+const { momentOf, within } = await source("drawings/moment.ts");
 const { FAVORITES, optionsOf } = await source("drawings/options.ts");
 const { inkOf, STANDARD } = await source("drawings/model.ts");
 
@@ -111,7 +111,9 @@ function server(start = []) {
     await settle();
     it.open--;
     if (it.broken) throw new Error("Can't reach the server.");
-    return change();
+    const done = change();
+    if (it.lost) throw new Error("Can't reach the server.");
+    return done;
   };
   it.load = () => slow(() => [...kept.values()]);
   it.save = (list) => slow(() => list.forEach((d) => kept.set(d.id, d)));
@@ -205,6 +207,65 @@ test("nothing is lost while the server can't be reached", async () => {
   await new Promise((done) => setTimeout(done, 2100));
   await rest(gone);
   assert.deepEqual([late.list.length, problem], [1, undefined]);
+});
+
+test("a change whose answer got lost is made sure of, also when it was undone meanwhile", async () => {
+  const kept = server([drawing("old")]);
+  const book = new Book(kept, () => {});
+  await rest(kept);
+  const reach = async (lost, act, expected, what) => {
+    kept.lost = lost;
+    act();
+    await rest(kept);
+    assert.deepEqual([...kept.kept.keys()].sort(), expected, what);
+  };
+  await reach(true, () => book.do([{ after: drawing("new", 5) }]), ["new", "old"], "saved, but nobody knows");
+  await reach(false, () => book.undo(), ["old"], "taken back");
+  await reach(true, () => book.do([{ before: book.get("old") }]), [], "deleted, but nobody knows");
+  await reach(false, () => book.undo(), ["old"], "put back");
+});
+
+test("the minute of a close is the one that was the last when it was drawn", async () => {
+  const start = at("2024-02-14T12:00Z");
+  const minutes = Array.from({ length: 240 }, (_, i) => [start + i * 60, 1.09, 1.1 + (i === 180) * 0.01, 1.08, i === 106 ? 1.1 : 1.095, 1]);
+  const asked = [];
+  // By now the replay is at 15:30.
+  globalThis.fetch = async (path) => {
+    const query = Object.fromEntries(new URL(path, "http://test").searchParams);
+    asked.push(path);
+    const until = Math.min(Number(query.before), start + 210 * 60);
+    return new Response(JSON.stringify({ candles: minutes.filter(([time]) => time < until).slice(-Number(query.limit)), now: start + 210 * 60 }));
+  };
+  const snap = { symbol: "EUR_USD", tf: "4h", session: 3, now: at("2024-02-14T13:47Z"), start };
+  assert.equal(iso(await momentOf({ ...snap, part: "close" }, 1.1)), "2024-02-14T13:46");
+  assert.equal(iso(await momentOf({ ...snap, part: "high" }, 1.1)), "2024-02-14T12:00");
+  assert.equal(iso(await momentOf({ ...snap, part: "high", now: start + 200 * 60 }, 1.11)), "2024-02-14T15:00");
+  assert.equal(await momentOf({ ...snap, part: "high" }, 1.11), start, "a price that wasn't there yet is in no minute");
+  assert.equal(await momentOf({ ...snap, part: "close" }, 1.2), start);
+  assert.ok(asked.length && asked.every((path) => path.startsWith("/api/sessions/3/")), "in its own session");
+});
+
+test("a moment in the weekend is at the same place, whatever is loaded", async () => {
+  const minute = (text) => [at(text), 1, 1, 1, 1, 1];
+  const all = [minute("2024-02-16T21:58Z"), minute("2024-02-16T21:59Z"), minute("2024-02-18T22:00Z"), minute("2024-02-18T22:01Z")];
+  const [saturday, night] = [at("2024-02-17T22:00Z"), at("2024-02-18T10:00Z")];
+  const server = async ({ tf }, times) => {
+    const counts = times.map((time) => all.filter(([start]) => start <= time).length);
+    return exactly(counts, counts.map((n) => [all[n - 1]?.[0] ?? null, all[n]?.[0] ?? null]), tf, times);
+  };
+  const placed = async (candles, time) => {
+    const places = new Places(() => ({ symbol: "EUR_USD", tf: "1m", candles, newest: all[3][0] }), server, () => {});
+    places.placeOf(time);
+    await settle();
+    return places.placeOf(time) + all.indexOf(candles[0]);
+  };
+  for (const time of [saturday, night]) {
+    const loaded = await placed(all, time);
+    assert.ok(loaded > 1 && loaded < 2);
+    assert.equal(await placed(all.slice(2), time), loaded, "only what comes after it is loaded");
+    assert.equal(await placed(all.slice(0, 2), time), loaded, "only what comes before it is loaded");
+  }
+  assert.equal(await placed(all, saturday), 1.5);
 });
 
 test("lines on screen: how far, which part, and 45 degrees", () => {

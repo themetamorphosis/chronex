@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { saveNote, type ClosedTrade } from "../api";
 import * as format from "../format";
 import { shifted } from "../zones";
@@ -11,7 +11,7 @@ interface Props {
   zone: string;
   onShow: (trade: ClosedTrade) => void;
   onSaved: () => void;
-  onProblem: (problem?: string) => void;
+  onProblem: (e: Error) => void;
 }
 
 const WHY: Partial<Record<ClosedTrade["why"], string>> = { stop_loss: "Stop loss", target: "Target" };
@@ -37,10 +37,13 @@ function Field({ name, saved, onSave }: { name: string; saved: string; onSave: (
 /** Every closed trade, newest first. A click shows it on the chart. */
 export function Trades({ session, trades, decimals, zone, onShow, onSaved, onProblem }: Props) {
   const [chosen, setChosen] = useState<number>();
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
   if (!trades.length) return <p>No closed trades yet</p>;
   const time = (time: number) => format.crosshairTime(shifted(time, zone));
-  const save = (trade: ClosedTrade, note: string, tags: string[]) =>
-    saveNote(session, trade.id, note, tags).then(() => (onProblem(undefined), onSaved()), (e: Error) => onProblem(e.message));
+  /** One after the other, so that what was written last also arrives last. */
+  const save = (trade: ClosedTrade, part: { note: string } | { tags: string[] }) => {
+    saving.current = saving.current.then(() => saveNote(session, trade.id, trade.opening, part)).then(onSaved, onProblem);
+  };
   return (
     <table className="trades">
       <thead>
@@ -58,7 +61,7 @@ export function Trades({ session, trades, decimals, zone, onShow, onSaved, onPro
             onShow(t);
           };
           return (
-            <tr key={t.id} data-trade={t.id} className={chosen === t.id ? "active" : ""} onClick={show}>
+            <tr key={t.opening} data-trade={t.id} className={chosen === t.id ? "active" : ""} onClick={show}>
               <td>
                 {/* For the keyboard. Its click reaches the row. */}
                 <button title={`Show trade ${t.id} on the chart`}>{t.id}</button>
@@ -82,10 +85,10 @@ export function Trades({ session, trades, decimals, zone, onShow, onSaved, onPro
               <td>{format.duration(t.closed - t.opened)}</td>
               {/* A new key when it was saved, so it shows what the server made of it. */}
               <td>
-                <Field key={tags} name={`Tags of trade ${t.id}`} saved={tags} onSave={(text) => void save(t, t.note, text.split(","))} />
+                <Field key={tags} name={`Tags of trade ${t.id}`} saved={tags} onSave={(text) => save(t, { tags: text.split(",") })} />
               </td>
               <td className="note">
-                <Field key={t.note} name={`Note of trade ${t.id}`} saved={t.note} onSave={(text) => void save(t, text, t.tags)} />
+                <Field key={t.note} name={`Note of trade ${t.id}`} saved={t.note} onSave={(text) => save(t, { note: text })} />
               </td>
             </tr>
           );

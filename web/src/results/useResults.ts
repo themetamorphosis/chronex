@@ -18,6 +18,8 @@ export function useResults(session: number, trading: Trading, zone: string, star
   const { fills, now } = trading;
   const [loaded, setLoaded] = useState<Loaded>();
   const [problem, setProblem] = useState<string>();
+  /** Of something else that was asked, so it stays when new results come. */
+  const [failed, setFailed] = useState<string>();
   const [count, setCount] = useState(0);
   const refresh = useCallback(() => setCount((n) => n + 1), []);
   const latest = useRef(trading);
@@ -50,5 +52,5 @@ export function useResults(session: number, trading: Trading, zone: string, star
     setLoaded(undefined);
     refresh();
   }
-  return { results: fits ? loaded.results : undefined, problem, setProblem, refresh };
+  return { results: fits ? loaded.results : undefined, problem: failed ?? problem, setFailed, refresh };
 }

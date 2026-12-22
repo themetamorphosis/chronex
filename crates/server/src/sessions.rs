@@ -115,6 +115,9 @@ pub fn router(sessions: Sessions) -> Router {
     let note = async |State(app): App, UrlPath((id, trade)): UrlPath<(String, String)>, body: Body| {
         reply(app.note(&id, &trade, body))
     };
+    let change_note = async |State(app): App, UrlPath((id, trade)): UrlPath<(String, String)>, body: Body| {
+        reply(app.change_note(&id, &trade, body))
+    };
     Router::new()
         .route("/api/sessions", get(list).post(create))
         .route("/api/sessions/{id}", get(open).patch(rename).delete(delete))
@@ -124,7 +127,7 @@ pub fn router(sessions: Sessions) -> Router {
         .route("/api/sessions/{id}/orders", post(order))
         .route("/api/sessions/{id}/results", get(results))
         .route("/api/sessions/{id}/trades.csv", get(csv))
-        .route("/api/sessions/{id}/notes/{trade}", put(note))
+        .route("/api/sessions/{id}/notes/{trade}", put(note).patch(change_note))
         .with_state(Arc::new(sessions))
 }
 
@@ -231,7 +234,8 @@ impl Sessions {
     fn results(&self, id: &str, query: &HashMap<String, String>) -> Result<Value, Problem> {
         let asked = Asked::read(query)?;
         let (session, account, notes) = self.played(id, query)?;
-        Ok(results::json(&account, session.start, &notes, &asked))
+        let openings = openings(&self.db(), session.id)?;
+        Ok(results::json(&account, session.start, &notes, &openings, &asked))
     }
 
     /// The trade list as a file. Mistakes are answered like everywhere else.
@@ -263,10 +267,35 @@ impl Sessions {
         let account = tv_sim::play(&session.terms(symbol), minutes, &actions(&db, session.id)?, session.now)?;
         let number = trade.parse().ok().filter(|id| account.fills.iter().any(|f| f.id == *id));
         let number: u32 = number.ok_or_else(|| format!("There is no trade \"{trade}\"."))?;
-        let saved = serde_json::to_string(&tags).map_err(|e| e.to_string())?;
-        let row = params![session.id, number, text, saved];
-        db.execute("INSERT OR REPLACE INTO notes (session, trade, note, tags) VALUES (?1, ?2, ?3, ?4)", row)?;
-        Ok(json!({ "id": number, "note": text, "tags": tags }))
+        save_note(&db, session.id, number, text, &tags)
+    }
+
+    /// `{opening, note}`, `{opening, tags}` or both: what isn't given stays as it is. `opening` is the one that the
+    /// results gave with the trade. After an undo its number can belong to another trade, and then this is refused.
+    fn change_note(&self, id: &str, trade: &str, body: Result<Json<Value>, JsonRejection>) -> Result<Value, Problem> {
+        let body = object(body)?;
+        api::known_only(body.keys(), &["opening", "note", "tags"])?;
+        let text = body.get("note").map(|_| needed_text(&body, "note")).transpose()?.map(str::trim);
+        let tags = body.get("tags").map(results::tags).transpose()?;
+        if text.is_none() && tags.is_none() {
+            return Err("Give a \"note\" or \"tags\".".to_string().into());
+        }
+        let db = self.db();
+        let session = find(&db, id)?;
+        let number = trade.parse().ok().filter(|id: &u32| *id > 0);
+        let opening =
+            number.and_then(|id| openings(&db, session.id).map(|all| all.get(id as usize - 1).copied()).transpose());
+        let opening = opening.transpose()?;
+        let (Some(number), Some(opening)) = (number, opening) else {
+            return Err(format!("There is no trade \"{trade}\".").into());
+        };
+        if body.get("opening").and_then(Value::as_i64) != Some(opening) {
+            let text = format!("Trade {number} was undone, so what you wrote about it wasn't saved.");
+            return Err(Problem(StatusCode::PRECONDITION_FAILED, text));
+        }
+        let before = notes(&db, session.id)?.remove(&number).unwrap_or_default();
+        let (text, tags) = (text.map_or(before.text, str::to_string), tags.unwrap_or(before.tags));
+        save_note(&db, session.id, number, &text, &tags)
     }
 
     /// The trades as they are now, with everything that filled so far. The `revision` stands for the session exactly
@@ -534,6 +563,23 @@ fn unchanged(db: &Connection, session: &Session, expected: Option<&Value>) -> Re
     }
     let text = "This session was changed somewhere else, so nothing was done. This is how it is now.";
     Err(Problem(StatusCode::PRECONDITION_FAILED, text.to_string()))
+}
+
+fn save_note(db: &Connection, session: i64, trade: u32, text: &str, tags: &[String]) -> Result<Value, Problem> {
+    let saved = serde_json::to_string(tags).map_err(|e| e.to_string())?;
+    let row = params![session, trade, text, saved];
+    db.execute("INSERT OR REPLACE INTO notes (session, trade, note, tags) VALUES (?1, ?2, ?3, ?4)", row)?;
+    Ok(json!({ "id": trade, "note": text, "tags": tags }))
+}
+
+/// For each trade and order, beginning with number 1, the action that made it. The number of an action is never used
+/// again, unlike that of a trade.
+fn openings(db: &Connection, session: i64) -> Result<Vec<i64>, Problem> {
+    let mut query = db.prepare("SELECT id FROM actions WHERE session = ?1 ORDER BY id")?;
+    let ids = query.query_map([session], |row| row.get(0))?.collect::<Result<Vec<i64>, _>>()?;
+    let made =
+        |action: &Action| matches!(action, Action::Market { .. } | Action::Place { .. } | Action::Reverse { .. });
+    Ok(ids.into_iter().zip(actions(db, session)?).filter(|(_, (_, action))| made(action)).map(|(id, _)| id).collect())
 }
 
 fn notes(db: &Connection, session: i64) -> Result<Notes, Problem> {

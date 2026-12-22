@@ -77,7 +77,8 @@ fn pips(account: &Account, t: &Closed) -> f64 {
 }
 
 /// Rates and percentages are parts of 1. What can't be worked out is null.
-pub fn json(account: &Account, start: u32, notes: &Notes, asked: &Asked) -> Value {
+/// `openings` are of all trades, see there.
+pub fn json(account: &Account, start: u32, notes: &Notes, openings: &[i64], asked: &Asked) -> Value {
     let trades = tv_sim::closed(account);
     let all = tv_sim::statistics(&trades);
     let curve = tv_sim::curve(account, start);
@@ -91,7 +92,7 @@ pub fn json(account: &Account, start: u32, notes: &Notes, asked: &Asked) -> Valu
     let list = trades.iter().map(|t| {
         let note = notes.get(&t.id).unwrap_or(&none);
         json!({
-            "id": t.id, "side": t.side, "lots": lots(account, t.units), "open_lots": lots(account, t.open),
+            "id": t.id, "opening": openings.get(t.id as usize - 1), "side": t.side, "lots": lots(account, t.units), "open_lots": lots(account, t.open),
             "opened": t.opened, "entry": price(account, t.entry as f64),
             "closed": t.closed, "exit": price(account, t.exit), "why": t.why,
             "profit": t.profit, "pips": pips(account, t), "r": t.r, "unclear": t.unclear,
@@ -133,15 +134,15 @@ pub fn csv(account: &Account, notes: &Notes, asked: &Asked) -> String {
             account.terms.show(t.entry),
             t.first_stop.map_or(String::new(), |stop| account.terms.show(stop)),
             time(t.closed),
-            format!("{:.decimals$}", price(account, t.exit)),
+            exact(price(account, t.exit), decimals),
             match t.why {
                 What::StopLoss => "Stop loss",
                 What::Target => "Target",
                 _ => "You",
             }
             .to_string(),
-            format!("{:.2}", t.commission),
-            format!("{:.2}", t.profit),
+            exact(t.commission, 2),
+            exact(t.profit, 2),
             format!("{:.1}", pips(account, &t)),
             t.r.map_or(String::new(), |r| format!("{r:.2}")),
             if t.unclear { "yes" } else { "" }.to_string(),
@@ -152,6 +153,16 @@ pub fn csv(account: &Account, notes: &Notes, asked: &Asked) -> String {
         text += "\r\n";
     }
     text
+}
+
+/// With as many decimals as it takes, but at least `least`: hundred trades of $0.004 are $0.40 and not nothing.
+/// What a computer's fractions leave behind is in later decimals.
+fn exact(value: f64, least: usize) -> String {
+    let mut text = format!("{value:.8}");
+    while text.ends_with('0') && text.len() - text.find('.').unwrap_or(0) - 1 > least {
+        text.pop();
+    }
+    if text.trim_matches(['-', '0', '.']).is_empty() { text.trim_start_matches('-').to_string() } else { text }
 }
 
 fn cell(text: String) -> String {

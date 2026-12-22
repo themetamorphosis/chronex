@@ -48,6 +48,7 @@ export class Hand {
     window.addEventListener("mouseup", this.release);
     window.addEventListener("keydown", this.modify);
     window.addEventListener("keyup", this.modify);
+    drawings.onTravel = () => this.letGo();
   }
 
   dispose() {
@@ -57,6 +58,7 @@ export class Hand {
     window.removeEventListener("mouseup", this.release);
     window.removeEventListener("keydown", this.modify);
     window.removeEventListener("keyup", this.modify);
+    this.drawings.onTravel = undefined;
   }
 
   private where(e: MouseEvent): Pixel {
@@ -257,24 +259,28 @@ export class Hand {
     if (this.at && (this.grip?.moved || (this.drawings.tool && !this.grip))) this.moveTo(this.at);
   };
 
+  /** The button is still down, but until it goes down again there is nothing to move any more. */
+  private letGo() {
+    if (this.grip) this.grip = { ...this.grip, moved: false, move: () => {}, drop: () => {} };
+  }
+
   /** Escape. */
   cancel() {
-    if (this.grip) this.grip = { ...this.grip, moved: false, move: () => {}, drop: () => {} };
+    this.letGo();
     if (this.drawings.draft && !this.drawings.tool) return this.drawings.sketch();
     this.drawings.cancel();
   }
 
   private finish() {
     const { draft, symbol } = this.drawings;
-    const shown = this.painter.shown();
     this.painter.hover = undefined;
     this.drawings.finish();
-    if (!draft || !shown || !symbol) return;
+    if (!draft || !symbol) return;
     for (const point of new Set(draft.points)) {
       const snap = this.painter.snaps.get(point);
       if (!snap) continue;
       // If that can't be found out, it stays at the start of its candle.
-      momentOf(shown, snap.start, snap.part, point.price).then((time) => this.drawings.refine(symbol, point, time), () => {});
+      momentOf(snap, point.price).then((time) => this.drawings.refine(symbol, point, time), () => {});
     }
   }
 

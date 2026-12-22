@@ -69,7 +69,7 @@ function valuesOf(kind, settings, current, answer) {
   const asked = [];
   globalThis.fetch = (path, { signal }) => {
     const query = Object.fromEntries(new URL(path, "http://test").searchParams);
-    const question = { from: Number(query.from), until: Number(query.until), asks: JSON.parse(query.ask), session: query.session };
+    const question = { from: Number(query.from), until: Number(query.until), asks: JSON.parse(query.ask), session: query.session, candles: query.candles };
     const now = current.now;
     return new Promise((done, failed) => {
       signal.addEventListener("abort", () => failed(signal.reason));
@@ -102,5 +102,47 @@ test("after going back no value from later stays, also if its candle was being a
   asked[1].reply();
   await settled();
   assert.equal(values.row(1, open), undefined);
+  values.dispose();
+});
+
+test("going back inside a box asks again for what is left of it", async () => {
+  const start = at("2024-02-14T13:30Z");
+  const minutes = (count) => Array.from({ length: count }, (_, i) => [start + (i - 10) * 60]);
+  const current = { symbol: "EUR_USD", decimals: 5, tf: "1m", candles: minutes(20), session: 1, now: start + 600 };
+  // The server's box always ends at now, and the ninth minute made its high.
+  const box = (now) => (now > start ? [[start, start, now - 60, now >= start + 600 ? 1.105 : 1.103, 1.1]] : []);
+  const { values, asked } = valuesOf("timings", {}, current, ({ from, until, now, asks }) => ({
+    times: [],
+    results: asks.map(({ kind, zone }) => (kind === "hours" && zone === "America/New_York" && until >= start && from < now ? box(now) : [])),
+  }));
+  const reversal = () => values.boxes(1)[1].get(start);
+  values.update();
+  asked.at(-1).reply();
+  await settled();
+  assert.deepEqual(reversal(), [start, start, start + 540, 1.105, 1.1]);
+  Object.assign(current, { candles: minutes(19), now: start + 540 });
+  values.update();
+  assert.equal(reversal(), undefined, "at once nothing from later");
+  assert.equal(asked.length, 2, "and it's asked again");
+  asked.at(-1).reply();
+  await settled();
+  assert.deepEqual(reversal(), [start, start, start + 480, 1.103, 1.1]);
+  values.dispose();
+});
+
+test("another kind of candles has other values", async () => {
+  const time = at("2024-02-14T12:00Z");
+  const current = { symbol: "EUR_USD", decimals: 5, tf: "1m", candles: [[time]], averaged: false };
+  const { values, asked } = valuesOf("sma", { length: 1 }, current, ({ candles }) => ({ times: [time], results: [[[candles === "heikin" ? 1.02 : 1.08]]] }));
+  values.update();
+  asked[0].reply();
+  await settled();
+  assert.deepEqual(values.row(1, time), [1.08]);
+  current.averaged = true;
+  values.update();
+  assert.equal(values.row(1, time), undefined);
+  asked[1].reply();
+  await settled();
+  assert.deepEqual(values.row(1, time), [1.02]);
   values.dispose();
 });

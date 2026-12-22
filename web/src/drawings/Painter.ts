@@ -5,8 +5,9 @@ import { clip, direction, distance } from "./geometry";
 import { FONT } from "../chart/look";
 import { inkOf, textOn, type Area, type Box, type Drawing, type Handle, type Market, type Note, type Pixel, type Point, type Style, type Tool } from "./model";
 import { drawLabel, drawPin, onLabel, onPin } from "./labels";
-import { PARTS, priceOf, type Part } from "./moment";
-import { Places, type Loaded } from "./places";
+import { Finer } from "./Finer";
+import { PARTS, priceOf, type Part, type Snap } from "./moment";
+import { exactly, Places, type Loaded } from "./places";
 import { styleOf, toolOf } from "./tools";
 
 const BLUE = "#2962ff";
@@ -29,12 +30,6 @@ export interface Shown extends Loaded, Omit<Market, "placeOf"> {
   averaged: boolean;
 }
 
-/** Where a point was snapped to. */
-export interface Snap {
-  start: number;
-  part: Part;
-}
-
 /** Draws the drawings on the chart, and knows what is where. */
 export class Painter implements ISeriesPrimitive<Time> {
   /** With a tool, before the first click: where the first point would be. */
@@ -42,6 +37,7 @@ export class Painter implements ISeriesPrimitive<Time> {
   /** Only of points that lie exactly on a price of a candle. */
   readonly snaps = new WeakMap<Point, Snap>();
   readonly places: Places;
+  private readonly finer: Finer;
   private chart?: SeriesAttachedParameter<Time>;
   private labels: ISeriesPrimitiveAxisView[] = [];
   /** The drawing under the mouse. */
@@ -54,8 +50,12 @@ export class Painter implements ISeriesPrimitive<Time> {
     private readonly text: (price: number) => string,
     private readonly when: (time: number) => string,
   ) {
-    const count = ({ symbol, tf, session }: Loaded, times: number[]) => getPlaces(symbol, tf, times, session);
+    const count = async ({ symbol, tf, session }: Loaded, times: number[]) => {
+      const { places, around } = await getPlaces(symbol, tf, times, session);
+      return exactly(places, around, tf, times);
+    };
     this.places = new Places(shown, count, () => this.repaint());
+    this.finer = new Finer(shown, () => this.repaint());
   }
 
   attached(chart: SeriesAttachedParameter<Time>) {
@@ -193,7 +193,7 @@ export class Painter implements ISeriesPrimitive<Time> {
   }
 
   private snap(place: number, y: number, magnet: "weak" | "strong") {
-    const { candles, averaged } = this.shown()!;
+    const { candles, averaged, symbol, tf, session, now } = this.shown()!;
     const candle = candles[place];
     if (!candle) return undefined;
     const drawn = averaged ? (this.chart!.series.dataByIndex(place) as Record<Part, number> | null) : undefined;
@@ -203,7 +203,7 @@ export class Painter implements ISeriesPrimitive<Time> {
     const [near] = prices.sort((a, b) => far(a) - far(b) || rank(a.part) - rank(b.part));
     if (magnet === "weak" && far(near) > WEAK) return undefined;
     const found = { time: candle[0], price: near.price };
-    if (near.price === priceOf(candle, near.part)) this.snaps.set(found, { start: candle[0], part: near.part });
+    if (near.price === priceOf(candle, near.part)) this.snaps.set(found, { symbol, tf, session, now, start: candle[0], part: near.part });
     return found;
   }
 
@@ -308,7 +308,7 @@ export class Painter implements ISeriesPrimitive<Time> {
             const picked = id === this.drawings.selected || id === this.drawings.draft?.id;
             if (picked) found.handles.forEach((p) => this.handle(context, p, background));
             if (!picked && !found.tool.always) continue;
-            const market = { ...this.shown()!, placeOf: (time: number) => this.places.placeOf(time) };
+            const market = { ...this.shown()!, placeOf: (time: number) => this.places.placeOf(time), since: (time: number) => this.finer.since(time) };
             found.tool.notes?.(found.pixels, { points: drawing.points, style }, market).forEach((note) => write(context, note));
           }
           const hover = this.drawings.tool && !this.drawings.draft && this.hover && this.pixelOf(this.hover);

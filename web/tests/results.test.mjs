@@ -193,3 +193,34 @@ test("sessions: new with its own balance, rename, open another, delete", async (
   assert.equal(await has(".session-list"), false);
   assert.deepEqual(page.errors, []);
 });
+
+test("a note and tags written right after each other are both saved, and never for another trade", async () => {
+  const id = await traded();
+  await open({ symbol: "EUR_USD", replay: id, tf: "15m", panel: true, zone: ZONE }, "15m");
+  await tab("Trades");
+  await until("the trades", () => has('[data-trade="3"]'));
+  // Every answer takes a while.
+  await page.run(`(() => { const real = window.fetch; window.fetch = async (path, how) => {
+    if (how?.method && path.includes("/notes/")) await (window.held ?? new Promise((done) => setTimeout(done, 300)));
+    return real(path, how);
+  }; })()`);
+  await type("Note of trade 1", "too early");
+  await page.key("Enter");
+  await type("Tags of trade 1", "news");
+  await page.key("Enter");
+  const first = async () => (await ask(`/api/sessions/${id}/results`)).trades.find((t) => t.id === 1);
+  await until("the tags", async () => (await first()).tags.length);
+  const { note, tags } = await first();
+  assert.deepEqual([note, tags], ["too early", ["news"]]);
+  // Before the next one arrives, another tab undoes everything and trades again.
+  await page.run(`void (window.held = new Promise((done) => (window.letGo = done)))`);
+  await type("Note of trade 1", "about the old one");
+  await page.key("Enter");
+  await post(`${id}/move`, { to: START - 60, undo: true });
+  await post(`${id}/orders`, { place: "market", side: "buy", lots: 1 });
+  await post(`${id}/orders`, { close: "all" });
+  await page.run("letGo()");
+  await until("the reason", async () => (await page.text(".refused"))?.includes("undone"));
+  assert.equal((await first()).note, "");
+  assert.ok(page.errors.splice(0).every((error) => error.includes("412")));
+});

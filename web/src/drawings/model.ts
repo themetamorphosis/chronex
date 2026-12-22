@@ -133,6 +133,8 @@ export interface Market {
   placeOf: (time: number) => number;
   /** The start of the newest candle there is, which may not be loaded. */
   newest: number;
+  /** Shorter candles from this moment to the end of the candle that has it in it. Undefined until they are here. */
+  since?: (time: number) => Candle[] | undefined;
 }
 
 /** All there is to a tool. The base does the rest: placing, moving, selecting, undoing and saving. */

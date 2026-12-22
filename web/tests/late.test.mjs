@@ -528,3 +528,32 @@ test("nothing is asked without its session while a replay opens, also not by ind
   }
   assert.deepEqual(page.errors, []);
 });
+
+test("after going back, nothing of a later preview is there for even a moment", async () => {
+  await openSession("EUR_USD", NOW, { tf: "1m", panel: true, size: { value: "100", unit: "risk" } }, open);
+  await disturb();
+  await press(".quotes .buy");
+  await setInput("Stop loss", "20");
+  const ready = () => until("the preview", async () => (await has(".outcome > div")) && !(await has(".outcome .old")));
+  await ready();
+  // Forward the last one stays until the next one is here, so that nothing flickers.
+  await disturb(["hold", "/orders"]);
+  await forward();
+  await until("the step", async () => (await page.text(".clock")).includes("19:48:00"));
+  assert.ok(await has(".outcome .old"));
+  await release();
+  await ready();
+  await disturb(["hold", "/orders"]);
+  await page.run(`(() => {
+    window.wrong = [];
+    new MutationObserver(() => {
+      if (document.querySelector(".clock").innerText.includes("19:47:00") && document.querySelector(".outcome .old")) wrong.push(document.querySelector(".outcome").textContent);
+    }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+  })()`);
+  await back();
+  await until("the time before", async () => (await page.text(".clock")).includes("19:47:00"));
+  assert.deepEqual([await page.run("wrong"), await has(".outcome > div")], [[], false]);
+  await release();
+  await ready();
+  assert.deepEqual(page.errors, []);
+});

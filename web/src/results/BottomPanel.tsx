@@ -22,16 +22,20 @@ const TABS = ["Positions", "Trades", "Results"] as const;
 /** Under the chart: what is open, what is closed, and how it went. */
 export function BottomPanel({ session, trading, decimals, zone, starts, onShow }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Positions");
-  const { results, problem, setProblem, refresh } = useResults(session, trading, zone, starts);
+  const { results, problem, setFailed, refresh } = useResults(session, trading, zone, starts);
   const address = csvAddress(session, trading.revision, zone);
+  const explain = async (e: Error) => {
+    setFailed(e.message);
+    // It isn't as it is on screen any more.
+    if (e instanceof Refusal && e.status === 412) await trading.check().catch(() => {});
+  };
   const save = async () => {
     try {
       const { name, file } = await getFile(address);
       download(file, name);
-      setProblem(undefined);
+      setFailed(undefined);
     } catch (e) {
-      if (e instanceof Refusal && e.status === 412) await trading.check().catch(() => {});
-      setProblem((e as Error).message);
+      await explain(e as Error);
     }
   };
   return (
@@ -64,7 +68,7 @@ export function BottomPanel({ session, trading, decimals, zone, starts, onShow }
       {tab !== "Positions" && (
         <div className="trade-panel" role="tabpanel" aria-label={tab}>
           {results && tab === "Trades" && (
-            <Trades session={session} trades={results.trades} decimals={decimals} zone={zone} onShow={onShow} onSaved={refresh} onProblem={setProblem} />
+            <Trades session={session} trades={results.trades} decimals={decimals} zone={zone} onShow={onShow} onSaved={() => (setFailed(undefined), refresh())} onProblem={(e) => void explain(e)} />
           )}
           {results && tab === "Results" && <Summary results={results} zone={zone} />}
         </div>

@@ -428,3 +428,16 @@ fn random_sessions_add_up_and_never_depend_on_how_they_were_played() {
     );
     assert!(trades > 10_000 && stops > 3000 && targets > 1000 && unclear > 300 && undone > 500 && refused > 1000);
 }
+
+/// The smallest amount under $100 that anybody could type is less than $100.
+#[test]
+fn not_even_a_hair_more_than_the_risk() {
+    let eur = seen(terms("EUR_USD"), 110_000, 110_010);
+    let lots = |size| units(&eur, &buy(size, Some(Level::Pips(20.0)), None));
+    assert_eq!(lots(Size::Risk(99.999_999_999_95)), Ok(49_000));
+    assert_eq!(lots(Size::RiskPercent(0.999_999_999_999_5)), Ok(49_000));
+    // What a computer's fractions make of exactly $100 is $100.
+    for hundred in [0.1 * 1000.0, 33.3 + 66.7, 1.1 * 100.0 - 10.0, 100.0 / 3.0 * 3.0] {
+        assert_eq!(lots(Size::Risk(hundred)), Ok(50_000), "{hundred:e}");
+    }
+}

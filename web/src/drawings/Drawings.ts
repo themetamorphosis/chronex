@@ -18,6 +18,8 @@ export class Drawings {
   passed?: Drawing;
   /** Set by the chart. */
   onZoom?: (points: readonly Point[]) => void;
+  /** Set by whoever holds the mouse: before undo and redo, it lets go of what it is dragging. */
+  onTravel?: () => void;
   options: Options = optionsOf(recall().drawing);
   problem?: string;
   /** The last used tool of each group. */
@@ -195,7 +197,9 @@ export class Drawings {
   redo = () => this.travel("redo");
   private travel(way: "undo" | "redo") {
     // While something is being drawn or moved, that is what undo takes back.
-    if (this.draft) return way === "undo" ? this.sketch() : undefined;
+    if (this.draft && way === "redo") return;
+    this.onTravel?.();
+    if (this.draft) return this.sketch();
     this.book?.[way]();
     if (!this.book?.get(this.selected)) this.selected = undefined;
     this.tell();

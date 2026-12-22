@@ -13,6 +13,8 @@ export interface Current {
   session?: number;
   /** The replay time. */
   now?: number;
+  /** Whether they are drawn as Heikin Ashi. The indicators are about what is drawn. */
+  averaged?: boolean;
 }
 
 type Row = (number | null)[];
@@ -67,7 +69,7 @@ export class Values {
     const now = this.current();
     if (!now) return false;
     let back = false;
-    const key = `${now.symbol} ${now.tf} ${now.session}`;
+    const key = `${now.symbol} ${now.tf} ${now.session} ${now.averaged}`;
     if (key !== this.key) {
       this.key = key;
       this.known.clear();
@@ -103,7 +105,13 @@ export class Values {
       if (!back) continue;
       // Also ones that are asked for again already.
       for (const start of rows.keys()) if (open(start)) rows.delete(start);
-      for (const list of boxes) for (const [start, [, , last]] of list) if (open(last)) list.delete(start);
+      for (const list of boxes)
+        for (const [start, [, first, last]] of list) {
+          if (!open(last)) continue;
+          list.delete(start);
+          // Its earlier candles are over, but without them nobody would ask for what is left of the box.
+          for (const time of have) if (time >= first && time <= last) have.delete(time);
+        }
       for (const list of moments) for (const start of list) if (open(start)) list.delete(start);
     }
   }
@@ -155,7 +163,7 @@ export class Values {
     const asks = lacking.map((known) => JSON.parse(known.asks) as object[]);
     let reply;
     try {
-      reply = await getIndicators(now.symbol, now.tf, times[0], times.at(-1)!, asks.flat(), signal, now.session);
+      reply = await getIndicators(now.symbol, now.tf, times[0], times.at(-1)!, asks.flat(), signal, now.session, now.averaged);
     } catch (e) {
       if (signal.aborted) return true;
       this.problem = (e as Error).message;

@@ -19,6 +19,8 @@ export class Book {
   private drawings = new Map<string, Drawing>();
   /** What the server has. */
   private saved = new Map<string, Drawing>();
+  /** Sent, but without an answer so far. After a problem nobody knows what the server has, so these are sent again. */
+  private unsure = new Set<string>();
   private done: Change[][] = [];
   private undone: Change[][] = [];
   private sorted?: Drawing[];
@@ -115,13 +117,19 @@ export class Book {
         this.sorted = undefined;
       }
       for (;;) {
-        const other = this.list.filter((drawing) => this.saved.get(drawing.id) !== drawing);
-        const gone = [...this.saved.keys()].filter((id) => !this.drawings.has(id));
+        const other = this.list.filter(({ id }) => this.unsure.has(id) || this.saved.get(id) !== this.drawings.get(id));
+        const gone = [...new Set([...this.saved.keys(), ...this.unsure])].filter((id) => !this.drawings.has(id));
         if (!other.length && !gone.length) break;
-        if (other.length) await this.server.save(other);
-        for (const drawing of other) this.saved.set(drawing.id, drawing);
-        if (gone.length) await this.server.remove(gone);
-        for (const id of gone) this.saved.delete(id);
+        if (other.length) {
+          for (const { id } of other) this.unsure.add(id);
+          await this.server.save(other);
+          for (const drawing of other) (this.saved.set(drawing.id, drawing), this.unsure.delete(drawing.id));
+        }
+        if (gone.length) {
+          for (const id of gone) this.unsure.add(id);
+          await this.server.remove(gone);
+          for (const id of gone) (this.saved.delete(id), this.unsure.delete(id));
+        }
       }
       this.changed();
     } catch (e) {

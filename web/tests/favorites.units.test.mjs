@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { source } from "./source.mjs";
 
+const { Finer } = await source("drawings/Finer.ts").catch(() => ({}));
 const { figures, longPosition, result, shortPosition } = await source("drawings/tools/position.ts");
 const { rectangle } = await source("drawings/tools/rectangle.ts");
 const { simplify } = await source("drawings/geometry.ts");
@@ -104,4 +105,55 @@ test("favorites and own colors are remembered, and damaged ones are not", () => 
   const bad = [{ width: 0 }, { fill: { color: "red", opacity: 1 } }, { stop: { color: "#ffffff", opacity: 101 } }, { risk: 0 }, { risk: 101 }, { account: -1 }];
   for (const part of bad) assert.deepEqual(optionsOf({ styles: { rectangle: { ...STANDARD, ...part } }, barAt: { x: -4, y: "a" } }).styles, {}, JSON.stringify(part));
   assert.equal(optionsOf({ barAt: { x: -4, y: 3 } }).barAt, undefined);
+});
+
+test("a position begins where it is drawn, not where its candle does", async () => {
+  const [ten, two] = [36000, 50400];
+  const drawn = (minute) => points(1.1, 1.12, 1.09).map((p) => ({ ...p, time: minute }));
+  const until = (list, right) => [...list.slice(0, 3), { ...list[3], time: right }];
+  // The 4h candle of 10:00 touched 1.10000 at 10:01 and never again. After it the price only goes up.
+  const candles = [[ten, 1.099, 1.105, 1.099, 1.104, 1], [two, 1.104, 1.125, 1.103, 1.124, 1]];
+  const market = { decimals: 5, newest: two, candles };
+  const minutes = [[ten + 60, 1.099, 1.1, 1.099, 1.1, 1], [ten + 13560, 1.104, 1.105, 1.103, 1.104, 1]];
+  const since = (time) => minutes.filter(([start]) => start >= time);
+  const afternoon = until(drawn(ten + 13560), 99999);
+  assert.deepEqual(result(afternoon, true, { ...market, since }), { closed: false, difference: 1.124 - 1.1 }, "never entered");
+  assert.deepEqual(result(until(drawn(ten + 60), 99999), true, { ...market, since }).closed, true, "from 10:01 on it was");
+  assert.equal(result(afternoon, true, { ...market, since: () => undefined }), undefined, "not known yet");
+  // A drawing from the start of the candle needs no minutes.
+  assert.equal(result(until(drawn(ten), 99999), true, { ...market, since: () => assert.fail("asked") }).closed, true);
+  // The same upside down.
+  const turned = ([time, o, h, l, c, v]) => [time, 2.2 - o, 2.2 - l, 2.2 - h, 2.2 - c, v];
+  const short = afternoon.map((p) => ({ ...p, price: 2.2 - p.price }));
+  const down = { decimals: 5, newest: two, candles: candles.map(turned), since: (time) => since(time).map(turned) };
+  assert.equal(result(short, false, down).closed, false);
+});
+
+test("the minutes from a moment to the end of its candle, never from after the replay", async () => {
+  const start = Date.parse("2024-02-14T10:00Z") / 1000;
+  const loaded = { symbol: "EUR_USD", tf: "4h", session: 3, now: start + 3600, candles: [[start, 1, 1, 1, 1, 1]], newest: start };
+  let [now, asked, changes] = [loaded.now, 0, 0];
+  globalThis.fetch = async (path) => {
+    asked++;
+    const { searchParams: query, pathname } = new URL(path, "http://test");
+    assert.equal(pathname, "/api/sessions/3/candles");
+    const until = Math.min(now, Number(query.get("before")));
+    const candles = Array.from({ length: (until - start) / 60 }, (_, i) => [start + i * 60, 1, 1, 1, 1, 1]);
+    return new Response(JSON.stringify({ candles: candles.slice(-Number(query.get("limit"))), now }));
+  };
+  const finer = new Finer(() => loaded, () => changes++);
+  const settle = () => new Promise((done) => setTimeout(done, 10));
+  const times = () => finer.since(start + 1800)?.map(([time]) => (time - start) / 60);
+  assert.equal(times(), undefined);
+  await settle();
+  assert.deepEqual([times().length, times()[0], times().at(-1), asked, changes], [30, 30, 59, 1, 1]);
+  now = loaded.now += 60;
+  assert.equal(times().length, 30, "a little old until the next one is here");
+  await settle();
+  assert.equal(times().at(-1), 60);
+  now = loaded.now -= 120;
+  assert.equal(times(), undefined, "after going back nothing from later");
+  await settle();
+  assert.equal(times().at(-1), 58);
+  assert.deepEqual(finer.since(start + 5 * 3600), [], "after the candle");
 });

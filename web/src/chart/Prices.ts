@@ -23,6 +23,7 @@ import { SessionLabels } from "./SessionLabels";
 import type { View } from "./History";
 import { LastPrice } from "./LastPrice";
 import { colors, THEMES, type Look, type ThemeName } from "./look";
+import type { TimeScale } from "./timeScale";
 import { heikinAshi, styleOf, type ChartType } from "./types";
 
 export interface Appearance {
@@ -66,6 +67,8 @@ export class Prices {
   private drawing?: ReturnType<typeof styleOf>;
   private view?: View;
   private candles: Candle[] = [];
+  /** While another timezone is being drawn. */
+  private rezoned = false;
   private centering?: number;
   /** The start of the newest candle, also when that isn't loaded. */
   private newest?: number;
@@ -76,8 +79,10 @@ export class Prices {
 
   constructor(
     private readonly chart: IChartApi,
+    scale: TimeScale,
     private appearance: Appearance,
   ) {
+    scale.local = this.local;
     this.restyle();
   }
 
@@ -90,8 +95,10 @@ export class Prices {
   shape = (candles: Candle[]) => (this.appearance.type === "heikin" ? heikinAshi(candles) : candles);
 
   change(appearance: Appearance) {
+    this.rezoned = appearance.zone !== this.appearance.zone;
     this.appearance = appearance;
     this.restyle();
+    this.rezoned = false;
   }
 
   private restyle() {
@@ -167,7 +174,7 @@ export class Prices {
     const { view, candles } = this;
     if (!view || !candles.length) return undefined;
     const { symbol, decimals } = view.symbol;
-    return { symbol, decimals, tf: view.tf, candles, session: view.clock?.id, now: view.clock?.now };
+    return { symbol, decimals, tf: view.tf, candles, session: view.clock?.id, now: view.clock?.now, averaged: this.appearance.type === "heikin" };
   };
 
   /** The prices the ends of the axis would have if what is between these heights now filled the chart. */
@@ -209,7 +216,7 @@ export class Prices {
     if (!view || !candles.length || newest === undefined) return undefined;
     const { symbol, decimals } = view.symbol;
     const averaged = appearance.type === "heikin";
-    return { symbol, decimals, tf: view.tf, session: view.clock?.id, candles, newest, background: appearance.look.background, averaged };
+    return { symbol, decimals, tf: view.tf, session: view.clock?.id, now: view.clock?.now, candles, newest, background: appearance.look.background, averaged };
   };
 
   /** Changes symbol or interval. Without a newest candle there is no last price. */
@@ -217,7 +224,7 @@ export class Prices {
     this.view = view;
     const dated = isDated(view.tf);
     this.chart.applyOptions({
-      localization: { timeFormatter: dated ? format.crosshairDate : format.crosshairTime },
+      localization: { timeFormatter: (time: number) => (dated ? format.crosshairDate(time) : format.crosshairTime(this.local(time))) },
       timeScale: { timeVisible: !dated },
     });
     this.formatPrices();
@@ -287,15 +294,24 @@ export class Prices {
     // Emptied first, so that old and new times are never on the chart together, which would move it.
     this.volume?.setData([]);
     this.follower?.empty();
-    this.series!.setData(this.shape(this.candles).map((_, i, all) => this.item(all, i)));
+    const items = this.shape(this.candles).map((_, i, all) => this.item(all, i));
+    if (this.rezoned && items.length) {
+      // The library only looks again at which candle begins an hour or a day from the first one with another time.
+      this.series!.setData([{ ...items[0], time: ((items[0].time as number) - 1) as UTCTimestamp }, ...items.slice(1)]);
+    }
+    this.series!.setData(items);
     this.volume?.setData(this.candles.map((_, i) => this.volumeItem(i)));
     this.follower?.changed();
   }
 
+  /** By which the chart knows a candle: its real start, or its date. */
   timeOf(i: number) {
     const [time] = this.candles[i];
-    return (isDated(this.view!.tf) ? format.tradingDay(time) : shifted(time, this.appearance.zone)) as UTCTimestamp;
+    return (isDated(this.view!.tf) ? format.tradingDay(time) : time) as UTCTimestamp;
   }
+
+  /** What the chosen clock shows then. A date is the same on all of them. */
+  private local = (time: number) => (this.view && isDated(this.view.tf) ? time : shifted(time, this.appearance.zone));
 
   /** The candle that has this minute in it, if it is loaded. */
   private indexOf(time: number) {

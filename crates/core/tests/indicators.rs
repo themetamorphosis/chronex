@@ -4,7 +4,7 @@ use std::{fs::File, path::Path};
 
 use chrono::NaiveTime;
 use chrono_tz::{America::New_York, Asia::Tokyo, Europe::London, Tz};
-use tv_core::{Checkpoints, Minute, Study, Symbol, Timeframe, hours, moments, read, studies};
+use tv_core::{Checkpoints, Drawn, Minute, Study, Symbol, Timeframe, hours, moments, read, studies};
 
 fn at(text: &str) -> u32 {
     chrono::DateTime::parse_from_rfc3339(text).unwrap().timestamp() as u32
@@ -115,7 +115,7 @@ fn notes_change_nothing() {
         let (from, until) = (from.min(until), until.max(from).min(from + 900 * 60));
         let some = &list[fastrand::usize(..4)..];
         assert_eq!(
-            notes.studies(seen, tf(name), some, from, until),
+            notes.studies(seen, tf(name), Drawn::Real, some, from, until),
             studies(seen, tf(name), some, from, until),
             "{name}"
         );
@@ -301,8 +301,104 @@ fn closed_candles_never_change_on_real_prices() {
         // Each candle as it was in the moment it closed, asked for alone.
         for (i, candle) in page.iter().enumerate().take(page.len() - 1) {
             let seen = &minutes[..minutes.partition_point(|m| m.time < page[i + 1].time)];
-            let (_, then) = notes.studies(seen, tf, &list, candle.time, candle.time);
+            let (_, then) = notes.studies(seen, tf, Drawn::Real, &list, candle.time, candle.time);
             assert_eq!(written(&then, 0), written(&later, i), "{name} candle {i}");
+        }
+    }
+}
+
+#[test]
+fn heikin_ashi_by_hand() {
+    let time = at("2024-02-14T13:30:00Z");
+    let candle = |i: u32, prices: [i32; 4]| Minute { time: time + i * 60, bid: prices, ask: prices, volume: 1 };
+    // Open, high, low and close. The first one becomes 104, 110, 90, 102, and the second 103, 112, 100, 108.
+    let minutes = [candle(0, [100, 110, 90, 108]), candle(1, [108, 112, 100, 112])];
+    let list = [Study::Sma(1), Study::Vwap, Study::Atr(1), Study::Rsi(1)];
+    for first in 0..2 {
+        let notes = Checkpoints::default();
+        let (_, values) = notes.studies(&minutes, tf("1m"), Drawn::Heikin, &list, minutes[first].time, minutes[1].time);
+        let last: Vec<_> = values.iter().map(|rows| rows.last().unwrap()[0].unwrap()).collect();
+        let (one, two) = ((110.0 + 90.0 + 102.0) / 3.0, (112.0 + 100.0 + 108.0) / 3.0);
+        for (value, wanted) in last.iter().zip([216.0, one + two, 24.0, 100.0]) {
+            assert!((value - wanted).abs() < 1e-9, "from {first}: {value} not {wanted}");
+        }
+        if first == 0 {
+            assert_eq!(values[0][0], [Some(204.0)], "102");
+        }
+    }
+}
+
+/// Against the plain rules, on candles of every kind, from anywhere and with what was noted before.
+#[test]
+fn heikin_ashi_is_the_same_wherever_the_question_begins() {
+    fastrand::seed(19);
+    let start = at("2024-02-05T22:00:00Z");
+    let mut price = 107_000;
+    let minutes: Vec<_> = (0..15_000)
+        .map(|i| {
+            let open = price;
+            price += fastrand::i32(-9..10);
+            let prices = [open, open.max(price) + fastrand::i32(0..6), open.min(price) - fastrand::i32(0..6), price];
+            Minute { time: start + i * 60, bid: prices, ask: prices, volume: 1 + i % 7 }
+        })
+        .collect();
+    let list = [
+        Study::Sma(3),
+        Study::Bollinger { length: 3, width: 2.0 },
+        Study::Ema(3),
+        Study::Atr(3),
+        Study::Vwap,
+        Study::Previous,
+    ];
+    let notes = Checkpoints::default();
+    for name in ["1m", "7m", "4h", "D"] {
+        let of = tv_core::candles(&minutes, tf(name), None, None, usize::MAX).candles;
+        let mut drawn: Vec<[f64; 4]> = vec![];
+        for c in &of {
+            let [open, high, low, close] = [c.open, c.high, c.low, c.close].map(|p| p as f64);
+            let first = drawn.last().map_or((open + close) / 2.0, |b| (b[0] + b[3]) / 2.0);
+            let last = (open + high + low + close) / 4.0;
+            drawn.push([first, high.max(first).max(last), low.min(first).min(last), last]);
+        }
+        let close = |i: usize| drawn[i][3];
+        for _ in 0..25 {
+            let i = fastrand::usize(3..of.len());
+            let (_, values) = notes.studies(&minutes, tf(name), Drawn::Heikin, &list, of[i].time, of[i].time);
+            let near = |found: Option<f64>, wanted: f64| {
+                assert!(found.is_some_and(|f| (f - wanted).abs() < 1e-3), "{name} {i}: {found:?} not {wanted}")
+            };
+            let middle = (close(i) + close(i - 1) + close(i - 2)) / 3.0;
+            near(values[0][0][0], middle);
+            let away = ((0..3).map(|n| (close(i - n) - middle).powi(2)).sum::<f64>() / 3.0).sqrt();
+            near(values[1][0][1], middle + 2.0 * away);
+            let mut average = (close(0) + close(1) + close(2)) / 3.0;
+            (3..=i).for_each(|n| average += (close(n) - average) / 2.0);
+            near(values[2][0][0], average);
+            let range = |n: usize| {
+                let before = if n == 0 { close(0) } else { close(n - 1) };
+                drawn[n][1].max(before) - drawn[n][2].min(before)
+            };
+            let mut average = (range(0) + range(1) + range(2)) / 3.0;
+            (3..=i).for_each(|n| average += (range(n) - average) / 3.0);
+            near(values[3][0][0], average);
+            if name == "D" {
+                assert_eq!(values[4][0], [None]);
+                continue;
+            }
+            let day = |time| Timeframe::Day.candle_at(time);
+            let today: Vec<_> = (0..=i).filter(|n| day(of[*n].time) == day(of[i].time)).collect();
+            let sum = |of: &dyn Fn(usize) -> f64| today.iter().map(|n| of(*n)).sum::<f64>();
+            let volume = |n: usize| of[n].volume as f64;
+            let typical = |n: usize| (drawn[n][1] + drawn[n][2] + drawn[n][3]) / 3.0 * volume(n);
+            near(values[4][0][0], sum(&typical) / sum(&volume));
+            let earlier: Vec<_> = (0..i).filter(|n| of[*n].time < day(of[i].time).0).collect();
+            let Some(last) = earlier.last().map(|n| day(of[*n].time)) else {
+                assert_eq!(values[5][0][0], None);
+                continue;
+            };
+            let yesterday = || earlier.iter().filter(|n| day(of[**n].time) == last);
+            near(values[5][0][0], yesterday().map(|n| drawn[*n][1]).fold(f64::MIN, f64::max));
+            near(values[5][0][1], yesterday().map(|n| drawn[*n][2]).fold(f64::MAX, f64::min));
         }
     }
 }

@@ -23,18 +23,22 @@ export function figures({ points, style }: Pick<Drawing, "points" | "style">) {
 
 /**
  * How far the price is from the entry, or was when it touched the stop loss or target. Undefined if the candles for
- * that aren't loaded. This only describes the drawing: real trades are worked out by the server.
+ * that aren't loaded. What the price did before the drawing begins doesn't count, also not in the same candle. This only describes the drawing: real trades are worked out by the server.
  */
-export function result(points: readonly Point[], long: boolean, { candles, newest }: Market) {
+export function result(points: readonly Point[], long: boolean, { candles, newest, since }: Market) {
   const [entry, target, stop] = points.map((p) => p.price);
   const last = candles[candles.length - 1];
   if (last[0] !== newest || candles[0][0] > points[LEFT].time) return undefined;
   const sign = long ? 1 : -1;
   // The candle with the entry in it is the last one that starts before.
   const first = candles.findLastIndex(([time]) => time <= points[LEFT].time);
+  const beginning = since && candles[first][0] < points[LEFT].time ? since(points[LEFT].time) : [candles[first]];
+  if (!beginning) return undefined;
+  const later = first + 1 - beginning.length;
   let entered = false;
-  for (let i = first; i < candles.length && (entered || candles[i][0] <= points[RIGHT].time); i++) {
-    const [, , high, low] = candles[i];
+  for (let i = 0; i + later < candles.length; i++) {
+    const [time, , high, low] = i < beginning.length ? beginning[i] : candles[i + later];
+    if (!entered && time > points[RIGHT].time) break;
     if (!entered) {
       // What came first inside this candle isn't known, so the outcome is looked for from the next one on.
       entered = low <= entry && high >= entry;

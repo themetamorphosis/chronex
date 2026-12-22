@@ -17,7 +17,7 @@ use chrono::NaiveTime;
 use chrono_tz::Tz;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
-use tv_core::{Checkpoints, Study, Symbol, Timeframe, hours, moments};
+use tv_core::{Checkpoints, Drawn, Study, Symbol, Timeframe, hours, moments};
 
 use crate::api::{self, FAR_FUTURE, MOST, Prices, Reply};
 
@@ -56,9 +56,16 @@ impl Indicators {
     /// `?symbol&tf&from&until&ask=[...]`: for the candles from the one with `from` to the one with `until` in it.
     /// See `read` for what can be asked. `times` are the starts of those candles, and `results` has for each question
     /// a list as long as that with a list of values, or the boxes `[start, first, last, high, low]`, or times.
+    /// With `candles=heikin` the values are of Heikin Ashi candles. Boxes always show real prices.
     fn find(&self, query: &HashMap<String, String>) -> Result<Value, (StatusCode, String)> {
         let wrong = |text: String| (StatusCode::BAD_REQUEST, text);
-        api::known_only(query.keys(), &["symbol", "tf", "from", "until", "session", "ask"]).map_err(wrong)?;
+        api::known_only(query.keys(), &["symbol", "tf", "from", "until", "session", "ask", "candles"])
+            .map_err(wrong)?;
+        let drawn = match query.get("candles").map(String::as_str) {
+            None => Drawn::Real,
+            Some("heikin") => Drawn::Heikin,
+            Some(other) => return Err(wrong(format!("\"candles\" can only be heikin, not \"{other}\"."))),
+        };
         let needed = |name| api::needed(query, name).map_err(wrong);
         let (symbol, minutes) = api::find_symbol(&self.prices, needed("symbol")?).map_err(wrong)?;
         let tf: Timeframe = needed("tf")?.parse().map_err(wrong)?;
@@ -80,7 +87,7 @@ impl Indicators {
         }
         let list: Vec<_> = asked.iter().filter_map(|a| if let Asked::Study(s) = a { Some(*s) } else { None }).collect();
         let which = self.prices.iter().position(|(s, _)| s.id == symbol.id).unwrap_or_default();
-        let (times, values) = self.notes[which].studies(minutes, tf, &list, from, until);
+        let (times, values) = self.notes[which].studies(minutes, tf, drawn, &list, from, until);
         let mut values = values.into_iter();
         let price = |points: i64| symbol.middle(points);
         let results: Vec<Value> = asked
