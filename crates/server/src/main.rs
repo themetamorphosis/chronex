@@ -1,6 +1,7 @@
 mod api;
 mod download;
 mod drawings;
+mod indicators;
 mod orders;
 mod results;
 mod sessions;

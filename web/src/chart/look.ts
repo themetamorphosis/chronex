@@ -119,7 +119,12 @@ export function colors(theme: ThemeName, look: Look): DeepPartial<ChartOptions> 
   const grid = { visible: look.showGrid, color: look.grid, style: LineStyle.Dashed };
   const line = { color: look.crosshair, width: 1, style: LineStyle.LargeDashed, labelBackgroundColor: crosshairLabel } as const;
   return {
-    layout: { background: { type: ColorType.Solid, color: look.background }, textColor: axisText },
+    layout: {
+      background: { type: ColorType.Solid, color: look.background },
+      textColor: axisText,
+      // Between the panes of indicators.
+      panes: { separatorColor: theme === "dark" ? "#222222" : "#ebebeb", separatorHoverColor: "#9c9c9c80" },
+    },
     grid: { vertLines: grid, horzLines: grid },
     crosshair: { vertLine: line, horzLine: line },
   };

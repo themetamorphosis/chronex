@@ -103,6 +103,13 @@ measure: build
 	node web/tests/measure.units.test.mjs
 	node web/tests/measure.test.mjs
 
+# Step 15: indicators and session timings.
+.PHONY: indicators
+verify replay-speed: indicators
+indicators: build
+	node web/tests/indicators.units.test.mjs
+	node web/tests/indicators.test.mjs
+
 # Step 14, group 4: channel, shapes, path and highlighter.
 .PHONY: shapes
 verify replay-speed: shapes

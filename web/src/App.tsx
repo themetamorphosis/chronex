@@ -9,6 +9,8 @@ import { FavoritesBar } from "./drawings/FavoritesBar";
 import { LeftBar } from "./drawings/LeftBar";
 import { UndoRedo } from "./drawings/UndoRedo";
 import * as format from "./format";
+import { IndicatorButton } from "./indicators/IndicatorButton";
+import { Indicators } from "./indicators/Indicators";
 import { FAVORITES } from "./intervals";
 import { recall, remember } from "./memory";
 import type { Range } from "./ranges";
@@ -57,6 +59,7 @@ export function App() {
   const [ordering, setOrdering] = useState<Draft & { clock?: Clock; count: number }>();
   const [panel, setPanel] = useState(() => recall().panel);
   const [drawings] = useState(() => new Drawings());
+  const [indicators] = useState(() => new Indicators());
   const settingsBox = useRef<HTMLDivElement>(null);
   useDismiss(settingsBox, settings, () => setSettings(false));
   const sessionsBox = useRef<HTMLDivElement>(null);
@@ -166,6 +169,7 @@ export function App() {
             <SymbolButton symbols={symbols} current={view.symbol} locked={view.clock !== undefined} onPick={pickSymbol} />
             <Intervals current={view.tf} favorites={favorites} onPick={pickInterval} onFavorites={changeFavorites} />
             <ChartTypes current={type} onPick={pickType} />
+            <IndicatorButton indicators={indicators} />
             <ReplayButton replay={replay} zone={zone} />
             <UndoRedo drawings={drawings} />
             <div className="far-right">
@@ -218,6 +222,7 @@ export function App() {
           trading={trading}
           onOrder={(draft) => setOrdering((old) => ({ ...draft, clock: view.clock, count: (old?.count ?? 0) + 1 }))}
           drawings={drawings}
+          indicators={indicators}
         >
           <FavoritesBar drawings={drawings} onTool={onTool} />
           {replay.open && <ReplayBar replay={replay} tf={view.tf} />}

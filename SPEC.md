@@ -233,6 +233,17 @@ Show a dash when a number can't be worked out, never `NaN` or `Infinity`.
 - Keys, same as TradingView: `Alt+T` trend line, `Alt+H` horizontal line, `Alt+J` horizontal ray, `Alt+V` vertical line, `Alt+C` cross line,
   `Alt+F` Fibonacci, `Alt+Shift+R` rectangle, `Delete` removes.
 
+### 6.1 Indicators and timings
+
+- Worked out in Rust from the chart's own candles, as TradingView does. RSI and ATR use Wilder's average. EMA begins at the plain average.
+- VWAP and the previous day follow the trading day of 3.2, which begins at 17:00 New York.
+- FX SPEEDRUNNER - TIMINGS (from the user's screenshots of 22 December 2026), each on its city's own clock: Asian range 08:00 to 14:00 Tokyo;
+  lines at 07:00 and 08:00 London and at 07:00 and 08:00 New York; New York reversal 08:30 to 09:45; London close 15:00 to 17:00 London.
+- **The user's TradingView settings say 06:00 and 07:00 for the lines, but its chart draws them an hour later. The user chose what the chart shows.**
+  Seen in winter only; that it's the same in summer is assumed.
+- A box goes from the middle of its first candle to the middle of its last, and from the highest to the lowest price in those hours. It lies behind the candles.
+- LIT - Timings isn't built: it was hidden in the screenshots.
+
 ---
 
 ## 7. Server calls
@@ -253,6 +264,7 @@ Show a dash when a number can't be worked out, never `NaN` or `Infinity`.
 | `PUT /api/sessions/{id}/notes/{trade}` | `{note, tags}` of one trade |
 | `GET/PUT/DELETE /api/drawings` | Per symbol. `PUT {symbol, drawings}` adds or replaces by id, `DELETE {symbol, ids}` removes |
 | `GET /api/drawings/places?symbol&tf&times&session` | How many candles start at or before each time, cut off at the session's `now`. Keeps a line in place while one end isn't loaded |
+| `GET /api/indicators?symbol&tf&from&until&ask&session` | Values, boxes and times for the candles in that range, cut off at the session's `now`. `ask` is a list, see `read` in `indicators.rs` |
 | `GET/PUT /api/settings` | One JSON object |
 
 `revision` stands for the session exactly as it is. The browser sends the one it shows with every move and order. If the session has changed since, for

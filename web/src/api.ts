@@ -266,3 +266,12 @@ export const getPlaces = async (symbol: string, tf: string, times: number[], ses
   const query = new URLSearchParams({ symbol, tf, times: times.join(","), ...(session !== undefined && { session: String(session) }) });
   return (await get<{ places: number[] }>(`/api/drawings/places?${query}`)).places;
 };
+
+/** A session of one day: its real beginning, the starts of its first and last candle, and its highest and lowest price. */
+export type HoursBox = [start: number, first: number, last: number, high: number, low: number];
+/** See `indicators::find` in the server. For each question the values of every candle, boxes, or times. */
+export const getIndicators = (symbol: string, tf: string, from: number, until: number, asks: object[], signal: AbortSignal, session?: number) => {
+  const query = { symbol, tf, from: String(from), until: String(until), ask: JSON.stringify(asks), ...(session !== undefined && { session: String(session) }) };
+  type Result = (number | null)[][] | HoursBox[] | number[];
+  return get<{ times: number[]; results: Result[]; now: number | null }>(`/api/indicators?${new URLSearchParams(query)}`, signal);
+};

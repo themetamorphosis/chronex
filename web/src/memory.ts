@@ -1,6 +1,7 @@
 import { isTheme, THEMES, type Look, type ThemeName } from "./chart/look";
 import { isChartType, type ChartType } from "./chart/types";
 import { optionsOf, type Options } from "./drawings/options";
+import { indicatorsOf, type Indicator } from "./indicators/kinds";
 import { byLength, parse } from "./intervals";
 import { SPEEDS } from "./replay/Clock";
 import { startsOf, type Starts } from "./sessions";
@@ -62,6 +63,8 @@ export interface Memory {
   panel?: boolean;
   /** What the left bar has switched on. */
   drawing?: Options;
+  /** On the chart, in the order of the legend. */
+  indicators?: Indicator[];
 }
 
 const KEY = "chronex";
@@ -118,6 +121,7 @@ export function recall(): Memory {
     size: size && SIZE_UNITS.includes(size.unit) && Number(size.value) > 0 ? { value: String(size.value), unit: size.unit } : undefined,
     panel: typeof panel === "boolean" ? panel : undefined,
     drawing: optionsOf(saved.drawing),
+    indicators: indicatorsOf(saved.indicators),
   };
 }
 

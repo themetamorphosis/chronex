@@ -66,6 +66,9 @@ export class History {
   /** The frame in which the chart moves to where it was put. Until then it still reports its old position. */
   private moving?: number;
 
+  /** Where it was before the width of the axis changed. */
+  private held?: { place: Place; position: number; spacing: number; width: number };
+
   private opening?: AbortController;
   private paging?: AbortController;
   private retry?: number;
@@ -131,6 +134,32 @@ export class History {
     this.startPrices = this.prices.onAxis(prices, first);
     this.restorePrices();
   }
+
+  /**
+   * Does something that can make the price axis wider or narrower, without moving what is in the middle. Otherwise the
+   * chart would be a little further every time the page opens.
+   */
+  hold(change: () => void) {
+    const waiting = this.held !== undefined;
+    // Asking where it is while the axis is changing would already count as having moved.
+    if (!waiting && !this.pressed) {
+      const place = this.whereAmI();
+      if (place.time !== null) this.held = { place, ...this.position() };
+    }
+    change();
+    if (this.held && !waiting) requestAnimationFrame(this.settle);
+  }
+
+  /** The axis has its new width in the next frame. Several changes can come before that. */
+  private settle = () => {
+    if (this.moving !== undefined) return void requestAnimationFrame(this.settle);
+    const { held } = this;
+    this.held = undefined;
+    const { position, spacing, width } = this.position();
+    // Meanwhile it went somewhere else.
+    if (!held || this.pressed || this.place !== held.place || position !== held.position || spacing !== held.spacing || width === held.width) return;
+    this.moveTo(position + (width - held.width) / 2 / spacing, spacing);
+  };
 
   /** Loads the same candles again. */
   async refresh() {

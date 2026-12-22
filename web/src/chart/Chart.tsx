@@ -2,6 +2,8 @@ import { createChart, PriceScaleMode, type IChartApi, type MouseEventParams } fr
 import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { DrawingLayer } from "../drawings/DrawingLayer";
 import type { Drawings } from "../drawings/Drawings";
+import { IndicatorLayer } from "../indicators/IndicatorLayer";
+import type { Indicators } from "../indicators/Indicators";
 import * as format from "../format";
 import { recall, remember, type Axis } from "../memory";
 import type { Move, Side } from "../api";
@@ -48,12 +50,13 @@ interface Props {
   /** Opens the order window. */
   onOrder: (draft: Draft) => void;
   drawings: Drawings;
+  indicators: Indicators;
   /** What floats over the chart. */
   children?: ReactNode;
   ref: Ref<ChartHandle>;
 }
 
-export function Chart({ view, appearance, selecting, onStart, trading, onOrder, drawings, children, ref }: Props) {
+export function Chart({ view, appearance, selecting, onStart, trading, onOrder, drawings, indicators, children, ref }: Props) {
   const main = useRef<HTMLElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi>(null);
@@ -180,6 +183,8 @@ export function Chart({ view, appearance, selecting, onStart, trading, onOrder, 
         onContextMenu={(e) => {
           const axisWidth = chart.current!.priceScale("right").width();
           const { left, top, right, bottom } = box.current!.getBoundingClientRect();
+          // Everything here is about prices, and the panes of indicators have none.
+          if (e.clientY - top > chart.current!.paneSize().height && e.clientY <= bottom - chart.current!.timeScale().height()) return e.preventDefault();
           if (e.clientX < right - axisWidth) {
             const start = history.current!.startAt(e.clientX - left, true);
             const price = trading && drawn.current!.trades.priceAt(e.clientY - top);
@@ -193,6 +198,9 @@ export function Chart({ view, appearance, selecting, onStart, trading, onOrder, 
         }}
       />
       {pointed && <Legend {...pointed} />}
+      {pointed && (
+        <IndicatorLayer indicators={indicators} chart={chart.current!} prices={drawn.current!} tf={pointed.tf} time={pointed.candle?.[0]} low={trading !== undefined} onResize={(change) => history.current?.hold(change)} />
+      )}
       {pointed && (
         <DrawingLayer drawings={drawings} prices={drawn.current!} box={box} symbol={pointed.symbol} zone={appearance.zone} resting={selecting} onZoom={(from, to) => history.current?.zoom(from, to)} onPosition={trading && placePosition} />
       )}

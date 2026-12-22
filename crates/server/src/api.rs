@@ -45,6 +45,7 @@ pub fn serve(data: &Path, web: &Path, port: u16) -> Result<(), String> {
     let prices = Arc::new(prices);
     let saved = Sessions::open(&data.join("app.db"), prices.clone())?;
     let drawn = Drawings::open(&data.join("app.db"), prices.clone())?;
+    let indicators = crate::indicators::router(&data.join("app.db"), prices.clone())?;
 
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime.block_on(async {
@@ -54,6 +55,7 @@ pub fn serve(data: &Path, web: &Path, port: u16) -> Result<(), String> {
         println!("Running at http://{}", listener.local_addr().map_err(|e| e.to_string())?);
         let app = router(prices).merge(sessions::router(saved)).fallback_service(ServeDir::new(web));
         let app = app.merge(drawings::router(drawn));
+        let app = app.merge(indicators);
         axum::serve(listener, app).await.map_err(|e| e.to_string())
     })
 }

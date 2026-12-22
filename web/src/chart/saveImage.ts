@@ -10,8 +10,9 @@ export function saveImage(chart: IChartApi, area: HTMLElement, name: string) {
   const scale = window.devicePixelRatio;
   context.scale(scale, scale);
   context.textBaseline = "middle";
-  const words = document.createTreeWalker(area.querySelector(".legend")!, NodeFilter.SHOW_TEXT);
+  const words = document.createTreeWalker(area, NodeFilter.SHOW_TEXT);
   while (words.nextNode()) {
+    if (!words.currentNode.parentElement!.closest(".legend, .indicator-legend")) continue;
     const range = document.createRange();
     range.selectNodeContents(words.currentNode);
     const place = range.getBoundingClientRect();

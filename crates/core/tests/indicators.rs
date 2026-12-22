@@ -1,0 +1,243 @@
+//! Indicators and timings against values worked out by hand, and against the real prices.
+
+use std::{fs::File, path::Path};
+
+use chrono::NaiveTime;
+use chrono_tz::{America::New_York, Asia::Tokyo, Europe::London, Tz};
+use tv_core::{Minute, Study, Symbol, Timeframe, hours, moments, read, studies};
+
+fn at(text: &str) -> u32 {
+    chrono::DateTime::parse_from_rfc3339(text).unwrap().timestamp() as u32
+}
+
+/// Bid and ask are the same, so a candle's points are twice these.
+fn minute(time: u32, high: i32, low: i32, close: i32, volume: u32) -> Minute {
+    Minute { time, bid: [close, high, low, close], ask: [close, high, low, close], volume }
+}
+
+fn tf(name: &str) -> Timeframe {
+    name.parse().unwrap()
+}
+
+/// Closes 10, 11, 12, 11, 13, each with a high 1 above and a low 1 below it.
+fn five() -> Vec<Minute> {
+    let start = at("2024-02-14T13:30:00Z");
+    [10, 11, 12, 11, 13].iter().zip(0..).map(|(c, i)| minute(start + i * 60, c + 1, c - 1, *c, 1)).collect()
+}
+
+/// `size` is what one point counts for: 2 for prices.
+fn check(study: Study, size: f64, expected: &[&[Option<f64>]]) {
+    let minutes = five();
+    let (times, values) = studies(&minutes, tf("1m"), &[study], minutes[0].time, minutes[4].time);
+    assert_eq!(times, minutes.iter().map(|m| m.time).collect::<Vec<_>>());
+    assert_eq!(values[0].len(), 5);
+    for (i, (row, wanted)) in values[0].iter().zip(expected).enumerate() {
+        assert_eq!(row.len(), wanted.len(), "{study:?} candle {i}");
+        for (value, wanted) in row.iter().zip(*wanted) {
+            match (value, wanted) {
+                (Some(v), Some(w)) => {
+                    assert!((v / size - w).abs() < 1e-6, "{study:?} candle {i}: {} not {w}", v / size)
+                }
+                _ => assert_eq!(value, wanted, "{study:?} candle {i}"),
+            }
+        }
+    }
+}
+
+const N: Option<f64> = None;
+
+#[test]
+fn averages_by_hand() {
+    check(Study::Sma(3), 2.0, &[&[N], &[N], &[Some(11.0)], &[Some(34.0 / 3.0)], &[Some(12.0)]]);
+    // Begins at the plain average, and then goes half of the way to each new close.
+    check(Study::Ema(3), 2.0, &[&[N], &[N], &[Some(11.0)], &[Some(11.0)], &[Some(12.0)]]);
+}
+
+#[test]
+fn rsi_by_hand() {
+    // Up 1, 1, 0 and down 0, 0, 1: averages 2/3 and 1/3. Then up 2: 10/9 and 2/9.
+    check(Study::Rsi(3), 1.0, &[&[N], &[N], &[N], &[Some(66.666_666_7)], &[Some(83.333_333_3)]]);
+}
+
+#[test]
+fn bollinger_by_hand() {
+    // 10, 11, 12: the deviation is the root of 2/3.
+    let first = [Some(11.0), Some(12.632_993_2), Some(9.367_006_8)];
+    // 11, 12, 11: the root of 2/9. 12, 11, 13: the root of 2/3 again.
+    let second = [Some(11.333_333_3), Some(12.276_142_4), Some(10.390_524_3)];
+    let third = [Some(12.0), Some(13.632_993_2), Some(10.367_006_8)];
+    check(Study::Bollinger { length: 3, width: 2.0 }, 2.0, &[&[N; 3], &[N; 3], &first, &second, &third]);
+}
+
+#[test]
+fn macd_by_hand() {
+    // EMA 2: 10.5, 11.5, 11.166667, 12.388889 from the second candle on. EMA 3: 11, 11, 12 from the third.
+    let rows: [&[Option<f64>]; 5] = [
+        &[N; 3],
+        &[N; 3],
+        &[N, Some(0.5), N],
+        &[Some(-0.166_666_7), Some(0.166_666_7), Some(0.333_333_3)],
+        &[Some(0.018_518_5), Some(0.388_888_9), Some(0.370_370_4)],
+    ];
+    check(Study::Macd { fast: 2, slow: 3, signal: 2 }, 2.0, &rows);
+}
+
+#[test]
+fn atr_by_hand() {
+    // Ranges 2, 2, 2, 2, and 3 for the last: from the close before it at 11 up to 14.
+    check(Study::Atr(3), 2.0, &[&[N], &[N], &[Some(2.0)], &[Some(2.0)], &[Some(7.0 / 3.0)]]);
+}
+
+#[test]
+fn vwap_begins_again_at_17_in_new_york_in_winter_and_summer() {
+    for evening in ["2024-02-14T22:00:00Z", "2024-06-12T21:00:00Z"] {
+        let evening = at(evening);
+        let minutes = [
+            minute(evening - 120, 13, 10, 10, 1),
+            minute(evening - 60, 24, 18, 18, 3),
+            minute(evening, 33, 27, 30, 5),
+            minute(evening + 60, 36, 36, 36, 10),
+        ];
+        // (11 + 3 * 20) / 4, and after 17:00 (5 * 30 + 10 * 36) / 15.
+        for from in 0..4 {
+            let (_, values) = studies(&minutes, tf("1m"), &[Study::Vwap], minutes[from].time, evening + 60);
+            let found: Vec<_> = values[0].iter().map(|row| row[0].unwrap() / 2.0).collect();
+            for (value, wanted) in found.iter().zip(&[11.0, 17.75, 30.0, 34.0][from..]) {
+                assert!((value - wanted).abs() < 1e-9, "from {from}: {value} not {wanted}");
+            }
+        }
+        let (_, daily) = studies(&minutes, tf("D"), &[Study::Vwap], evening, evening);
+        assert_eq!(daily[0], [[None]]);
+    }
+}
+
+#[test]
+fn high_and_low_of_the_day_and_week_before() {
+    // A Thursday, the Friday after it, the Monday after that (from Sunday evening) and Tuesday.
+    let minutes = [
+        minute(at("2024-02-15T12:00:00Z"), 50, 40, 45, 1),
+        minute(at("2024-02-16T12:00:00Z"), 48, 44, 45, 1),
+        minute(at("2024-02-18T22:30:00Z"), 60, 55, 57, 1),
+        minute(at("2024-02-19T12:00:00Z"), 62, 58, 59, 1),
+        minute(at("2024-02-19T22:00:00Z"), 70, 69, 69, 1),
+    ];
+    let row = |numbers: [Option<u32>; 4]| numbers.map(|n| n.map(|n| n as f64 * 2.0)).to_vec();
+    let expected = [
+        row([None; 4]),
+        row([Some(50), Some(40), None, None]),
+        row([Some(48), Some(44), Some(50), Some(40)]),
+        row([Some(48), Some(44), Some(50), Some(40)]),
+        row([Some(62), Some(55), Some(50), Some(40)]),
+    ];
+    for from in 0..5 {
+        let (_, values) = studies(&minutes, tf("15m"), &[Study::Previous], minutes[from].time, minutes[4].time);
+        assert_eq!(values[0], expected[from..], "from {from}");
+    }
+    // A daily candle has only a week before it, and a weekly one nothing.
+    let (_, daily) = studies(&minutes, tf("D"), &[Study::Previous], minutes[4].time, minutes[4].time);
+    assert_eq!(daily[0], [row([None, None, Some(50), Some(40)])]);
+    let (_, weekly) = studies(&minutes, tf("W"), &[Study::Previous], minutes[4].time, minutes[4].time);
+    assert_eq!(weekly[0], [row([None; 4])]);
+}
+
+fn clock(text: &str) -> NaiveTime {
+    NaiveTime::parse_from_str(text, "%H:%M").unwrap()
+}
+
+/// Every minute of two days with the minute's own number as its price.
+fn two_days(from: &str) -> Vec<Minute> {
+    (0..2880).map(|i| (at(from) + i as u32 * 60, 1000 + i)).map(|(time, p)| minute(time, p, p, p, 1)).collect()
+}
+
+#[test]
+fn hours_follow_each_citys_clock() {
+    let cases: [(Tz, &str, &str, &str, &str, &str); 6] = [
+        (Tokyo, "08:00", "14:00", "2024-06-12T00:00:00Z", "2024-06-12T23:00:00Z", "2024-06-13T04:45:00Z"),
+        (Tokyo, "08:00", "14:00", "2024-12-11T00:00:00Z", "2024-12-11T23:00:00Z", "2024-12-12T04:45:00Z"),
+        (New_York, "08:30", "09:45", "2024-06-12T00:00:00Z", "2024-06-12T12:30:00Z", "2024-06-12T13:30:00Z"),
+        (New_York, "08:30", "09:45", "2024-12-11T00:00:00Z", "2024-12-11T13:30:00Z", "2024-12-11T14:30:00Z"),
+        (London, "15:00", "17:00", "2024-06-12T00:00:00Z", "2024-06-12T14:00:00Z", "2024-06-12T15:45:00Z"),
+        (London, "15:00", "17:00", "2024-12-11T00:00:00Z", "2024-12-11T15:00:00Z", "2024-12-11T16:45:00Z"),
+    ];
+    for (zone, start, end, data, first, last) in cases {
+        let minutes = two_days(data);
+        let first = at(first);
+        let found = hours(&minutes, tf("15m"), zone, (clock(start), clock(end)), first, first);
+        assert_eq!(found.len(), 1, "{zone} {data}");
+        let [begin, ends] = [first, at(last) + 14 * 60].map(|t| (1000 + (t - at(data)) / 60) as i64 * 2);
+        let box_ = found[0];
+        assert_eq!((box_.start, box_.first, box_.last), (first, first, at(last)), "{zone} {data}");
+        assert_eq!((box_.low, box_.high), (begin, ends), "{zone} {data}");
+    }
+}
+
+#[test]
+fn hours_only_count_their_own_minutes_and_can_pass_midnight() {
+    let minutes = two_days("2024-06-12T00:00:00Z");
+    let price = |time: &str| (1000 + (at(time) - minutes[0].time) / 60) as i64 * 2;
+    // On hourly candles these hours begin and end in the middle of one.
+    let morning = at("2024-06-12T12:00:00Z");
+    let found = hours(&minutes, tf("1h"), New_York, (clock("08:30"), clock("09:45")), morning, morning);
+    assert_eq!((found[0].first, found[0].last), (morning, morning + 3600));
+    assert_eq!((found[0].low, found[0].high), (price("2024-06-12T12:30:00Z"), price("2024-06-12T13:44:00Z")));
+    let night = at("2024-06-12T22:00:00Z");
+    let found = hours(&minutes, tf("1h"), London, (clock("23:00"), clock("01:00")), night, night);
+    assert_eq!((found[0].first, found[0].last), (night, night + 3600));
+    // With only a part of the prices there is only a part of the box.
+    let seen = &minutes[..(at("2024-06-12T22:10:00Z") - minutes[0].time) as usize / 60];
+    let found = hours(seen, tf("1h"), London, (clock("23:00"), clock("01:00")), night, night);
+    assert_eq!((found[0].last, found[0].high), (night, price("2024-06-12T22:09:00Z")));
+    assert!(hours(&minutes[..60], tf("1h"), London, (clock("23:00"), clock("01:00")), night, night).is_empty());
+}
+
+#[test]
+fn moments_follow_each_citys_clock() {
+    let all = |minutes: &[Minute], name: &str, zone, time: &str| {
+        moments(minutes, tf(name), zone, clock(time), minutes[0].time, minutes[minutes.len() - 1].time)
+    };
+    let june = two_days("2024-06-12T00:00:00Z");
+    let december = two_days("2024-12-11T00:00:00Z");
+    assert_eq!(all(&june, "15m", London, "08:00"), ["2024-06-12T07:00:00Z", "2024-06-13T07:00:00Z"].map(at));
+    assert_eq!(all(&december, "15m", London, "08:00"), ["2024-12-11T08:00:00Z", "2024-12-12T08:00:00Z"].map(at));
+    assert_eq!(all(&june, "15m", New_York, "07:00"), ["2024-06-12T11:00:00Z", "2024-06-13T11:00:00Z"].map(at));
+    assert_eq!(all(&december, "15m", New_York, "07:00"), ["2024-12-11T12:00:00Z", "2024-12-12T12:00:00Z"].map(at));
+    // In the middle of a longer candle it's that candle, but not before there is a price from then on.
+    assert_eq!(all(&june[..450], "4h", London, "08:00"), [at("2024-06-12T05:00:00Z")]);
+    assert_eq!(all(&june[..420], "4h", London, "08:00"), [0; 0]);
+}
+
+#[test]
+fn closed_candles_never_change_on_real_prices() {
+    let symbol = Symbol::find("EUR_USD").unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/history").join(symbol.file_name());
+    let minutes = read(File::open(path).unwrap(), symbol.decimals).unwrap();
+    let list = [
+        Study::Ema(50),
+        Study::Sma(200),
+        Study::Rsi(14),
+        Study::Macd { fast: 12, slow: 26, signal: 9 },
+        Study::Atr(14),
+        Study::Bollinger { length: 20, width: 2.0 },
+        Study::Vwap,
+        Study::Previous,
+    ];
+    // As the server writes them.
+    let written = |values: &[Vec<Vec<Option<f64>>>], i: usize| -> Vec<Vec<Option<i64>>> {
+        let whole = |v: &Option<f64>| v.map(|v| (v / 2e5 * 1e8).round() as i64);
+        values.iter().map(|rows| rows[i].iter().map(whole).collect()).collect()
+    };
+    for name in ["1m", "15m", "4h", "D"] {
+        let tf = tf(name);
+        let end = minutes.partition_point(|m| m.time < at("2024-06-14T15:07:00Z"));
+        let until = minutes[end - 1].time;
+        let page = tv_core::candles(&minutes, tf, Some(until), None, 60).candles;
+        let (times, later) = studies(&minutes, tf, &list, page[0].time, minutes[end + 5000].time);
+        assert_eq!(times[0], page[0].time);
+        // Each candle as it was in the moment it closed, asked for alone.
+        for (i, candle) in page.iter().enumerate().take(page.len() - 1) {
+            let seen = &minutes[..minutes.partition_point(|m| m.time < page[i + 1].time)];
+            let (_, then) = studies(seen, tf, &list, candle.time, candle.time);
+            assert_eq!(written(&then, 0), written(&later, i), "{name} candle {i}");
+        }
+    }
+}

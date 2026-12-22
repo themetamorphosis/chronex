@@ -52,6 +52,8 @@ export class TradeLines implements ISeriesPrimitive<Time> {
 
   /** The line that would be dragged from here. */
   near(y: number): Line | undefined {
+    // Under the prices there can be panes of indicators.
+    if (this.chart && y > this.chart.chart.paneSize().height) return undefined;
     const far = (line: Line) => Math.abs((this.y(line.price) ?? Infinity) - y);
     return this.lines.filter((line) => line.what !== "entry" && far(line) <= REACH).sort((a, b) => far(a) - far(b))[0];
   }

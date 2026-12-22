@@ -3,11 +3,15 @@
 
 mod candles;
 mod history;
+mod indicators;
 mod timeframe;
+mod timings;
 
 pub use candles::{Candle, Page, candles};
 pub use history::{HEADER, Minute, check_order, read, write};
+pub use indicators::{Study, Values, studies};
 pub use timeframe::{Timeframe, market_open};
+pub use timings::{Hours, hours, moments};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Symbol {

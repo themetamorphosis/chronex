@@ -12,6 +12,7 @@ import {
 } from "lightweight-charts";
 import type { Candle } from "../api";
 import type { Shown } from "../drawings/Painter";
+import type { Current } from "../indicators/Values";
 import * as format from "../format";
 import { isDated } from "../intervals";
 import type { Starts } from "../sessions";
@@ -31,6 +32,16 @@ export interface Appearance {
   zone: string;
   /** When the sessions start, to label them on the time axis. Without it there are no labels. */
   labels?: Starts;
+}
+
+/** Something that shows more about the same candles. */
+export interface Follower {
+  /** Before the candles are replaced. */
+  empty: () => void;
+  /** After any of them changed. */
+  changed: () => void;
+  /** What it draws, under the drawings. */
+  overlay: ISeriesPrimitive<Time>;
 }
 
 /** From this many changed candles on, drawing all of them again is quicker. */
@@ -60,6 +71,8 @@ export class Prices {
   private newest?: number;
   /** The drawings. */
   private guest?: ISeriesPrimitive<Time>;
+  /** The indicators. */
+  private follower?: Follower;
 
   constructor(
     private readonly chart: IChartApi,
@@ -126,6 +139,7 @@ export class Prices {
       old.detachPrimitive(this.cut);
       old.detachPrimitive(this.labels);
       old.detachPrimitive(this.trades);
+      if (this.follower) old.detachPrimitive(this.follower.overlay);
       if (this.guest) old.detachPrimitive(this.guest);
       chart.removeSeries(old);
     }
@@ -134,6 +148,7 @@ export class Prices {
     this.series.attachPrimitive(this.cut);
     this.series.attachPrimitive(this.labels);
     this.series.attachPrimitive(this.trades);
+    if (this.follower) this.series.attachPrimitive(this.follower.overlay);
     if (this.guest) this.series.attachPrimitive(this.guest);
   }
 
@@ -141,6 +156,19 @@ export class Prices {
     this.guest = guest;
     this.series!.attachPrimitive(guest);
   }
+
+  follow(follower: Follower) {
+    this.follower = follower;
+    this.series!.attachPrimitive(follower.overlay);
+  }
+
+  /** What indicators need to know. */
+  current = (): Current | undefined => {
+    const { view, candles } = this;
+    if (!view || !candles.length) return undefined;
+    const { symbol, decimals } = view.symbol;
+    return { symbol, decimals, tf: view.tf, candles, session: view.clock?.id, now: view.clock?.now };
+  };
 
   /** The prices the ends of the axis would have if what is between these heights now filled the chart. */
   pricesBetween(top: number, bottom: number) {
@@ -225,6 +253,7 @@ export class Prices {
       this.redraw();
     } else {
       if (removed) {
+        this.follower?.empty();
         this.volume?.pop(removed);
         this.series!.pop(removed);
       }
@@ -235,6 +264,7 @@ export class Prices {
       }
     }
     this.chart.timeScale().applyOptions({ shiftVisibleRangeOnNewBar: false });
+    this.follower?.changed();
   }
 
   draw(candles: Candle[]) {
@@ -246,11 +276,13 @@ export class Prices {
     if (!this.view) return;
     // Emptied first, so that old and new times are never on the chart together, which would move it.
     this.volume?.setData([]);
+    this.follower?.empty();
     this.series!.setData(this.shape(this.candles).map((_, i, all) => this.item(all, i)));
     this.volume?.setData(this.candles.map((_, i) => this.volumeItem(i)));
+    this.follower?.changed();
   }
 
-  private timeOf(i: number) {
+  timeOf(i: number) {
     const [time] = this.candles[i];
     return (isDated(this.view!.tf) ? format.tradingDay(time) : shifted(time, this.appearance.zone)) as UTCTimestamp;
   }

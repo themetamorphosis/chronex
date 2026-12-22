@@ -1807,3 +1807,261 @@ button {
   margin: 0 8px 8px 0;
   font: inherit;
 }
+
+/* Step 15: indicators. The button looks like Replay. */
+.indicator-button {
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid var(--gap);
+}
+
+.indicator-button > button {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 8px 0 4px;
+  border-radius: 4px;
+}
+
+.indicator-button > button:hover,
+.indicator-button > button[aria-expanded="true"] {
+  background: var(--gap);
+}
+
+.indicator-window,
+.indicator-settings {
+  position: fixed;
+  z-index: 20;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  width: 426px;
+  max-height: calc(100vh - 20px);
+  padding: 12px 20px 16px;
+  border-radius: 16px;
+  background: var(--bar);
+  box-shadow: 0 0 0 1px var(--edge), 0 2px 8px rgb(0 0 0 / 25%);
+  transform: translate(-50%, -50%);
+}
+
+.indicator-window header,
+.indicator-settings header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  margin-right: -10px;
+}
+
+.indicator-window h2,
+.indicator-settings h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.indicator-window > input,
+.indicator-settings :is(input[type="number"], .time, select) {
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--gap);
+  border-radius: 6px;
+  outline: none;
+  background: var(--bar);
+  color: inherit;
+  font: inherit;
+}
+
+.indicator-window > input:focus,
+.indicator-settings :is(input, select):focus {
+  border-color: var(--text);
+}
+
+.indicator-window .list {
+  height: 360px;
+  margin: 8px -20px 0;
+  overflow: auto;
+}
+
+.indicator-window .list button {
+  display: block;
+  width: 100%;
+  height: 36px;
+  padding: 0 20px;
+  text-align: left;
+}
+
+.indicator-window .list button:hover {
+  background: var(--gap);
+}
+
+.indicator-window .list p {
+  margin: 12px 20px;
+  color: var(--faint);
+}
+
+.indicator-settings nav {
+  display: flex;
+  flex: none;
+  gap: 24px;
+  margin-top: 8px;
+  border-bottom: 4px solid var(--gap);
+}
+
+.indicator-settings nav button {
+  margin-bottom: -4px;
+  padding: 6px 0 8px;
+  border-bottom: 4px solid transparent;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.indicator-settings nav button[aria-selected="true"] {
+  border-color: var(--text);
+}
+
+.indicator-settings .fields {
+  min-height: 0;
+  margin: 0 -20px;
+  padding: 10px 20px;
+  overflow: auto;
+}
+
+.indicator-settings h3 {
+  margin: 0;
+  padding: 24px 0 12px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 400;
+  text-transform: uppercase;
+}
+
+.indicator-settings .field {
+  display: grid;
+  grid-template-columns: 133px 1fr;
+  align-items: center;
+  min-height: 50px;
+}
+
+.indicator-settings .field:has(> label:only-child) {
+  display: block;
+  min-height: 34px;
+  padding-top: 8px;
+}
+
+.indicator-settings label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.indicator-settings input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--text);
+}
+
+.indicator-settings .field span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.indicator-settings .field :is(input[type="number"], .time, select) {
+  width: 100px;
+}
+
+.indicator-settings input[type="color"] {
+  width: 34px;
+  height: 34px;
+  padding: 4px;
+  border: 1px solid var(--gap);
+  border-radius: 6px;
+  background: none;
+}
+
+.indicator-settings .field input[type="color"] + input {
+  width: 62px;
+  margin-left: 6px;
+}
+
+.indicator-settings input[aria-invalid="true"] {
+  border-color: #f23645;
+}
+
+.indicator-settings footer {
+  display: flex;
+  flex: none;
+  gap: 12px;
+  padding-top: 16px;
+}
+
+.indicator-settings footer .pick {
+  width: auto;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--gap);
+  border-radius: 6px;
+}
+
+.indicator-settings footer .pick:first-child {
+  margin-right: auto;
+}
+
+.indicator-settings footer .pick.ok {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--bar);
+}
+
+/* Only the lines themselves take the mouse. A layer of its own, like the buttons above it, so new values repaint nothing else. */
+.indicator-legend {
+  will-change: transform;
+  position: absolute;
+  z-index: 5;
+  left: 9px;
+  pointer-events: none;
+}
+
+.indicator-legend .line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  height: 24px;
+  color: var(--axis-text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+}
+
+.indicator-legend .buttons {
+  display: flex;
+  visibility: hidden;
+}
+
+.indicator-legend .buttons button {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+}
+
+.indicator-legend .buttons svg {
+  display: block;
+  margin: auto;
+}
+
+.indicator-legend .buttons button:hover {
+  background: var(--gap);
+}
+
+.indicator-legend .line:hover .buttons,
+.indicator-legend .buttons:focus-within,
+.indicator-legend .hidden .buttons button:first-child {
+  visibility: visible;
+}
+
+.indicator-legend .hidden .name {
+  opacity: 0.4;
+}
