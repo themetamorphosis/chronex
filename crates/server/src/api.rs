@@ -1,4 +1,4 @@
-//! The web server: `/api/symbols`, `/api/candles` and the page itself.
+//! The web server: `/api/symbols`, `/api/candles` and the page itself. Sessions are in `sessions`.
 
 use std::{collections::HashMap, path::Path, sync::Arc};
 
@@ -10,16 +10,19 @@ use axum::{
 };
 use serde_json::{Value, json};
 use tower_http::services::ServeDir;
-use tv_core::{Minute, SYMBOLS, Symbol, Timeframe};
+use tv_core::{Candle, Minute, SYMBOLS, Symbol, Timeframe};
 
-const MOST: usize = 5000;
+use crate::sessions::{self, Sessions};
+
+pub const MOST: usize = 5000;
 /// Year 2100. Later times are treated as this one.
-const FAR_FUTURE: i64 = 4_102_444_800;
+pub const FAR_FUTURE: i64 = 4_102_444_800;
 
-type Prices = Arc<Vec<(Symbol, Vec<Minute>)>>;
-type Reply = Result<Json<Value>, (StatusCode, Json<Value>)>;
+pub type Prices = Arc<Vec<(Symbol, Vec<Minute>)>>;
+pub type Reply = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
-pub fn serve(history: &Path, web: &Path, port: u16) -> Result<(), String> {
+pub fn serve(data: &Path, web: &Path, port: u16) -> Result<(), String> {
+    let history = &data.join("history");
     let prices = std::thread::scope(|scope| {
         SYMBOLS
             .map(|s| (s, scope.spawn(move || crate::load(&history.join(s.file_name()), s))))
@@ -38,13 +41,16 @@ pub fn serve(history: &Path, web: &Path, port: u16) -> Result<(), String> {
         ));
     }
 
+    let prices = Arc::new(prices);
+    let saved = Sessions::open(&data.join("app.db"), prices.clone())?;
+
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime.block_on(async {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
             .await
             .map_err(|e| format!("can't use port {port}: {e}"))?;
         println!("Running at http://{}", listener.local_addr().map_err(|e| e.to_string())?);
-        let app = router(Arc::new(prices)).fallback_service(ServeDir::new(web));
+        let app = router(prices).merge(sessions::router(saved)).fallback_service(ServeDir::new(web));
         axum::serve(listener, app).await.map_err(|e| e.to_string())
     })
 }
@@ -72,39 +78,57 @@ async fn candles(State(prices): State<Prices>, Query(query): Query<HashMap<Strin
 }
 
 fn find_candles(prices: &[(Symbol, Vec<Minute>)], query: &HashMap<String, String>) -> Result<Value, String> {
-    let known = ["symbol", "tf", "before", "after", "limit"];
-    if let Some(name) = query.keys().find(|k| !known.contains(&k.as_str())) {
-        return Err(format!("Unknown setting \"{name}\". Use {}.", known.join(", ")));
+    known_only(query.keys(), &["symbol", "tf", "before", "after", "limit"])?;
+    let (symbol, minutes) = find_symbol(prices, needed(query, "symbol")?)?;
+    let tf: Timeframe = needed(query, "tf")?.parse()?;
+    let page = tv_core::candles(minutes, tf, time(query, "before")?, time(query, "after")?, limit(query)?);
+    Ok(json!({
+        "candles": rows(symbol, &page.candles),
+        "more_before": page.more_before,
+        "more_after": page.more_after,
+    }))
+}
+
+pub fn find_symbol<'a>(prices: &'a [(Symbol, Vec<Minute>)], id: &str) -> Result<&'a (Symbol, Vec<Minute>), String> {
+    prices.iter().find(|(s, _)| s.id == id).ok_or_else(|| format!("Unknown symbol \"{id}\"."))
+}
+
+pub fn known_only<'a>(mut names: impl Iterator<Item = &'a String>, known: &[&str]) -> Result<(), String> {
+    match names.find(|k| !known.contains(&k.as_str())) {
+        Some(name) => Err(format!("Unknown setting \"{name}\". Use {}.", known.join(", "))),
+        None => Ok(()),
     }
-    let needed = |name: &str| query.get(name).ok_or_else(|| format!("\"{name}\" is missing."));
-    let time = |name: &str| match query.get(name) {
+}
+
+pub fn needed<'a>(query: &'a HashMap<String, String>, name: &str) -> Result<&'a String, String> {
+    query.get(name).ok_or_else(|| format!("\"{name}\" is missing."))
+}
+
+pub fn time(query: &HashMap<String, String>, name: &str) -> Result<Option<u32>, String> {
+    match query.get(name) {
         None => Ok(None),
         Some(text) => match text.parse::<i64>() {
             Ok(t) => Ok(Some(t.clamp(0, FAR_FUTURE) as u32)),
             Err(_) => Err(format!("\"{name}\" must be a time in unix seconds, not \"{text}\".")),
         },
-    };
+    }
+}
 
-    let id = needed("symbol")?;
-    let (symbol, minutes) =
-        prices.iter().find(|(s, _)| s.id == id).ok_or_else(|| format!("Unknown symbol \"{id}\"."))?;
-    let tf: Timeframe = needed("tf")?.parse()?;
-    let limit = match query.get("limit") {
-        None => 1000,
+pub fn limit(query: &HashMap<String, String>) -> Result<usize, String> {
+    match query.get("limit") {
+        None => Ok(1000),
         Some(text) => match text.parse() {
-            Ok(n @ 1..=MOST) => n,
-            _ => return Err(format!("\"limit\" must be a whole number from 1 to {MOST}, not \"{text}\".")),
+            Ok(n @ 1..=MOST) => Ok(n),
+            _ => Err(format!("\"limit\" must be a whole number from 1 to {MOST}, not \"{text}\".")),
         },
-    };
+    }
+}
 
-    let page = tv_core::candles(minutes, tf, time("before")?, time("after")?, limit);
+/// Candles as the browser gets them: `[time, open, high, low, close, volume]`.
+pub fn rows(symbol: &Symbol, candles: &[Candle]) -> Value {
     let price = |p| symbol.middle(p);
-    let rows: Vec<_> = page
-        .candles
-        .iter()
-        .map(|c| (c.time, price(c.open), price(c.high), price(c.low), price(c.close), c.volume))
-        .collect();
-    Ok(json!({ "candles": rows, "more_before": page.more_before, "more_after": page.more_after }))
+    let row = |c: &Candle| json!([c.time, price(c.open), price(c.high), price(c.low), price(c.close), c.volume]);
+    candles.iter().map(row).collect()
 }
 
 #[cfg(test)]

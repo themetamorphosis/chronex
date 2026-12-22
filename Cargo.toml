@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/server"]
+members = ["crates/core", "crates/sim", "crates/server"]
 default-members = ["crates/server"]
 
 # The tests read the full price files, which is too slow without optimization.

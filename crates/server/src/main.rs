@@ -1,5 +1,6 @@
 mod api;
 mod download;
+mod sessions;
 
 use std::{collections::HashMap, fs::File, path::Path, process::ExitCode};
 
@@ -44,7 +45,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             let port = option("port", "8080").parse().map_err(|_| "--port must be a number up to 65535")?;
             let web = option("web", "web/dist");
             no_more(&options)?;
-            api::serve(&history, Path::new(&web), port)
+            api::serve(Path::new(&data), Path::new(&web), port)
         }
         ["download", ref rest @ ..] if rest.len() <= 1 => {
             let symbols = match rest {
