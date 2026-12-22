@@ -259,6 +259,12 @@ export class Prices {
     return { priceRange: { minValue, maxValue } };
   }
 
+  /** As the crosshair writes it on the time axis. */
+  timeText(time: number) {
+    const dated = this.view && isDated(this.view.tf);
+    return dated ? format.crosshairDate(format.tradingDay(time)) : format.crosshairTime(shifted(time, this.appearance.zone));
+  }
+
   /** In percent the axis counts from the first candle on screen. */
   priceText(price: number) {
     const range = this.chart.timeScale().getVisibleLogicalRange();

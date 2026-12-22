@@ -35,7 +35,7 @@ export function DrawingLayer({ drawings, prices, box, symbol, zone, resting, onP
 
   // It stays for as long as the chart does.
   useEffect(() => {
-    const draws = new Painter(prices.shown, drawings, (price) => prices.priceText(price));
+    const draws = new Painter(prices.shown, drawings, (price) => prices.priceText(price), (time) => prices.timeText(time));
     prices.attach(draws);
     const holds = new Hand(box.current!, draws, drawings, (at, id) => setMenu({ ...at, id }));
     holds.busyAt = (y) => prices.trades.near(y) !== undefined;

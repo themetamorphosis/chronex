@@ -22,7 +22,7 @@ const DASHED: Record<Style["dash"], (width: number) => number[]> = {
 };
 
 /** What the chart tells about its candles. */
-export interface Shown extends Loaded, Market {
+export interface Shown extends Loaded, Omit<Market, "placeOf"> {
   background: string;
   /** Whether the candles are averaged. Then what is drawn isn't what really happened. */
   averaged: boolean;
@@ -43,11 +43,13 @@ export class Painter implements ISeriesPrimitive<Time> {
   readonly places: Places;
   private chart?: SeriesAttachedParameter<Time>;
   private labels: ISeriesPrimitiveAxisView[] = [];
+  private timeLabels: ISeriesPrimitiveAxisView[] = [];
 
   constructor(
     readonly shown: () => Shown | undefined,
     private readonly drawings: Drawings,
     private readonly text: (price: number) => string,
+    private readonly when: (time: number) => string,
   ) {
     const count = ({ symbol, tf, session }: Loaded, times: number[]) => getPlaces(symbol, tf, times, session);
     this.places = new Places(shown, count, () => this.repaint());
@@ -66,7 +68,23 @@ export class Painter implements ISeriesPrimitive<Time> {
       const style = styleOf(drawing);
       return (toolOf(drawing.tool)?.labels?.(drawing.points, style) ?? []).map(({ price, color }) => this.label(price, color ? { ...style, color } : style));
     });
+    this.timeLabels = this.visible().flatMap((drawing) =>
+      (toolOf(drawing.tool)?.times?.(drawing.points) ?? []).map((time) => this.timeLabel(time, styleOf(drawing))),
+    );
     this.chart?.requestUpdate();
+  }
+
+  /** It names the candle the line is on, as the crosshair does. */
+  private timeLabel(time: number, style: Style): ISeriesPrimitiveAxisView {
+    const ink = () => inkOf(style, this.shown()?.background ?? "#ffffff");
+    return {
+      coordinate: () => (this.chart && this.shown() ? this.x(this.places.placeOf(time)) : -100),
+      text: () => (this.shown() ? this.when(this.places.timeAt(Math.floor(this.places.placeOf(time)))) : ""),
+      textColor: () => textOn(ink()),
+      backColor: ink,
+      visible: () => this.shown() !== undefined,
+      tickVisible: () => false,
+    };
   }
 
   private label(price: number, style: Style): ISeriesPrimitiveAxisView {
@@ -197,6 +215,7 @@ export class Painter implements ISeriesPrimitive<Time> {
       style,
       pixels,
       lines: (style.width && tool.lines?.(pixels, this.area())) || [],
+      head: (style.width && tool.head?.(pixels)) || [],
       boxes: tool.boxes?.(pixels, style) ?? [],
       handles: tool.handles?.(pixels) ?? (pixels as Handle[]),
     };
@@ -216,7 +235,7 @@ export class Painter implements ISeriesPrimitive<Time> {
     }
     const drawing = visible.findLast((d) => {
       const form = this.formOf(d);
-      return form?.lines.some((line) => distance(at, line) <= REACH + form.style.width / 2) || form?.boxes.some((box) => box.fill.opacity > 0 && isIn(at, box));
+      return (form && [...form.lines, ...form.head].some((line) => distance(at, line) <= REACH + form.style.width / 2)) || form?.boxes.some((box) => box.fill.opacity > 0 && isIn(at, box));
     });
     return drawing && { drawing };
   }
@@ -242,7 +261,8 @@ export class Painter implements ISeriesPrimitive<Time> {
             context.lineWidth = style.width;
             context.setLineDash(DASHED[style.dash](style.width));
             if (found.tool.freehand) this.stroke(context, found.lines, width, height);
-            else for (const [from, to] of found.lines) {
+            else for (const [from, to] of [...found.lines, ...found.head]) {
+              if (from === found.head[0]?.[0]) context.setLineDash([]);
               const start = sharp(from, style.width);
               const part = clip([start, sharp(to, style.width)], width, height);
               if (!part) continue;
@@ -254,9 +274,11 @@ export class Painter implements ISeriesPrimitive<Time> {
               context.stroke();
             }
             context.setLineDash([]);
-            if (id !== this.drawings.selected && id !== this.drawings.draft?.id) continue;
-            found.handles.forEach((p) => this.handle(context, p, background));
-            found.tool.notes?.(found.pixels, { points: drawing.points, style }, this.shown()!).forEach((note) => write(context, note));
+            const picked = id === this.drawings.selected || id === this.drawings.draft?.id;
+            if (picked) found.handles.forEach((p) => this.handle(context, p, background));
+            if (!picked && !found.tool.always) continue;
+            const market = { ...this.shown()!, placeOf: (time: number) => this.places.placeOf(time) };
+            found.tool.notes?.(found.pixels, { points: drawing.points, style }, market).forEach((note) => write(context, note));
           }
           const hover = this.drawings.tool && !this.drawings.draft && this.hover && this.pixelOf(this.hover);
           if (hover) this.handle(context, hover, background);
@@ -315,6 +337,7 @@ export class Painter implements ISeriesPrimitive<Time> {
   private readonly views = [this.back, this.view];
   paneViews = () => this.views;
   priceAxisViews = () => this.labels;
+  timeAxisViews = () => this.timeLabels;
 }
 
 const isIn = ({ x, y }: Pixel, { from, to }: Box) =>

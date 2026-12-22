@@ -79,3 +79,12 @@ scrolling-%: build
 audit:
 	npm --prefix web audit
 	@if $(call has,audit); then cargo audit --quiet; fi
+
+# Step 14, group 1: the line tools.
+.PHONY: lines
+verify: lines
+replay-speed: lines
+
+lines: build
+	node web/tests/lines.units.test.mjs
+	node web/tests/lines.test.mjs
