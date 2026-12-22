@@ -50,3 +50,13 @@ export function direction(from: Pixel, to: Pixel): [right: number, down: number]
   const angle = (Math.round(Math.atan2(to.y - from.y, to.x - from.x) / (Math.PI / 4)) * Math.PI) / 4;
   return [Math.round(Math.cos(angle)), Math.round(Math.sin(angle))];
 }
+
+/** Far along the ray from `from` through `through`: beyond the whole chart. */
+export function beyond(from: Pixel, through: Pixel, { width, height }: { width: number; height: number }): Pixel {
+  const [dx, dy] = [through.x - from.x, through.y - from.y];
+  const length = Math.hypot(dx, dy);
+  if (!length) return from;
+  // Nothing on the chart is farther from `from` than this.
+  const reach = (Math.hypot(from.x, from.y) + width + height) / length;
+  return { x: from.x + dx * reach, y: from.y + dy * reach };
+}

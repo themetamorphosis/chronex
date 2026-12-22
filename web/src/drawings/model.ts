@@ -120,6 +120,8 @@ export interface Market {
   decimals: number;
   /** Oldest first, never empty. */
   candles: Candle[];
+  /** Where a time is, counted in candles. */
+  placeOf: (time: number) => number;
   /** The start of the newest candle there is, which may not be loaded. */
   newest: number;
 }
@@ -146,6 +148,12 @@ export interface Tool {
   labels?: (points: readonly Point[], style: Style) => { price: number; color?: string }[];
   /** What is drawn, and where a click selects it. */
   lines?: (points: Pixel[], area: { width: number; height: number }) => [from: Pixel, to: Pixel][];
+  /** Times to show on the time axis. */
+  times?: (points: readonly Point[]) => number[];
+  /** Drawn solid whatever the line style, and a click selects there too. */
+  head?: (points: Pixel[]) => [from: Pixel, to: Pixel][];
+  /** Its notes show also while it isn't selected. */
+  always?: boolean;
   /** Behind the candles. A click inside selects it too. */
   boxes?: (points: Pixel[], style: Style) => Box[];
   shapes?: (points: Pixel[], drawing: Pick<Drawing, "points" | "style">, view: View) => Shapes;
