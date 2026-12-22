@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { byLength, GROUPS, label, length } from "../intervals";
+import { SESSIONS } from "../sessions";
 import { useDismiss } from "../toolbar/useDismiss";
 import { SPEEDS } from "./Clock";
 import type { Replay } from "./useReplay";
@@ -99,6 +100,17 @@ export function ReplayBar({ replay, tf }: { replay: Replay; tf: string }) {
             ]}
           />
           <i />
+          <Menu
+            title="Jump ahead"
+            shown={<Icon path="M5 20c1-8 11-13 17-6M22 7v7h-7" />}
+            items={[
+              ...SESSIONS.map((s): Item => [`Next ${s.name} session`, () => replay.nextSession(s.id)]),
+              ["Next day", () => replay.next("D")],
+              ["Next week", () => replay.next("W")],
+              ["To a date…", replay.askDate],
+              ["To a price…", replay.askPrice],
+            ]}
+          />
           <button className="tool" title="To the end of the data" onClick={replay.toEnd}>
             <Icon path="M6 7v14l7-7zM13 7v14l7-7zM22 7v14" />
           </button>

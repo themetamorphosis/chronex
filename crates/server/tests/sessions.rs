@@ -371,3 +371,53 @@ fn mistakes_are_explained() {
     let session = ok(server.get("/api/sessions/1"));
     assert_eq!(session["now"], START + 600);
 }
+
+#[test]
+fn jumps_to_a_session_and_to_a_price() {
+    let folder = Folder::real();
+    let server = Server::start(&folder);
+    let at = |text: &str| chrono::DateTime::parse_from_rfc3339(text).unwrap().timestamp() as u32;
+    let id = server.create("EUR_USD", at("2024-06-12T03:00:00Z"))["id"].as_i64().unwrap();
+    let go = |body: Value| server.post(&format!("/api/sessions/{id}/move"), &body);
+    let now = || ok(server.get(&format!("/api/sessions/{id}")))["now"].as_u64().unwrap() as u32;
+
+    let answer = ok(go(json!({ "session": "london", "tf": "1h" })));
+    assert_eq!(answer["now"], at("2024-06-12T07:00:00Z"));
+    assert_eq!(answer["candles"].as_array().unwrap().last().unwrap()[0], at("2024-06-12T06:00:00Z"));
+    assert_eq!(ok(go(json!({ "session": "new_york" })))["now"], at("2024-06-12T12:00:00Z"));
+    assert_eq!(ok(go(json!({ "session": "london", "at": "09:30" })))["now"], at("2024-06-13T08:30:00Z"));
+
+    // Never reached: it says so, and nothing moves.
+    let before = now();
+    let (status, body) = go(json!({ "price": 2.5, "limit": 7 }));
+    assert_eq!(status, 400);
+    assert_eq!(body["error"], "EUR/USD did not reach 2.50000 within 7 days. The clock has not moved.");
+    assert_eq!(now(), before);
+
+    let last = ok(server.get(&format!("/api/sessions/{id}/candles?tf=1m&limit=1")))["candles"][0][4].as_f64().unwrap();
+    let target = last + 0.0030;
+    let after = ok(go(json!({ "price": target, "limit": 30 })));
+    let candles = ok(server.get(&format!("/api/sessions/{id}/candles?tf=1m&limit=5000")));
+    let candles = candles["candles"].as_array().unwrap();
+    // The last minute reaches it and none before it does.
+    let (reached, earlier) = candles.split_last().unwrap();
+    assert!(reached[2].as_f64().unwrap() >= target - 1e-9);
+    assert!(
+        earlier.iter().filter(|c| c[0].as_u64().unwrap() as u32 >= before).all(|c| c[2].as_f64().unwrap() < target)
+    );
+    assert_eq!(after["now"].as_u64().unwrap(), reached[0].as_u64().unwrap() + 60);
+
+    for (body, word) in [
+        (json!({ "session": "paris" }), "paris"),
+        (json!({ "session": "asia", "at": "25:00" }), "25:00"),
+        (json!({ "step": "1m", "at": "08:00" }), "at"),
+        (json!({ "price": 1.1 }), "limit"),
+        (json!({ "price": 1.1, "limit": 0 }), "limit"),
+        (json!({ "price": "high", "limit": 1 }), "price"),
+        (json!({ "session": "asia", "price": 1.1, "limit": 1 }), "exactly one"),
+    ] {
+        let (status, reply) = go(body.clone());
+        assert_eq!(status, 400, "{body}");
+        assert!(reply["error"].as_str().unwrap().contains(word), "{body}: {reply}");
+    }
+}

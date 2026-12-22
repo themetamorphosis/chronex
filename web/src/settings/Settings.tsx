@@ -1,4 +1,5 @@
 import { THEMES, type Look, type ThemeName } from "../chart/look";
+import { isStart, SESSIONS, type Starts } from "../sessions";
 
 type Part<T> = { [K in keyof Look]: Look[K] extends T ? K : never }[keyof Look];
 
@@ -36,6 +37,10 @@ interface Props {
   theme: ThemeName;
   look: Look;
   changed: boolean;
+  starts: Starts;
+  labels: boolean;
+  onStarts: (starts: Starts) => void;
+  onLabels: (labels: boolean) => void;
   onTheme: (theme: ThemeName) => void;
   onChange: (part: Partial<Look>) => void;
   onReset: () => void;
@@ -43,7 +48,7 @@ interface Props {
 }
 
 /** Everything changes at once, so the chart shows what a color does. Each theme keeps its own changes. */
-export function Settings({ theme, look, changed, onTheme, onChange, onReset, onClose }: Props) {
+export function Settings({ theme, look, changed, starts, labels, onStarts, onLabels, onTheme, onChange, onReset, onClose }: Props) {
   return (
     <div className="settings" role="dialog" aria-label="Settings">
       <header>
@@ -96,6 +101,27 @@ export function Settings({ theme, look, changed, onTheme, onChange, onReset, onC
           Back to the colors of {THEMES[theme].title}
         </button>
       )}
+      <section>
+        <h3>Session starts, on each city's clock</h3>
+        {SESSIONS.map(({ id, name, city }) => (
+          <div key={id} className="row">
+            {name === city ? name : `${name} (${city})`}
+            <input
+              type="time"
+              aria-label={`${name} starts`}
+              value={starts[id]}
+              // A half-typed time is empty, and isn't saved.
+              onChange={(e) => isStart(e.target.value) && onStarts({ ...starts, [id]: e.target.value })}
+            />
+          </div>
+        ))}
+        <div className="row">
+          <label>
+            <input type="checkbox" checked={labels} onChange={(e) => onLabels(e.target.checked)} />
+            Session labels on the time axis
+          </label>
+        </div>
+      </section>
     </div>
   );
 }

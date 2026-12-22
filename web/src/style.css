@@ -618,6 +618,15 @@ button {
   font: inherit;
 }
 
+.go-to select {
+  height: 30px;
+  border: 1px solid var(--faint);
+  border-radius: 6px;
+  background: var(--bar);
+  color: inherit;
+  font: inherit;
+}
+
 .go-to .pick {
   margin-top: 14px;
   height: 30px;

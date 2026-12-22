@@ -302,12 +302,15 @@ export class History {
     this.events.onProblem(undefined);
   }
 
-  /** Moves the replay clock and shows what changed. Tells whether the clock moved. */
-  async move(clock: Clock, how: Move, room = 0) {
+  /**
+   * Moves the replay clock and shows what changed. Tells whether the clock moved. With `room`, a jump: the chart goes
+   * to the newest candle and leaves that many pixels beside it.
+   */
+  async move(clock: Clock, how: Move, room?: number) {
     try {
       let complete = true;
       const moved = await clock.turn(async () => {
-        const jump = "to" in how;
+        const jump = room !== undefined;
         const { now, candles } = await moveSession(clock.id, jump ? how : { ...how, tf: this.view!.tf });
         const before = clock.now;
         clock.set(now);
@@ -316,7 +319,9 @@ export class History {
       });
       if (this.wanted?.clock !== clock) return false;
       if (complete) this.events.onProblem(undefined);
-      else await this.open("to" in how ? { ...this.wanted, goto: { newest: room } } : this.wanted);
+      // A jump that went nowhere leaves the chart where it is.
+      else if (room === undefined) await this.open(this.wanted);
+      else if (moved) await this.open({ ...this.wanted, goto: { newest: room } });
       return moved;
     } catch (e) {
       if (this.wanted?.clock === clock) this.events.onProblem((e as Error).message);

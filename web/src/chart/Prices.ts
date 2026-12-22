@@ -10,8 +10,10 @@ import {
 import type { Candle } from "../api";
 import * as format from "../format";
 import { isDated } from "../intervals";
+import type { Starts } from "../sessions";
 import { endOf, shifted } from "../zones";
 import { CutLine } from "./CutLine";
+import { SessionLabels } from "./SessionLabels";
 import type { View } from "./History";
 import { LastPrice } from "./LastPrice";
 import { colors, THEMES, type Look, type ThemeName } from "./look";
@@ -22,6 +24,8 @@ export interface Appearance {
   theme: ThemeName;
   look: Look;
   zone: string;
+  /** When the sessions start, to label them on the time axis. Without it there are no labels. */
+  labels?: Starts;
 }
 
 /** From this many changed candles on, drawing all of them again is quicker. */
@@ -31,6 +35,10 @@ const MANY = 200;
 export class Prices {
   readonly cut = new CutLine(() => this.candles.length - 1);
   private readonly lastPrice = new LastPrice();
+  private readonly labels = new SessionLabels(
+    (i) => this.candles[i]?.[0],
+    () => this.view?.tf,
+  );
   private readonly middle = { updateAllViews: () => this.centerBaseline() };
   private series?: ISeriesApi<SeriesType>;
   private volume?: ISeriesApi<"Histogram">;
@@ -65,6 +73,7 @@ export class Prices {
     const { type, theme, look } = this.appearance;
     chart.applyOptions(colors(theme, look));
     this.cut.style(look.background);
+    this.labels.set(this.appearance.labels);
     lastPrice.style({
       text: THEMES[theme].axisText,
       background: look.background,
@@ -101,11 +110,13 @@ export class Prices {
       old.detachPrimitive(lastPrice);
       old.detachPrimitive(this.middle);
       old.detachPrimitive(this.cut);
+      old.detachPrimitive(this.labels);
       chart.removeSeries(old);
     }
     this.series.attachPrimitive(lastPrice);
     this.series.attachPrimitive(this.middle);
     this.series.attachPrimitive(this.cut);
+    this.series.attachPrimitive(this.labels);
   }
 
   /** Changes symbol or interval. */

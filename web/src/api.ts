@@ -75,7 +75,14 @@ export const getSessions = (signal?: AbortSignal) => get<Session[]>("/api/sessio
 export const createSession = (name: string, symbol: string, start: number) =>
   post<Session>("/api/sessions", { name, symbol, start });
 
-export type Move = { step: string } | { back: string } | { to: number };
+export type Move =
+  | { step: string }
+  | { back: string }
+  | { to: number }
+  /** To where the session next starts, `at` on its city's clock. */
+  | { session: string; at: string }
+  /** To where the price is next reached, looking no further than `limit` days. */
+  | { price: number; limit: number };
 
 /** Every candle from the first that changed on, or null when they have to be loaded again. */
 export const moveSession = (id: number, move: Move & { tf?: string }) =>

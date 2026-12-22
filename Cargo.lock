@@ -1027,6 +1027,7 @@ name = "tv-sim"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "chrono-tz",
  "fastrand",
  "serde_json",
  "tv-core",

@@ -8,8 +8,10 @@ import { FAVORITES } from "./intervals";
 import { recall, remember } from "./memory";
 import type { Range } from "./ranges";
 import { ReplayBar } from "./replay/ReplayBar";
+import { PriceJump } from "./replay/PriceJump";
 import { ReplayButton } from "./replay/ReplayButton";
 import { useReplay } from "./replay/useReplay";
+import { startsOf, type Starts } from "./sessions";
 import { Settings } from "./settings/Settings";
 import { ChartTypes } from "./toolbar/ChartTypes";
 import { GoTo } from "./toolbar/GoTo";
@@ -35,6 +37,8 @@ export function App() {
   const [zone, setZone] = useState(() => recall().zone ?? DEFAULT_ZONE);
   const [theme, setTheme] = useState<ThemeName>(() => recall().theme ?? "setup");
   const [changes, setChanges] = useState(() => recall().changes ?? {});
+  const [starts, setStarts] = useState(() => startsOf(recall().starts));
+  const [labels, setLabels] = useState(() => recall().labels ?? true);
   const [settings, setSettings] = useState(false);
   const [goingTo, setGoingTo] = useState(false);
   const [watching, setWatching] = useState(() => recall().watchlist ?? false);
@@ -42,9 +46,12 @@ export function App() {
   useDismiss(settingsBox, settings, () => setSettings(false));
   const chart = useRef<ChartHandle>(null);
   const look = useMemo(() => lookOf(theme, changes[theme]), [theme, changes]);
-  const appearance = useMemo(() => ({ type, zone, theme, look }), [type, zone, theme, look]);
+  const appearance = useMemo(
+    () => ({ type, zone, theme, look, labels: labels ? starts : undefined }),
+    [type, zone, theme, look, labels, starts],
+  );
   const [problem, setProblem] = useState<string>();
-  const replay = useReplay(view, setView, chart, zone);
+  const replay = useReplay(view, setView, chart, zone, starts);
 
   useEffect(() => {
     const request = new AbortController();
@@ -105,6 +112,14 @@ export function App() {
     remember({ theme });
     setTheme(theme);
   };
+  const changeStarts = (starts: Starts) => {
+    remember({ starts });
+    setStarts(starts);
+  };
+  const changeLabels = (labels: boolean) => {
+    remember({ labels });
+    setLabels(labels);
+  };
   const changeLook = (own: Partial<Look>) => {
     const next = { ...changes, [theme]: own };
     remember({ changes: next });
@@ -133,6 +148,10 @@ export function App() {
                     theme={theme}
                     look={look}
                     changed={Object.keys(changes[theme] ?? {}).length > 0}
+                    starts={starts}
+                    labels={labels}
+                    onStarts={changeStarts}
+                    onLabels={changeLabels}
                     onTheme={pickTheme}
                     onChange={(part) => changeLook({ ...changes[theme], ...part })}
                     onReset={() => changeLook({})}
@@ -165,7 +184,7 @@ export function App() {
       )}
       {view && <IntervalBox onPick={pickInterval} />}
       {view && goingTo && <GoTo view={view} last={replay.now === undefined ? view.symbol.last : replay.now - 60} zone={zone} onGo={goTo} onClose={() => setGoingTo(false)} />}
-      {view && replay.asking && (
+      {view && replay.asking === "start" && (
         <GoTo
           view={view}
           title="Start replay"
@@ -177,6 +196,21 @@ export function App() {
           onClose={replay.stopAsking}
         />
       )}
+      {view && replay.asking === "date" && replay.now !== undefined && (
+        <GoTo
+          view={view}
+          title="Jump to a date"
+          button="Jump"
+          timed
+          first={replay.now}
+          last={view.symbol.last}
+          from={replay.now}
+          zone={zone}
+          onGo={replay.jumpTo}
+          onClose={replay.stopAsking}
+        />
+      )}
+      {view && replay.asking === "price" && <PriceJump decimals={view.symbol.decimals} onJump={replay.jumpToPrice} onClose={replay.stopAsking} />}
       <footer className="bottom bar">
         {view && <Ranges onPick={pickRange} onGoTo={() => setGoingTo(true)} />}
         <Timezone zone={zone} replay={replay.now} onPick={pickZone} />

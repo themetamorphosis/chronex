@@ -6,6 +6,7 @@ import { START } from "../chart/look";
 import { crosshairTime, ticker } from "../format";
 import { length } from "../intervals";
 import { recall, remember } from "../memory";
+import type { SessionId, Starts } from "../sessions";
 import { shifted } from "../zones";
 import { Clock } from "./Clock";
 
@@ -22,11 +23,13 @@ export function useReplay(
   setView: (change: (old?: View) => View | undefined) => void,
   chart: RefObject<ChartHandle | null>,
   zone: string,
+  starts: Starts,
 ) {
   const [now, setNow] = useState<number>();
   const [choosing, setChoosing] = useState(false);
   const [selecting, setSelecting] = useState(false);
-  const [asking, setAsking] = useState(false);
+  /** The open question: where to start, or where to jump to. */
+  const [asking, setAsking] = useState<"start" | "date" | "price">();
   const [offer, setOffer] = useState<Session>();
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(() => recall().speed ?? 1);
@@ -56,7 +59,7 @@ export function useReplay(
     setPlaying(false);
     setSelecting(false);
     setChoosing(false);
-    setAsking(false);
+    setAsking(undefined);
     if (!clock) return;
     remember({ replay: undefined });
     setView((old) => old && { ...old, clock: undefined, goto: undefined });
@@ -77,7 +80,7 @@ export function useReplay(
   const begin = async ({ time, room }: Start) => {
     setPlaying(false);
     setSelecting(false);
-    setAsking(false);
+    setAsking(undefined);
     if (!view) return;
     if (clock) return void chart.current?.move(clock, { to: time }, room);
     try {
@@ -104,6 +107,18 @@ export function useReplay(
   const toEnd = () => view && begin({ time: view.symbol.last + 60, room: ROOM });
 
   const go = (how: Move) => (clock && chart.current ? chart.current.move(clock, how) : Promise.resolve(false));
+  /** Forward only, and the chart goes there. */
+  const jump = (how: Move) => {
+    setPlaying(false);
+    setSelecting(false);
+    setAsking(undefined);
+    if (clock) void chart.current?.move(clock, how, ROOM);
+  };
+  const ask = (what: "start" | "date" | "price") => {
+    setPlaying(false);
+    setSelecting(false);
+    setAsking(what);
+  };
   const size = step ?? view?.tf ?? "1m";
   const forward = () => go({ step: size });
   const back = () => {
@@ -158,15 +173,23 @@ export function useReplay(
     },
     /** Escape. Without a session there is nothing left to show. */
     stopSelecting: () => (clock ? setSelecting(false) : close()),
-    ask: () => {
-      setPlaying(false);
-      setSelecting(false);
-      setAsking(true);
-    },
+    ask: () => ask("start"),
     stopAsking: () => {
-      setAsking(false);
+      setAsking(undefined);
       if (!clock) setSelecting(true);
     },
+    askDate: () => ask("date"),
+    askPrice: () => ask("price"),
+    nextSession: (session: SessionId) => jump({ session, at: starts[session] }),
+    /** To the end of this day or week, or of the next one when standing at an end. */
+    next: (step: "D" | "W") => jump({ step }),
+    jumpTo: (time: number) => {
+      if (!clock) return;
+      if (time > clock.now) return jump({ to: time });
+      setAsking(undefined);
+      chart.current?.tell("Jumps only go forward. Choose a later time.");
+    },
+    jumpToPrice: (price: number, limit: number) => jump({ price, limit }),
     beginAt: (time: number) => void begin({ time, room: ROOM }),
     first,
     random,

@@ -13,6 +13,7 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
+use chrono::NaiveTime;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Map, Value, json};
 use tv_core::{Minute, Symbol, Timeframe};
@@ -30,6 +31,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     commission REAL NOT NULL,
     slippage REAL NOT NULL
 ) STRICT;";
+
+/// The furthest a jump to a price looks, ten years.
+const MOST_DAYS: u64 = 3660;
 
 pub struct Sessions {
     prices: Prices,
@@ -181,12 +185,24 @@ impl Sessions {
         }))
     }
 
-    /// `{step: "5m"}`, `{back: "5m"}` or `{to: time}`. With `tf`, the chart's timeframe, the answer has the
-    /// changed candles for that chart; without it they are for the step size. After `to` without `tf`, or when
-    /// more than 5000 changed, `candles` is null and the browser loads them again.
+    /// `{step: "5m"}`, `{back: "5m"}`, `{to: time}`, `{session: "london"}` (with `at: "08:00"` for an own start
+    /// time) or `{price, limit}` with the limit in days. With `tf`, the chart's timeframe, the answer has the
+    /// changed candles for that chart; without it they are for the step size. After `to`, `session` or `price`
+    /// without `tf`, or when more than 5000 changed, `candles` is null and the browser loads them again.
     fn go(&self, id: &str, body: Result<Json<Value>, JsonRejection>) -> Result<Value, Problem> {
         let body = object(body)?;
-        api::known_only(body.keys(), &["step", "back", "to", "tf"])?;
+        api::known_only(body.keys(), &["step", "back", "to", "session", "at", "price", "limit", "tf"])?;
+        let ways = ["step", "back", "to", "session", "price"].into_iter().filter(|way| body.contains_key(*way));
+        if ways.count() != 1 {
+            let text = "Give exactly one of \"step\", \"back\", \"to\", \"session\" or \"price\".";
+            return Err(text.to_string().into());
+        }
+        if body.contains_key("at") && !body.contains_key("session") {
+            return Err("\"at\" only goes with \"session\".".to_string().into());
+        }
+        if body.contains_key("limit") != body.contains_key("price") {
+            return Err("Give \"price\" and \"limit\" together.".to_string().into());
+        }
         let (step, back, to) = (timeframe(&body, "step")?, timeframe(&body, "back")?, time(&body, "to")?);
         let tf = timeframe(&body, "tf")?.or(step).or(back);
 
@@ -194,11 +210,16 @@ impl Sessions {
         let db = self.db();
         let session = find(&db, id)?;
         let (symbol, minutes) = self.prices(&session.symbol)?;
-        let now = match (step, back, to) {
-            (Some(step), None, None) => tv_sim::step_forward(minutes, session.now, step),
-            (None, Some(step), None) => tv_sim::step_back(minutes, session.now, step),
-            (None, None, Some(time)) => self.reach(symbol, minutes, time)?,
-            _ => return Err("Give exactly one of \"step\", \"back\" or \"to\".".to_string().into()),
+        let now = if let Some(step) = step {
+            tv_sim::step_forward(minutes, session.now, step)
+        } else if let Some(back) = back {
+            tv_sim::step_back(minutes, session.now, back)
+        } else if let Some(time) = to {
+            self.reach(symbol, minutes, time)?
+        } else if body.contains_key("session") {
+            next_session(&body, symbol, minutes, session.now)?
+        } else {
+            reach_price(&body, symbol, minutes, session.now)?
         };
         db.execute("UPDATE sessions SET now = ?1 WHERE id = ?2", params![now, session.id])?;
         let changed = tf.and_then(|tf| tv_sim::changed(minutes, session.now, now, tf, MOST));
@@ -273,6 +294,34 @@ fn amount(body: &Map<String, Value>, name: &str, default: f64) -> Result<f64, St
     let Some(value) = body.get(name) else { return Ok(default) };
     let number = value.as_f64().filter(|n| *n >= 0.0);
     number.ok_or_else(|| format!("\"{name}\" must be a number, 0 or more, not {value}."))
+}
+
+fn next_session(body: &Map<String, Value>, symbol: &Symbol, minutes: &[Minute], now: u32) -> Result<u32, String> {
+    let which: tv_sim::Session = needed_text(body, "session")?.parse()?;
+    let at = if body.contains_key("at") {
+        let text = needed_text(body, "at")?;
+        NaiveTime::parse_from_str(text, "%H:%M")
+            .map_err(|_| format!("\"at\" must be a time like 08:00, not \"{text}\"."))?
+    } else {
+        which.usual_start()
+    };
+    tv_sim::next_session(minutes, now, which, at)
+        .ok_or_else(|| format!("The {} prices end before that session starts again.", symbol.name))
+}
+
+/// The error must not tell anything about later prices: only what was asked.
+fn reach_price(body: &Map<String, Value>, symbol: &Symbol, minutes: &[Minute], now: u32) -> Result<u32, String> {
+    let price = amount(body, "price", 0.0)?;
+    let days = &body["limit"];
+    let days = days.as_u64().filter(|d| (1..=MOST_DAYS).contains(d));
+    let days = days.ok_or_else(|| format!("\"limit\" must be a number of days from 1 to {MOST_DAYS}."))?;
+    let points = (price * 2.0 * 10f64.powi(symbol.decimals as i32)).round() as i64;
+    let until = now.saturating_add(days as u32 * 86400);
+    tv_sim::reach_price(minutes, now, points, until).ok_or_else(|| {
+        let span = if days == 1 { "1 day".to_string() } else { format!("{days} days") };
+        let price = format!("{price:.*}", symbol.decimals as usize);
+        format!("{} did not reach {price} within {span}. The clock has not moved.", symbol.name)
+    })
 }
 
 fn date(time: u32) -> String {

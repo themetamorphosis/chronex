@@ -9,9 +9,13 @@ interface Props {
   title?: string;
   /** Asks for a time on every interval. */
   timed?: boolean;
+  /** What the button says. */
+  button?: string;
   /** The last moment to choose from, and the date to begin with. */
   last: number;
   from?: number;
+  /** The first moment, when it isn't the start of the prices. */
+  first?: number;
   zone: string;
   onGo: (time: number) => void;
   onClose: () => void;
@@ -21,8 +25,7 @@ interface Props {
 const dateOf = (time: number) => new Date(time * 1000).toISOString().slice(0, 10);
 
 /** Asks for a date, and for intervals shorter than a day a time in the chosen timezone. */
-export function GoTo({ view, title = "Go to date", timed, last, from = last, zone, onGo, onClose }: Props) {
-  const { first } = view.symbol;
+export function GoTo({ view, title = "Go to date", timed, button, last, from = last, zone, first = view.symbol.first, onGo, onClose }: Props) {
   const dated = !timed && isDated(view.tf);
   const [date, setDate] = useState(() => dateOf(shifted(from, zone)));
   const [clock, setClock] = useState("00:00");
@@ -58,7 +61,7 @@ export function GoTo({ view, title = "Go to date", timed, last, from = last, zon
         />{" "}
         {!dated && <input type="time" aria-label="Time" value={clock} onChange={(e) => setClock(e.target.value)} />}
       </p>
-      <button className="pick">{timed ? "Start" : "Go to"}</button>
+      <button className="pick">{button ?? (timed ? "Start" : "Go to")}</button>
     </form>
   );
 }

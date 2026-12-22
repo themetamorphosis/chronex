@@ -2,6 +2,7 @@ import { isTheme, THEMES, type Look, type ThemeName } from "./chart/look";
 import { isChartType, type ChartType } from "./chart/types";
 import { byLength, parse } from "./intervals";
 import { SPEEDS } from "./replay/Clock";
+import { startsOf, type Starts } from "./sessions";
 import { isZone } from "./zones";
 
 /** Which part of the history is on screen. */
@@ -46,6 +47,10 @@ export interface Memory {
   speed?: number;
   /** Without it, steps are as long as the chart's candles. */
   step?: string;
+  /** When the sessions start, each on its city's clock. */
+  starts?: Starts;
+  /** Whether the time axis labels those starts. */
+  labels?: boolean;
 }
 
 const KEY = "chronex";
@@ -76,7 +81,7 @@ export function recall(): Memory {
   } catch {
     return {};
   }
-  const { symbol, tf, favorites, place, prices, type, theme, changes, zone, axis, watchlist, replay, speed, step } = saved;
+  const { symbol, tf, favorites, place, prices, type, theme, changes, zone, axis, watchlist, replay, speed, step, starts, labels } = saved;
   const isInterval = (text: unknown) => typeof text === "string" && parse(text) === text;
   const goodPlace =
     place && (place.time === null || Number.isFinite(place.time)) && Number.isFinite(place.offset) && place.spacing > 0;
@@ -97,6 +102,8 @@ export function recall(): Memory {
     replay: Number.isInteger(replay) ? replay : undefined,
     speed: SPEEDS.includes(speed!) ? speed : undefined,
     step: isInterval(step) ? step : undefined,
+    starts: startsOf(starts ?? {}),
+    labels: labels !== false,
   };
 }
 
