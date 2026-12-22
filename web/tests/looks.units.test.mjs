@@ -84,3 +84,13 @@ test("damaged settings are left out", () => {
   };
   for (const [part, value] of Object.entries(good)) assert.deepEqual(read(good)[part], value, part);
 });
+
+test("settings saved under the app's earlier name are still read", () => {
+  const read = (saved) => {
+    globalThis.localStorage = { getItem: (key) => saved[key] ?? null };
+    return recall().theme;
+  };
+  const dark = JSON.stringify({ theme: "dark" });
+  assert.equal(read({ "tv-home": dark }), "dark");
+  assert.equal(read({ "tv-home": dark, chronex: JSON.stringify({ theme: "light" }) }), "light");
+});

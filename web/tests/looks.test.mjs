@@ -180,7 +180,7 @@ test("full screen and back", async () => {
 });
 
 test("save image downloads the chart with its legend", async () => {
-  const folder = mkdtempSync(join(tmpdir(), "tv-home-image-"));
+  const folder = mkdtempSync(join(tmpdir(), "chronex-image-"));
   try {
     await page.downloadTo(folder);
     await open();

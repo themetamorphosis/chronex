@@ -48,8 +48,8 @@ async function stop(program) {
 export async function start() {
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
-  const profile = mkdtempSync(join(tmpdir(), "tv-home-test-"));
-  const server = spawn("target/release/tv-home", ["serve", "--port", port], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
+  const profile = mkdtempSync(join(tmpdir(), "chronex-test-"));
+  const server = spawn("target/release/chronex", ["serve", "--port", port], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
   const browser = spawn(
     findBrowser(),
     ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "about:blank"],
@@ -135,7 +135,7 @@ async function connect(address) {
     async fresh(url, memory) {
       await send("Page.navigate", { url: `${url}/api/symbols` }); // Same storage, but nothing that writes to it.
       await until("the empty page", () => run(`location.pathname === "/api/symbols" && document.readyState === "complete"`));
-      await run(`localStorage.clear(); ${memory ? `localStorage.setItem("tv-home", ${JSON.stringify(JSON.stringify(memory))})` : ""}`);
+      await run(`localStorage.clear(); ${memory ? `localStorage.setItem("chronex", ${JSON.stringify(JSON.stringify(memory))})` : ""}`);
       await send("Page.navigate", { url });
       await until("the page", () => run(`location.pathname === "/"`));
     },

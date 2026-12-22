@@ -81,7 +81,7 @@ The star button at the bottom of the left bar shows or hides it.
 | Chart | `lightweight-charts` 5.4, by TradingView, Apache-2.0 | Draws candles and axes the same way. Keep its small logo, the license asks for attribution |
 
 ```
-tv-home/
+chronex/
   crates/core/      candles: reading files, building timeframes. No network, no web.
   crates/sim/       replay clock, orders, fills, statistics. Pure functions, no files, no web.
   crates/server/    web server, SQLite, history download

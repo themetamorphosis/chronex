@@ -151,7 +151,7 @@ impl Folder {
     }
 
     fn start(&self, url: &str) -> Child {
-        Command::new(env!("CARGO_BIN_EXE_tv-home"))
+        Command::new(env!("CARGO_BIN_EXE_chronex"))
             .args(["download", "EUR_USD", "--until", LAST_DATE, "--retry-wait", "0.01", "--source", url, "--data"])
             .arg(&self.0)
             .stdout(Stdio::piped())

@@ -6,8 +6,8 @@ use std::{collections::HashMap, fs::File, path::Path, process::ExitCode};
 use tv_core::{Minute, SYMBOLS, Symbol};
 
 const USAGE: &str = "Usage:
-  tv-home serve [--port 8080] [--data data] [--web web/dist]
-  tv-home download [EUR_USD|XAU_USD] [--data data] [--until 2026-12-21] [--source URL] [--retry-wait 1]
+  chronex serve [--port 8080] [--data data] [--web web/dist]
+  chronex download [EUR_USD|XAU_USD] [--data data] [--until 2026-12-21] [--source URL] [--retry-wait 1]
 
 serve      starts the app on this computer only
 download   fills missing days up to yesterday; run it again to continue after a stop";

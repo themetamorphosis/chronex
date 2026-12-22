@@ -54,7 +54,7 @@ test("prices chosen by hand survive a reload and a change of type, until Auto", 
     assert.equal(await page.chart(), chosen, `${mode}: same prices after changing type`);
     if (mode === "logarithmic") {
       // The chart library rounds these to the last decimal, so the picture may differ by a pixel.
-      const range = () => page.run(`JSON.parse(localStorage.getItem("tv-home")).prices`);
+      const range = () => page.run(`JSON.parse(localStorage.getItem("chronex")).prices`);
       await until("the prices to be saved", range);
       const before = await range();
       await page.reload();

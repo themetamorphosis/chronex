@@ -11,7 +11,7 @@ const { label } = await source("intervals.ts");
 const DAY = 86400;
 const at = (text) => Date.parse(text) / 1000;
 const ask = async (query) => (await fetch(`${app.url}/api/candles?${query}`)).json();
-const memory = () => page.run(`JSON.parse(localStorage.getItem("tv-home"))`);
+const memory = () => page.run(`JSON.parse(localStorage.getItem("chronex"))`);
 const ohlc = ([, o, h, l, c], decimals = 5) => {
   const [O, H, L, C] = [o, h, l, c].map((p) => price(p, decimals));
   return `O${O} H${H} L${L} C${C}`;

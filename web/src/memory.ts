@@ -42,7 +42,9 @@ export interface Memory {
   watchlist?: boolean;
 }
 
-const KEY = "tv-home";
+const KEY = "chronex";
+/** The app's earlier name. What was saved under it still counts until something new is saved. */
+const OLD_KEY = "tv-home";
 
 /** Only what Settings itself could have made. */
 function goodChanges(saved: unknown): Changes {
@@ -64,7 +66,7 @@ function goodChanges(saved: unknown): Changes {
 export function recall(): Memory {
   let saved: Memory;
   try {
-    saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {};
+    saved = JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD_KEY) ?? "{}") ?? {};
   } catch {
     return {};
   }
