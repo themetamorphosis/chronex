@@ -7,8 +7,12 @@ export const FONT = '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, 
 
 const crosshairLine = { color: "#9c9c9c", width: 1, style: LineStyle.LargeDashed, labelBackgroundColor: "#000000" } as const;
 
+/** Where the chart starts the first time: the newest candle, with room for the symbol name beside the last price. */
+export const START = { time: null, offset: 20, spacing: 3.83 };
+
 export const CHART: DeepPartial<ChartOptions> = {
   autoSize: true,
+  localization: { locale: "en-US" },
   layout: {
     background: { type: ColorType.Solid, color: BACKGROUND },
     textColor: AXIS_TEXT,
@@ -23,8 +27,9 @@ export const CHART: DeepPartial<ChartOptions> = {
     timeVisible: true,
     minimumHeight: 28,
     allowBoldLabels: false,
-    barSpacing: 3.83,
-    rightOffset: 20, // leaves room for the symbol name beside the last price
+    barSpacing: START.spacing,
+    rightOffset: START.offset,
+    shiftVisibleRangeOnNewBar: false,
     rightBarStaysOnScroll: true,
   },
 };

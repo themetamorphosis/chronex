@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { SymbolInfo } from "../api";
 import * as format from "../format";
+import { useDismiss } from "./useDismiss";
 
 interface Props {
   symbols: SymbolInfo[];
@@ -12,17 +13,7 @@ export function SymbolButton({ symbols, current, onPick }: Props) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const outside = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
-    const escape = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", outside, true);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [open]);
+  useDismiss(box, open, () => setOpen(false));
 
   return (
     <div ref={box} className="symbol">

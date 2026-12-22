@@ -1,74 +1,55 @@
-import { CandlestickSeries, createChart, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
+import { CandlestickSeries, createChart } from "lightweight-charts";
 import { useEffect, useRef, useState } from "react";
-import { getCandles, type Candle, type SymbolInfo } from "../api";
-import * as format from "../format";
+import { recall, remember } from "../memory";
+import { History, type Pointed, type View } from "./History";
 import { LastPrice } from "./LastPrice";
 import { Legend } from "./Legend";
-import { CANDLES, CHART } from "./theme";
+import { CANDLES, CHART, START } from "./theme";
 
-interface Parts {
-  chart: IChartApi;
-  series: ISeriesApi<"Candlestick">;
-  lastPrice: LastPrice;
-}
+const SAVE_AFTER_MS = 300;
 
-/** What is on screen now. It changes only once the new candles have arrived. */
-interface Shown {
-  symbol: SymbolInfo;
-  candles: Candle[];
-}
-
-export function Chart({ symbol, tf }: { symbol: SymbolInfo; tf: string }) {
+export function Chart({ view }: { view: View }) {
   const box = useRef<HTMLDivElement>(null);
-  const parts = useRef<Parts>(null);
-  const [shown, setShown] = useState<Shown>();
-  const [pointed, setPointed] = useState<number>();
+  const history = useRef<History>(null);
+  const [pointed, setPointed] = useState<Pointed>();
   const [problem, setProblem] = useState<string>();
 
   useEffect(() => {
-    const chart = createChart(box.current!, {
-      ...CHART,
-      localization: { locale: "en-US", timeFormatter: (time: UTCTimestamp) => format.crosshairTime(time) },
-    });
+    const chart = createChart(box.current!, CHART);
     const series = chart.addSeries(CandlestickSeries, CANDLES);
     const lastPrice = new LastPrice();
     series.attachPrimitive(lastPrice);
-    chart.subscribeCrosshairMove((at) => setPointed(at.point && at.logical !== undefined ? at.logical : undefined));
-    parts.current = { chart, series, lastPrice };
+
+    let timer: number | undefined;
+    const save = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      remember({ place: shown.whereAmI() });
+    };
+    const saveSoon = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(save, SAVE_AFTER_MS);
+    };
+    const saveNow = () => timer !== undefined && save();
+    const events = { onPoint: setPointed, onMove: saveSoon, onProblem: setProblem };
+    const shown = new History(chart, series, lastPrice, box.current!, events, recall().place ?? START);
+    history.current = shown;
+    window.addEventListener("pagehide", saveNow);
     return () => {
-      parts.current = null;
+      window.removeEventListener("pagehide", saveNow);
+      saveNow();
+      history.current = null;
+      shown.dispose();
       chart.remove();
     };
   }, []);
 
-  useEffect(() => {
-    const request = new AbortController();
-    getCandles(symbol.symbol, tf, request.signal)
-      .then((candles) => {
-        if (request.signal.aborted || !parts.current) return;
-        const { chart, series, lastPrice } = parts.current;
-        const text = (value: number) => format.price(value, symbol.decimals);
-        series.applyOptions({ priceFormat: { type: "custom", minMove: 10 ** -symbol.decimals, formatter: text } });
-        series.setData(
-          candles.map(([time, open, high, low, close]) => ({ time: format.shifted(time) as UTCTimestamp, open, high, low, close })),
-        );
-        const last = candles.at(-1);
-        if (last) lastPrice.set(format.ticker(symbol.symbol), last[4], text(last[4]));
-        chart.priceScale("right").setAutoScale(true);
-        chart.timeScale().resetTimeScale();
-        setShown({ symbol, candles });
-        setProblem(undefined);
-      })
-      .catch((e: Error) => {
-        if (!request.signal.aborted) setProblem(e.message);
-      });
-    return () => request.abort();
-  }, [symbol, tf]);
+  useEffect(() => void history.current?.open(view), [view]);
 
   return (
     <main className="chart">
       <div ref={box} className="canvas" />
-      {shown && <Legend {...shown} tf={tf} index={pointed} />}
+      {pointed && <Legend {...pointed} />}
       {problem && <p className="problem">{problem}</p>}
     </main>
   );

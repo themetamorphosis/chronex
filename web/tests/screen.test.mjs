@@ -19,7 +19,7 @@ after(() => app?.close());
 
 beforeEach(async () => {
   page.errors.length = 0;
-  await page.open(app.url);
+  await page.fresh(app.url);
   await until("the EUR/USD candles", async () => (await page.text(".legend")) ?.startsWith(NAMES.EUR_USD));
 });
 

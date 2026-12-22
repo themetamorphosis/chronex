@@ -1,4 +1,4 @@
-// Runs the real server and a real browser without a window, for screen.test.mjs.
+// Runs the real server and a real browser without a window, for the tests.
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -101,7 +101,9 @@ async function connect(address) {
     }
     if (method === "Runtime.exceptionThrown") errors.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
     if (method === "Runtime.consoleAPICalled" && params.type === "error") errors.push(JSON.stringify(params.args));
-    if (method === "Log.entryAdded" && params.entry.level === "error") errors.push(params.entry.text);
+    // The app never asks for this file. Only the page without an icon in fresh() does.
+    const ownIcon = params?.entry?.url?.endsWith("/favicon.ico");
+    if (method === "Log.entryAdded" && params.entry.level === "error" && !ownIcon) errors.push(params.entry.text);
   };
   const send = (method, params = {}) =>
     new Promise((done, failed) => {
@@ -128,6 +130,30 @@ async function connect(address) {
     run,
     quit: () => void send("Browser.close").catch(() => {}),
     open: (url) => send("Page.navigate", { url }),
+    /** Opens the page as a new browser would, or with this in its memory. */
+    async fresh(url, memory) {
+      await send("Page.navigate", { url: `${url}/api/symbols` }); // Same storage, but nothing that writes to it.
+      await until("the empty page", () => run(`location.pathname === "/api/symbols" && document.readyState === "complete"`));
+      await run(`localStorage.clear(); ${memory ? `localStorage.setItem("tv-home", ${JSON.stringify(JSON.stringify(memory))})` : ""}`);
+      await send("Page.navigate", { url });
+      await until("the page", () => run(`location.pathname === "/"`));
+    },
+    async reload() {
+      await run("window.old = true");
+      await send("Page.reload");
+      await until("the reloaded page", () => run(`window.old === undefined && document.readyState === "complete"`).catch(() => false));
+    },
+    async key(key) {
+      const code = { Enter: 13, Escape: 27 }[key];
+      const text = code === 27 ? undefined : code ? "\r" : key;
+      await send("Input.dispatchKeyEvent", { type: "keyDown", key, text, windowsVirtualKeyCode: code });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key, windowsVirtualKeyCode: code });
+      await settle();
+    },
+    async type(text) {
+      for (const key of text) await send("Input.dispatchKeyEvent", { type: "keyDown", key, text: key });
+      await settle();
+    },
     text: (selector) => run(`document.querySelector(${JSON.stringify(selector)})?.innerText.replace(/\\s+/g, " ")`),
     async move(x, y) {
       await mouse("mouseMoved", x, y);
@@ -139,12 +165,12 @@ async function connect(address) {
       await mouse("mouseReleased", x, y, { button: "left", clickCount: 1 });
       await settle();
     },
-    async drag(from, to, y) {
+    async drag(from, to, y, step = 3) {
       await mouse("mouseMoved", from, y);
       await mouse("mousePressed", from, y, { button: "left", buttons: 1, clickCount: 1 });
       // Small steps, like a hand: the chart starts moving only after the first few pixels.
       for (let x = from; x !== to; ) {
-        x += Math.sign(to - x) * Math.min(3, Math.abs(to - x));
+        x += Math.sign(to - x) * Math.min(Math.abs(x - from) < 9 ? 3 : step, Math.abs(to - x));
         await mouse("mouseMoved", x, y, { button: "left", buttons: 1 });
       }
       await settle();

@@ -1,22 +1,12 @@
-import type { Candle, SymbolInfo } from "../api";
 import * as format from "../format";
+import { label } from "../intervals";
+import type { Pointed } from "./History";
 
-interface Props {
-  symbol: SymbolInfo;
-  tf: string;
-  candles: Candle[];
-  /** The candle under the crosshair. Without one, or beside the candles, the newest is shown. */
-  index?: number;
-}
-
-export function Legend({ symbol, tf, candles, index }: Props) {
-  const at = index !== undefined && candles[index] ? index : candles.length - 1;
-  const candle = candles[at];
-  const previous = candles[at - 1];
+export function Legend({ symbol, tf, candle, previous }: Pointed) {
   return (
     <div className="legend">
       <span className="title">
-        {format.longName(symbol.symbol)} · {tf}
+        {format.longName(symbol.symbol)} · {label(tf)}
       </span>
       {candle && (
         <span className="values">

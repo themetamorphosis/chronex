@@ -23,15 +23,26 @@ export const change = (close: number, previous: number, decimals: number) =>
 /** The chart library treats every time as UTC, so times are shifted just before drawing. */
 export const shifted = (time: number) => time + OFFSET_HOURS * 3600;
 
+/**
+ * Midnight of the date a daily or longer candle is named after, whatever the timezone. It starts at 17:00 New York
+ * the evening before, which is 21:00 or 22:00 UTC.
+ */
+export const tradingDay = (start: number) => Math.floor((start + 12 * 3600) / 86400) * 86400;
+
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const two = (n: number) => String(n).padStart(2, "0");
 
+/** Thu 31 Dec '26 */
+export function crosshairDate(time: number) {
+  const d = new Date(time * 1000);
+  return `${DAYS[d.getUTCDay()]} ${two(d.getUTCDate())} ${MONTHS[d.getUTCMonth()]} '${two(d.getUTCFullYear() % 100)}`;
+}
+
 /** Thu 31 Dec '26   00:00, from an already shifted time. */
 export function crosshairTime(time: number) {
   const d = new Date(time * 1000);
-  const date = `${DAYS[d.getUTCDay()]} ${two(d.getUTCDate())} ${MONTHS[d.getUTCMonth()]} '${two(d.getUTCFullYear() % 100)}`;
-  return `${date}   ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
+  return `${crosshairDate(time)}   ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
 }
 
 /** 15:18:31 UTC+6 */

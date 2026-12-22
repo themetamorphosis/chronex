@@ -19,5 +19,21 @@ async function get<T>(path: string, signal: AbortSignal): Promise<T> {
 
 export const getSymbols = (signal: AbortSignal) => get<SymbolInfo[]>("/api/symbols", signal);
 
-export const getCandles = (symbol: string, tf: string, signal: AbortSignal) =>
-  get<{ candles: Candle[] }>(`/api/candles?symbol=${symbol}&tf=${tf}&limit=5000`, signal).then((r) => r.candles);
+export interface CandlePage {
+  /** Oldest first. */
+  candles: Candle[];
+  more_before: boolean;
+  more_after: boolean;
+}
+
+/** Candles that start before `before` and after the candle at `after`. Without either, the newest. */
+export const getCandles = (
+  symbol: string,
+  tf: string,
+  range: { before?: number; after?: number; limit: number },
+  signal: AbortSignal,
+) => {
+  const query = new URLSearchParams({ symbol, tf });
+  for (const [name, value] of Object.entries(range)) query.set(name, String(value));
+  return get<CandlePage>(`/api/candles?${query}`, signal);
+};
