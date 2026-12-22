@@ -1,19 +1,39 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getSymbols, type SymbolInfo } from "./api";
-import { Chart } from "./chart/Chart";
+import { Chart, type ChartHandle } from "./chart/Chart";
 import type { View } from "./chart/History";
+import { lookOf, type Look, type ThemeName } from "./chart/look";
+import type { ChartType } from "./chart/types";
 import { FAVORITES } from "./intervals";
 import { recall, remember } from "./memory";
-import { Clock } from "./toolbar/Clock";
+import { Settings } from "./settings/Settings";
+import { ChartTypes } from "./toolbar/ChartTypes";
 import { IntervalBox } from "./toolbar/IntervalBox";
 import { Intervals } from "./toolbar/Intervals";
 import { SymbolButton } from "./toolbar/SymbolButton";
+import { Timezone } from "./toolbar/Timezone";
+import { useDismiss } from "./toolbar/useDismiss";
+import { useKeys } from "./toolbar/useKeys";
+import { DEFAULT_ZONE } from "./zones";
+
+const toggleFullScreen = () =>
+  void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
 
 export function App() {
   const [symbols, setSymbols] = useState<SymbolInfo[]>([]);
   // A new object for every choice, so choosing the same one again tries again after a problem.
   const [view, setView] = useState<View>();
   const [favorites, setFavorites] = useState(() => recall().favorites ?? FAVORITES);
+  const [type, setType] = useState<ChartType>(() => recall().type ?? "candles");
+  const [zone, setZone] = useState(() => recall().zone ?? DEFAULT_ZONE);
+  const [theme, setTheme] = useState<ThemeName>(() => recall().theme ?? "setup");
+  const [changes, setChanges] = useState(() => recall().changes ?? {});
+  const [settings, setSettings] = useState(false);
+  const settingsBox = useRef<HTMLDivElement>(null);
+  useDismiss(settingsBox, settings, () => setSettings(false));
+  const chart = useRef<ChartHandle>(null);
+  const look = useMemo(() => lookOf(theme, changes[theme]), [theme, changes]);
+  const appearance = useMemo(() => ({ type, zone, theme, look }), [type, zone, theme, look]);
   const [problem, setProblem] = useState<string>();
 
   useEffect(() => {
@@ -30,6 +50,9 @@ export function App() {
     return () => request.abort();
   }, []);
 
+  useLayoutEffect(() => void (document.documentElement.dataset.theme = theme), [theme]);
+  useKeys({ "Shift+F": toggleFullScreen });
+
   const pickSymbol = (symbol: SymbolInfo) => {
     remember({ symbol: symbol.symbol });
     setView((old) => old && { ...old, symbol });
@@ -42,6 +65,23 @@ export function App() {
     remember({ favorites: list });
     setFavorites(list);
   };
+  const pickType = (type: ChartType) => {
+    remember({ type });
+    setType(type);
+  };
+  const pickZone = (zone: string) => {
+    remember({ zone });
+    setZone(zone);
+  };
+  const pickTheme = (theme: ThemeName) => {
+    remember({ theme });
+    setTheme(theme);
+  };
+  const changeLook = (own: Partial<Look>) => {
+    const next = { ...changes, [theme]: own };
+    remember({ changes: next });
+    setChanges(next);
+  };
 
   return (
     <div className="screen">
@@ -50,14 +90,47 @@ export function App() {
           <>
             <SymbolButton symbols={symbols} current={view.symbol} onPick={pickSymbol} />
             <Intervals current={view.tf} favorites={favorites} onPick={pickInterval} onFavorites={changeFavorites} />
+            <ChartTypes current={type} onPick={pickType} />
+            <div className="far-right">
+              <div ref={settingsBox}>
+                <button className="tool" title="Settings" aria-haspopup="dialog" aria-expanded={settings} onClick={() => setSettings(!settings)}>
+                  <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.2">
+                    <path d="M9 5.5h10l5 8.5-5 8.5H9L4 14z" />
+                    <circle cx="14" cy="14" r="3.5" />
+                  </svg>
+                </button>
+                {settings && (
+                  <Settings
+                    theme={theme}
+                    look={look}
+                    changed={Object.keys(changes[theme] ?? {}).length > 0}
+                    onTheme={pickTheme}
+                    onChange={(part) => changeLook({ ...changes[theme], ...part })}
+                    onReset={() => changeLook({})}
+                    onClose={() => setSettings(false)}
+                  />
+                )}
+              </div>
+              <button className="tool" title="Full screen (Shift+F)" onClick={toggleFullScreen}>
+                <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.2">
+                  <path d="M6 11V6.5h5M17 6.5h5V11M22 17v4.5h-5M11 21.5H6V17" />
+                </svg>
+              </button>
+              <button className="tool" title="Save image" onClick={() => chart.current?.saveImage()}>
+                <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.2">
+                  <path d="M5 9h4.5l2-2.5h5l2 2.5H23v12.5H5z" />
+                  <circle cx="14" cy="15" r="3.5" />
+                </svg>
+              </button>
+            </div>
           </>
         )}
       </header>
       <aside className="left bar" />
-      {view ? <Chart view={view} /> : <main className="chart">{problem && <p className="problem">{problem}</p>}</main>}
+      {view ? <Chart ref={chart} view={view} appearance={appearance} /> : <main className="chart">{problem && <p className="problem">{problem}</p>}</main>}
       {view && <IntervalBox onPick={pickInterval} />}
       <footer className="bottom bar">
-        <Clock />
+        <Timezone zone={zone} onPick={pickZone} />
       </footer>
       <aside className="right bar" />
     </div>

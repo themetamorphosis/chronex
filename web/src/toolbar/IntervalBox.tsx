@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { HELP, inWords, parse } from "../intervals";
 import { useDismiss } from "./useDismiss";
+import { isTyping } from "./useKeys";
 
 /** Opens when you start typing a number, and changes the interval on Enter. */
 export function IntervalBox({ onPick }: { onPick: (tf: string) => void }) {
@@ -12,8 +13,7 @@ export function IntervalBox({ onPick }: { onPick: (tf: string) => void }) {
 
   useEffect(() => {
     const start = (e: KeyboardEvent) => {
-      const typing = e.target instanceof HTMLElement && e.target.closest("input, textarea, [contenteditable]");
-      if (typing || e.ctrlKey || e.altKey || e.metaKey || !/^\d$/.test(e.key)) return;
+      if (isTyping(e) || e.ctrlKey || e.altKey || e.metaKey || !/^\d$/.test(e.key)) return;
       e.preventDefault();
       // Added to what is there, in case the next key comes before the box has the focus.
       setText((old = "") => old + e.key);

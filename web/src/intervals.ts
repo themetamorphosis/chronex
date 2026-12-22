@@ -40,7 +40,8 @@ function minutes(count: number) {
 }
 
 const UNIT_MINUTES: Record<string, number> = { m: 1, h: 60, D: 1440, W: 10080, M: 43200 };
-const length = (tf: string) => (parseInt(tf) || 1) * UNIT_MINUTES[tf.at(-1)!];
+/** In minutes. */
+export const length = (tf: string) => (parseInt(tf) || 1) * UNIT_MINUTES[tf.at(-1)!];
 export const byLength = (a: string, b: string) => length(a) - length(b);
 
 /** Daily and longer candles are named after a date and have no time of day. */

@@ -1,9 +1,8 @@
-import type { IChartApi, ISeriesApi, UTCTimestamp } from "lightweight-charts";
+import { PriceScaleMode, type IChartApi } from "lightweight-charts";
 import { getCandles, type Candle, type CandlePage, type SymbolInfo } from "../api";
-import * as format from "../format";
-import { isDated } from "../intervals";
-import type { Place } from "../memory";
-import type { LastPrice } from "./LastPrice";
+import type { Place, PriceRange } from "../memory";
+import { START } from "./look";
+import type { Appearance, Prices } from "./Prices";
 
 export interface View {
   symbol: SymbolInfo;
@@ -25,6 +24,8 @@ interface Events {
 const PAGE = 5000;
 /** Candles further away than this are dropped and loaded again when needed, so long scrolling stays fast. */
 const KEEP = 20000;
+/** The newest candles are kept for the legend. Heikin Ashi needs some more before them. */
+const NEWEST = 100;
 const RETRY_MS = 2000;
 
 /** Keeps the candles around the visible part loaded, and the visible part where the user left it. */
@@ -32,12 +33,15 @@ export class History {
   private view?: View;
   private candles: Candle[] = [];
   private newest: Candle[] = [];
+  /** The same candles as the chart type draws them. */
+  private shaped: Candle[] = [];
+  private shapedNewest: Candle[] = [];
   private moreBefore = false;
   private moreAfter = false;
 
   private place: Place;
   /** Where the chart was put for `place`. While it's still there, the user hasn't moved it. */
-  private placed?: { position: number; spacing: number };
+  private placed?: { position: number; spacing: number; width: number };
   /** The frame in which the chart moves to where it was put. Until then it still reports its old position. */
   private moving?: number;
 
@@ -50,11 +54,12 @@ export class History {
 
   constructor(
     private readonly chart: IChartApi,
-    private readonly series: ISeriesApi<"Candlestick">,
-    private readonly lastPrice: LastPrice,
+    private readonly prices: Prices,
     private readonly box: HTMLElement,
     private readonly events: Events,
     start: Place,
+    /** The part of the price axis to begin with. Without it the prices fit the screen. */
+    private startPrices?: PriceRange,
   ) {
     this.place = start;
     chart.subscribeCrosshairMove((at) => {
@@ -82,13 +87,32 @@ export class History {
   private press = () => void (this.pressed = true);
   private release = () => void (this.pressed = false);
 
+  /** Shows the same candles in another way, without moving. */
+  restyle(appearance: Appearance) {
+    this.prices.change(appearance);
+    this.shape();
+    this.point();
+  }
+
+  /** Back to the newest candle at the usual zoom. */
+  reset() {
+    if (this.view) void this.open(this.view, START);
+  }
+
+  /** Which prices are on screen, if the user chose them. */
+  whichPrices(): PriceRange | undefined {
+    if (this.startPrices) return this.startPrices;
+    const scale = this.chart.priceScale("right");
+    return scale.options().autoScale ? undefined : (scale.getVisibleRange() ?? undefined);
+  }
+
   /** Changes symbol or interval. The old candles stay on screen until the new ones are here. */
-  async open(view: View) {
+  async open(view: View, start?: Place) {
     this.opening?.abort();
     const { signal } = (this.opening = new AbortController());
     const ask = (range: { before?: number; after?: number; limit: number }) =>
       getCandles(view.symbol.symbol, view.tf, range, signal);
-    const place = this.whereAmI();
+    const place = start ?? this.whereAmI();
     try {
       let newest: CandlePage, older: CandlePage, newer: CandlePage | undefined;
       if (place.time === null) {
@@ -96,7 +120,7 @@ export class History {
       } else {
         // Together these are every candle around that time, each of them once.
         [newest, older, newer] = await Promise.all([
-          ask({ limit: 2 }),
+          ask({ limit: NEWEST }),
           ask({ before: place.time + 1, limit: PAGE }),
           ask({ after: place.time, limit: PAGE }),
         ]);
@@ -105,7 +129,7 @@ export class History {
       this.stopPaging();
       this.view = view;
       this.candles = newer ? [...older.candles, ...newer.candles] : older.candles;
-      this.newest = newest.candles.slice(-2);
+      this.newest = newest.candles.slice(-NEWEST);
       this.moreBefore = older.more_before;
       this.moreAfter = newer?.more_after ?? false;
       this.show(place, Math.max(older.candles.length - 1, 0));
@@ -116,17 +140,8 @@ export class History {
   }
 
   private show(place: Place, middle: number) {
-    const { symbol, tf } = this.view!;
-    const dated = isDated(tf);
-    const text = (value: number) => format.price(value, symbol.decimals);
-    this.chart.applyOptions({
-      localization: { timeFormatter: dated ? format.crosshairDate : format.crosshairTime },
-      timeScale: { timeVisible: !dated },
-    });
-    this.series.applyOptions({ priceFormat: { type: "custom", minMove: 10 ** -symbol.decimals, formatter: text } });
+    this.prices.show(this.view!, this.newest.at(-1));
     this.draw();
-    const close = this.newest.at(-1)?.[4];
-    if (close !== undefined) this.lastPrice.set(format.ticker(symbol.symbol), close, text(close));
     this.chart.priceScale("right").setAutoScale(true);
 
     this.place = place;
@@ -136,7 +151,7 @@ export class History {
       const position = place.time === null ? place.offset : middle + place.offset + half - (this.candles.length - 1);
       this.moveTo(position, place.spacing, () => {
         // Other prices can make the price axis wider or narrower, which moves the middle.
-        if (this.chart.timeScale().width() !== width) put();
+        if (this.restorePrices() || this.chart.timeScale().width() !== width) put();
       });
     };
     put();
@@ -159,22 +174,41 @@ export class History {
     });
   }
 
+  /** Only after the prices were fitted once: the logarithmic axis chooses its formula while doing that. */
+  private restorePrices() {
+    const range = this.startPrices;
+    if (!range) return false;
+    this.startPrices = undefined;
+    const scale = this.chart.priceScale("right");
+    if (scale.options().mode === PriceScaleMode.Logarithmic) {
+      // It reads a range in prices but wants it in its own logarithms, log10(price + 10^-shift) + shift. The shift
+      // is a whole number that it doesn't tell, but a known logarithm gives it away.
+      const known = 10;
+      scale.setVisibleRange({ from: known, to: known + 1 });
+      const shift = Math.round(known - Math.log10(scale.getVisibleRange()!.from));
+      const logarithm = (price: number) => Math.log10(price + 10 ** -shift) + shift;
+      scale.setVisibleRange({ from: logarithm(range.from), to: logarithm(range.to) });
+    } else {
+      scale.setVisibleRange(range);
+    }
+    return true;
+  }
+
   private draw() {
-    const dated = isDated(this.view!.tf);
-    this.series.setData(
-      this.candles.map(([time, open, high, low, close]) => ({
-        time: (dated ? format.tradingDay(time) : format.shifted(time)) as UTCTimestamp,
-        open,
-        high,
-        low,
-        close,
-      })),
-    );
+    // First, because drawing already asks the legend which candle to show.
+    this.shape();
+    this.prices.draw(this.candles);
+  }
+
+  /** The legend tells what is drawn, which for Heikin Ashi isn't the real candle. */
+  private shape() {
+    this.shaped = this.prices.shape(this.candles);
+    this.shapedNewest = this.prices.shape(this.newest);
   }
 
   private position() {
     const scale = this.chart.timeScale();
-    return { position: scale.scrollPosition(), spacing: scale.options().barSpacing };
+    return { position: scale.scrollPosition(), spacing: scale.options().barSpacing, width: scale.width() };
   }
 
   /**
@@ -183,11 +217,11 @@ export class History {
    */
   whereAmI(): Place {
     if (this.moving !== undefined) return this.place;
-    const { position, spacing } = this.position();
+    const { position, spacing, width } = this.position();
     const range = this.chart.timeScale().getVisibleLogicalRange();
     if (!this.placed || !range || !this.candles.length) return this.place;
     const same = (a: number, b: number) => Math.abs(a - b) < 1e-6;
-    if (same(position, this.placed.position) && same(spacing, this.placed.spacing)) return this.place;
+    if (same(position, this.placed.position) && same(spacing, this.placed.spacing) && width === this.placed.width) return this.place;
 
     if (!this.moreAfter && position >= 0) {
       this.place = { time: null, offset: position, spacing };
@@ -196,7 +230,7 @@ export class History {
       const index = Math.min(Math.max(Math.round(middle), 0), this.candles.length - 1);
       this.place = { time: this.candles[index][0], offset: middle - index, spacing };
     }
-    this.placed = { position, spacing };
+    this.placed = { position, spacing, width };
     return this.place;
   }
 
@@ -290,9 +324,9 @@ export class History {
   private point() {
     if (!this.view) return;
     const index = this.mouseX === undefined ? null : this.chart.timeScale().coordinateToLogical(this.mouseX);
-    const found = index !== null && this.candles[index];
-    const candle = found || this.newest.at(-1);
-    const previous = found ? this.candles[index - 1] : this.newest.at(-2);
+    const found = index !== null && this.shaped[index];
+    const candle = found || this.shapedNewest.at(-1);
+    const previous = found ? this.shaped[index - 1] : this.shapedNewest.at(-2);
     const { view, pointed } = this;
     if (pointed?.candle === candle && pointed?.previous === previous && pointed?.tf === view.tf) return;
     this.pointed = { ...view, candle, previous };

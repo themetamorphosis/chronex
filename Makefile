@@ -1,11 +1,11 @@
 # `make verify` must pass before a step is accepted. Each step adds its own tests to it.
 MAKEFLAGS += --jobs=4 --output-sync=target
-.PHONY: verify format lint test build screen intervals audit
+.PHONY: verify format lint test build screen intervals looks axis audit
 
 # Runs a cargo tool if it's installed. Missing ones are named at the end of verify, never skipped quietly.
 has = cargo $(1) --version >/dev/null 2>&1
 
-verify: format lint test build screen intervals scrolling-EUR_USD scrolling-XAU_USD audit
+verify: format lint test build screen intervals looks axis scrolling-EUR_USD scrolling-XAU_USD audit
 	@$(call has,fmt) || echo "NOT CHECKED: Rust formatting (rustfmt isn't installed)"
 	@$(call has,clippy) || echo "NOT CHECKED: Rust lint (clippy isn't installed)"
 	@$(call has,audit) || echo "NOT CHECKED: known security holes in Rust packages (cargo-audit isn't installed)"
@@ -30,6 +30,13 @@ screen: build
 intervals: build
 	node web/tests/units.test.mjs
 	node web/tests/intervals.test.mjs
+
+looks: build
+	node web/tests/looks.units.test.mjs
+	node web/tests/looks.test.mjs
+
+axis: build
+	node web/tests/axis.test.mjs
 
 scrolling-%: build
 	node web/tests/scrolling.test.mjs $*

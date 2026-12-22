@@ -1,5 +1,6 @@
 // Runs the real server and a real browser without a window, for the tests.
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -182,6 +183,32 @@ async function connect(address) {
       await mouse("mouseWheel", x, y, { deltaX: 0, deltaY });
       await settle();
     },
+    /** The fingerprint of a picture of the chart with its axes, to see whether anything on it changed. */
+    async chart() {
+      await settle();
+      const clip = { x: 56, y: 42, width: 1815, height: 999, scale: 1 };
+      const { data } = await send("Page.captureScreenshot", { clip });
+      return createHash("sha1").update(data).digest("hex");
+    },
+    /** A shortcut: the code of the key, with Alt (1) or Shift (8). */
+    async shortcut(code, modifiers) {
+      for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, code, modifiers, key: code.at(-1), windowsVirtualKeyCode: code.charCodeAt(code.length - 1) });
+      await settle();
+    },
+    /** Presses, moves up or down and lets go. */
+    async dragDown(x, from, to) {
+      await mouse("mouseMoved", x, from);
+      await mouse("mousePressed", x, from, { button: "left", buttons: 1, clickCount: 1 });
+      for (let i = 1; i <= 10; i++) await mouse("mouseMoved", x, from + ((to - from) * i) / 10, { button: "left", buttons: 1 });
+      await mouse("mouseReleased", x, to, { button: "left", clickCount: 1 });
+      await settle();
+    },
+    async rightClick(x, y) {
+      await mouse("mousePressed", x, y, { button: "right", buttons: 2, clickCount: 1 });
+      await mouse("mouseReleased", x, y, { button: "right", clickCount: 1 });
+      await settle();
+    },
+    downloadTo: (folder) => send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: folder }),
     /** What is really on screen: at(x, y) gives "#rrggbb", count(color) how many pixels have it. */
     async pixels() {
       await settle();

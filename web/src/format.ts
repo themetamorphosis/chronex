@@ -1,5 +1,4 @@
-/** The timezone the chart is shown in: UTC+6. */
-export const OFFSET_HOURS = 6;
+import { offsetName, shifted } from "./zones";
 
 const LONG_NAMES: Record<string, string> = {
   EUR_USD: "Euro / U.S. Dollar",
@@ -19,9 +18,6 @@ const signed = (value: number, decimals: number) =>
 /** +0.00280 (+0.26%), counted from the previous close. */
 export const change = (close: number, previous: number, decimals: number) =>
   `${signed(close - previous, decimals)} (${signed(((close - previous) / previous) * 100, 2)}%)`;
-
-/** The chart library treats every time as UTC, so times are shifted just before drawing. */
-export const shifted = (time: number) => time + OFFSET_HOURS * 3600;
 
 /**
  * Midnight of the date a daily or longer candle is named after, whatever the timezone. It starts at 17:00 New York
@@ -46,7 +42,7 @@ export function crosshairTime(time: number) {
 }
 
 /** 15:18:31 UTC+6 */
-export function clock(now: number) {
-  const d = new Date(shifted(now / 1000) * 1000);
-  return `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}:${two(d.getUTCSeconds())} UTC+${OFFSET_HOURS}`;
+export function clock(now: number, zone: string) {
+  const d = new Date(shifted(Math.floor(now / 1000), zone) * 1000);
+  return `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}:${two(d.getUTCSeconds())} ${offsetName(zone, now / 1000)}`;
 }

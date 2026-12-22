@@ -1,4 +1,7 @@
+import { isTheme, THEMES, type Look, type ThemeName } from "./chart/look";
+import { isChartType, type ChartType } from "./chart/types";
 import { byLength, parse } from "./intervals";
+import { isZone } from "./zones";
 
 /** Which part of the history is on screen. */
 export interface Place {
@@ -10,14 +13,51 @@ export interface Place {
   spacing: number;
 }
 
+export interface PriceRange {
+  from: number;
+  to: number;
+}
+
+export type AxisMode = "regular" | "percent" | "logarithmic";
+export interface Axis {
+  mode: AxisMode;
+  invert: boolean;
+}
+
+/** What the user changed in each theme. */
+export type Changes = Partial<Record<ThemeName, Partial<Look>>>;
+
 export interface Memory {
   symbol?: string;
   tf?: string;
   favorites?: string[];
   place?: Place;
+  /** Only when the user chose which prices to see. */
+  prices?: PriceRange;
+  type?: ChartType;
+  theme?: ThemeName;
+  changes?: Changes;
+  zone?: string;
+  axis?: Axis;
 }
 
 const KEY = "tv-home";
+
+/** Only what Settings itself could have made. */
+function goodChanges(saved: unknown): Changes {
+  const changes: Changes = {};
+  for (const [theme, look] of Object.entries(saved ?? {})) {
+    if (!isTheme(theme) || !look) continue;
+    const standard = THEMES[theme].look;
+    const good = Object.entries(look).filter(([part, value]) => {
+      if (!Object.hasOwn(standard, part)) return false;
+      const isColor = typeof standard[part as keyof Look] === "string";
+      return isColor ? typeof value === "string" && /^#[0-9a-f]{6}$/.test(value) : typeof value === "boolean";
+    });
+    changes[theme] = Object.fromEntries(good);
+  }
+  return changes;
+}
 
 /** What this browser remembers. Anything damaged is left out, so the app always starts. */
 export function recall(): Memory {
@@ -27,15 +67,23 @@ export function recall(): Memory {
   } catch {
     return {};
   }
-  const { symbol, tf, favorites, place } = saved;
+  const { symbol, tf, favorites, place, prices, type, theme, changes, zone, axis } = saved;
   const isInterval = (text: unknown) => typeof text === "string" && parse(text) === text;
   const goodPlace =
     place && (place.time === null || Number.isFinite(place.time)) && Number.isFinite(place.offset) && place.spacing > 0;
+  const goodPrices = prices && Number.isFinite(prices.from) && Number.isFinite(prices.to) && prices.from < prices.to;
+  const goodAxis = axis && ["regular", "percent", "logarithmic"].includes(axis.mode) && typeof axis.invert === "boolean";
   return {
     symbol: typeof symbol === "string" ? symbol : undefined,
     tf: isInterval(tf) ? tf : undefined,
     favorites: Array.isArray(favorites) ? [...new Set(favorites.filter(isInterval))].sort(byLength) : undefined,
     place: goodPlace ? place : undefined,
+    prices: goodPrices ? prices : undefined,
+    type: isChartType(type) ? type : undefined,
+    theme: isTheme(theme) ? theme : undefined,
+    changes: goodChanges(changes),
+    zone: isZone(zone) ? zone : undefined,
+    axis: goodAxis ? axis : undefined,
   };
 }
 
