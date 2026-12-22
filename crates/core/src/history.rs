@@ -19,32 +19,54 @@ pub struct Minute {
 
 /// Reads a compressed history file. Any damaged line is an error, never skipped.
 pub fn read(file: impl Read, decimals: u32) -> Result<Vec<Minute>, String> {
-    let mut reader = BufReader::with_capacity(1 << 16, MultiGzDecoder::new(file));
-    let mut line = String::new();
-    let mut next = |line: &mut String| {
-        line.clear();
-        reader.read_line(line).map_err(|e| format!("can't read the file: {e}"))
-    };
-    next(&mut line)?;
-    if line.trim_end() != HEADER {
-        return Err(format!("unexpected first line: {:?}", line.trim_end()));
-    }
-    let mut minutes = Vec::new();
-    while next(&mut line)? > 0 {
-        let minute = parse_line(line.trim_end(), decimals)
-            .ok_or_else(|| format!("line {} is damaged: {:?}", minutes.len() + 2, line.trim_end()))?;
-        minutes.push(minute);
-    }
-    check_order(&minutes)?;
+    let mut minutes = stream(file, decimals)?.collect::<Result<Vec<_>, _>>()?;
     minutes.shrink_to_fit();
     Ok(minutes)
 }
 
+/// The same one minute at a time, for who doesn't need all of them at once. The first error is the end of it.
+pub fn stream(file: impl Read, decimals: u32) -> Result<impl Iterator<Item = Result<Minute, String>>, String> {
+    let mut reader = BufReader::with_capacity(1 << 16, MultiGzDecoder::new(file));
+    let mut line = String::new();
+    let failed = |e| format!("can't read the file: {e}");
+    reader.read_line(&mut line).map_err(failed)?;
+    if line.trim_end() != HEADER {
+        return Err(format!("unexpected first line: {:?}", line.trim_end()));
+    }
+    let (mut number, mut previous, mut over) = (1, None, false);
+    let mut minute = move || {
+        line.clear();
+        if reader.read_line(&mut line).map_err(failed)? == 0 {
+            return Ok(None);
+        }
+        number += 1;
+        let text = line.trim_end();
+        let minute = parse_line(text, decimals).ok_or_else(|| format!("line {number} is damaged: {text:?}"))?;
+        follows(previous.replace(minute.time), minute.time)?;
+        Ok(Some(minute))
+    };
+    Ok(std::iter::from_fn(move || {
+        let next = if over { None } else { minute().transpose() };
+        over = matches!(next, Some(Err(_)));
+        next
+    }))
+}
+
 /// Writes a compressed history file, in the same format as the existing ones.
 pub fn write<W: Write>(file: W, minutes: &[Minute], decimals: u32) -> std::io::Result<W> {
+    write_each(file, minutes.iter().map(|m| Ok(*m)), decimals)
+}
+
+/// The same for minutes that come one at a time.
+pub fn write_each<W: Write>(
+    file: W,
+    minutes: impl Iterator<Item = Result<Minute, String>>,
+    decimals: u32,
+) -> std::io::Result<W> {
     let mut out = std::io::BufWriter::new(GzEncoder::new(file, Compression::default()));
     writeln!(out, "{HEADER}")?;
     for m in minutes {
+        let m = m.map_err(std::io::Error::other)?;
         write!(out, "{}", m.time)?;
         for price in m.bid.iter().chain(&m.ask) {
             write!(out, ",{}", format_price(*price, decimals))?;
@@ -55,11 +77,16 @@ pub fn write<W: Write>(file: W, minutes: &[Minute], decimals: u32) -> std::io::R
 }
 
 pub fn check_order(minutes: &[Minute]) -> Result<(), String> {
-    if let Some(m) = minutes.iter().find(|m| m.time % 60 != 0) {
-        return Err(format!("time {} isn't the start of a minute", m.time));
+    let mut previous = None;
+    minutes.iter().try_for_each(|m| follows(previous.replace(m.time), m.time))
+}
+
+fn follows(previous: Option<u32>, time: u32) -> Result<(), String> {
+    if !time.is_multiple_of(60) {
+        return Err(format!("time {time} isn't the start of a minute"));
     }
-    match minutes.windows(2).find(|w| w[0].time >= w[1].time) {
-        Some(w) => Err(format!("time {} comes after {}", w[1].time, w[0].time)),
+    match previous.filter(|previous| *previous >= time) {
+        Some(previous) => Err(format!("time {time} comes after {previous}")),
         None => Ok(()),
     }
 }

@@ -269,6 +269,76 @@ fn moments_follow_each_citys_clock() {
     assert_eq!(all(&june[..420], "4h", London, "08:00"), [0; 0]);
 }
 
+/// The values of one candle as the server writes them: RSI as it is, and points of EUR/USD as prices.
+fn written(list: &[Study], values: &[Vec<Vec<Option<f64>>>], i: usize) -> Vec<Vec<Option<i64>>> {
+    let whole =
+        |study: &Study, v: f64| (v / if matches!(study, Study::Rsi(_)) { 1.0 } else { 2e5 } * 1e8).round() as i64;
+    list.iter().zip(values).map(|(s, rows)| rows[i].iter().map(|v| v.map(|v| whole(s, v))).collect()).collect()
+}
+
+/// Prices that often stand still for hours, in histories that begin anywhere and end anywhere, also inside a candle.
+#[test]
+fn closed_candles_never_change_when_prices_stand_still() {
+    fastrand::seed(15);
+    let start = at("2024-02-05T22:00:00Z");
+    let (mut price, mut still) = (107_000, 0);
+    let minutes: Vec<_> = (0..20_000)
+        .map(|i| {
+            if still == 0 && fastrand::u32(..400) == 0 {
+                still = fastrand::u32(100..1500);
+            }
+            let move_by = if still > 0 { 0 } else { fastrand::i32(-9..10) };
+            still = still.saturating_sub(1);
+            let open = price;
+            price += move_by;
+            let prices = [open, open.max(price), open.min(price), price];
+            Minute { time: start + i * 60, bid: prices, ask: prices, volume: i % 3 }
+        })
+        .collect();
+    let list = [
+        Study::Ema(9),
+        Study::Sma(5),
+        Study::Rsi(14),
+        Study::Macd { fast: 12, slow: 26, signal: 9 },
+        Study::Atr(14),
+        Study::Bollinger { length: 20, width: 2.0 },
+        Study::Vwap,
+        Study::Previous,
+    ];
+    let mut flat = 0;
+    for round in 0..60 {
+        let tf = tf(["1m", "3m", "15m", "1h"][round % 4]);
+        let minutes = &minutes[fastrand::usize(..5000)..];
+        let notes = Checkpoints::default();
+        // Longer and shorter ones in turn, as when a replay goes forward and back.
+        for _ in 0..5 {
+            let seen = &minutes[..fastrand::usize(3000..minutes.len())];
+            let last = tf.candle_at(seen[seen.len() - 1].time).0;
+            let page = tv_core::candles(seen, tf, Some(last), None, 40).candles;
+            let (from, until) = (page[0].time, page[page.len() - 1].time);
+            let (times, whole) = studies(minutes, tf, &list, from, until);
+            for drawn in [Drawn::Real, Drawn::Heikin] {
+                let (then, found) = notes.studies(seen, tf, drawn, &list, from, until);
+                assert_eq!(then, times);
+                let all = Checkpoints::default().studies(minutes, tf, drawn, &list, from, until).1;
+                for (i, candle) in page.iter().enumerate() {
+                    assert_eq!(
+                        written(&list, &found, i),
+                        written(&list, &all, i),
+                        "round {round}, candle {i}, {drawn:?}"
+                    );
+                    assert!(found.iter().flatten().flatten().flatten().all(|v| v.is_finite()));
+                    if matches!(drawn, Drawn::Real) {
+                        assert_eq!(written(&list, &found, i), written(&list, &whole, i));
+                        flat += (candle.high == candle.low) as usize;
+                    }
+                }
+            }
+        }
+    }
+    assert!(flat > 1000, "{flat} candles without a move");
+}
+
 #[test]
 fn closed_candles_never_change_on_real_prices() {
     let symbol = Symbol::find("EUR_USD").unwrap();
@@ -285,10 +355,7 @@ fn closed_candles_never_change_on_real_prices() {
         Study::Previous,
     ];
     // As the server writes them.
-    let written = |values: &[Vec<Vec<Option<f64>>>], i: usize| -> Vec<Vec<Option<i64>>> {
-        let whole = |v: &Option<f64>| v.map(|v| (v / 2e5 * 1e8).round() as i64);
-        values.iter().map(|rows| rows[i].iter().map(whole).collect()).collect()
-    };
+    let written = |values: &[Vec<Vec<Option<f64>>>], i: usize| written(&list, values, i);
     // As the server does it. What was noted for the short histories never gets to see the longer one.
     let notes = Checkpoints::default();
     for name in ["1m", "15m", "4h", "D"] {

@@ -192,3 +192,36 @@ fn splits_by_side_session_weekday_hour_and_tag() {
     early[1].1 = NaiveTime::from_hms_opt(7, 0, 0).unwrap();
     assert_eq!(found(&early)[1].1, "London 7, New York 8");
 }
+
+/// Every trade is closed in two parts, and the first part of the next one comes in between.
+#[test]
+fn thousands_of_trades_take_no_longer_each_than_a_few() {
+    let minute = Minute { time: START, bid: [110_000; 4], ask: [110_000; 4], volume: 1 };
+    let terms = Terms { symbol: Symbol::find("EUR_USD").unwrap(), balance: 1e6, commission: 0.0, slippage: 0 };
+    let quickest = |count: u32| {
+        let mut account = play(&terms, &[minute], &[], START + 60).unwrap();
+        let part = |id| Action::Close { id, units: 1000 };
+        for id in 1..=count {
+            account
+                .act(START + 60, &Action::Market { side: Side::Buy, units: 2000, stop: None, target: None })
+                .unwrap();
+            account.act(START + 60, &part(id)).unwrap();
+            if id > 1 {
+                account.act(START + 60, &part(id - 1)).unwrap();
+            }
+        }
+        let once = |_| {
+            let start = std::time::Instant::now();
+            let list = closed(&account);
+            // The last one is only half closed, but its half came before the end of the one before it.
+            let mut order: Vec<_> = (1..count - 1).collect();
+            order.extend([count, count - 1]);
+            assert!(list.iter().map(|c| c.id).eq(order), "in the order of their last part");
+            assert!(list.iter().all(|c| c.units == if c.id == count { 1000 } else { 2000 }));
+            start.elapsed()
+        };
+        (0..5).map(once).min().unwrap()
+    };
+    let (few, many) = (quickest(1000), quickest(20_000));
+    assert!(many < few * 100, "{many:?} for 20,000 trades and {few:?} for 1,000");
+}

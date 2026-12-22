@@ -16,7 +16,7 @@ use axum::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
-use tv_core::{Minute, Timeframe};
+use tv_core::{Minute, Symbol, Timeframe};
 
 use crate::{
     api::{self, FAR_FUTURE, Prices, Reply},
@@ -38,6 +38,7 @@ const MOST_TIMES: usize = 1000;
 pub struct Drawings {
     prices: Prices,
     db: Mutex<Connection>,
+    blocks: Mutex<Blocks>,
 }
 
 /// A mistake in the question (400), or the file with saved work failing (500).
@@ -79,7 +80,7 @@ impl Drawings {
         let db = Connection::open(file)
             .and_then(|db| db.execute_batch(TABLE).map(|()| db))
             .map_err(|e| format!("can't use {}: {e}", file.display()))?;
-        Ok(Drawings { prices, db: Mutex::new(db) })
+        Ok(Drawings { prices, db: Mutex::new(db), blocks: Mutex::default() })
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
@@ -138,7 +139,7 @@ impl Drawings {
     /// of those candles and the one after it start, or null.
     fn places(&self, query: &HashMap<String, String>) -> Result<Value, Problem> {
         api::known_only(query.keys(), &["symbol", "tf", "times", "session", "around"])?;
-        let (_, minutes) = api::find_symbol(&self.prices, api::needed(query, "symbol")?)?;
+        let (symbol, minutes) = api::find_symbol(&self.prices, api::needed(query, "symbol")?)?;
         let tf: Timeframe = api::needed(query, "tf")?.parse()?;
         let times = api::needed(query, "times")?.split(',').map(|t| t.parse::<i64>()).collect::<Result<Vec<_>, _>>();
         let times = times.ok().filter(|times| times.len() <= MOST_TIMES);
@@ -150,16 +151,24 @@ impl Drawings {
         };
         let times: Vec<u32> = times.into_iter().map(|t| t.clamp(0, last) as u32).collect();
         // Every candle that has a price by then counts, also if its first price came after the time that was asked.
-        let starts = starts(&minutes[..minutes.partition_point(|m| m.time as i64 <= last)], tf);
-        let places: Vec<_> = times.iter().map(|t| starts.partition_point(|start| start <= t)).collect();
+        let seen = &minutes[..minutes.partition_point(|m| m.time as i64 <= last)];
+        let blocks = self.blocks(symbol, minutes, tf);
+        let found: Vec<_> = times.iter().map(|t| place(seen, &blocks, tf, *t)).collect();
+        let places: Vec<_> = found.iter().map(|(count, ..)| count).collect();
         match query.get("around").map(String::as_str) {
             None => Ok(json!({ "places": places })),
             Some("true") => {
-                let around = places.iter().map(|n| (n.checked_sub(1).and_then(|i| starts.get(i)), starts.get(*n)));
-                Ok(json!({ "places": places, "around": around.collect::<Vec<_>>() }))
+                let around: Vec<_> = found.iter().map(|(_, last, next)| (last, next)).collect();
+                Ok(json!({ "places": places, "around": around }))
             }
             Some(_) => Err("\"around\" can only be true.".to_string().into()),
         }
+    }
+
+    /// Made once for each timeframe: that goes over years of minutes.
+    fn blocks(&self, symbol: &Symbol, minutes: &[Minute], tf: Timeframe) -> Arc<Vec<Block>> {
+        let mut known = self.blocks.lock().unwrap_or_else(PoisonError::into_inner);
+        known.entry((symbol.id, tf)).or_insert_with(|| Arc::new(blocks(minutes, tf))).clone()
     }
 
     fn now(&self, session: &str) -> Result<i64, Problem> {
@@ -170,24 +179,70 @@ impl Drawings {
     }
 }
 
-/// When each candle starts. Asking for the trading day of every minute would be slow, so that is asked once a day.
-fn starts(minutes: &[Minute], tf: Timeframe) -> Vec<u32> {
-    let mut starts = Vec::new();
-    let mut rest = minutes;
-    while let Some(first) = rest.first() {
+type Blocks = HashMap<(&'static str, Timeframe), Arc<Vec<Block>>>;
+
+/// A trading day, or for a longer timeframe one candle.
+struct Block {
+    begin: u32,
+    /// How many minutes and candles there are before it.
+    minutes: usize,
+    candles: usize,
+}
+
+/// Asking for the trading day of every minute would be slow, so that is asked once a day.
+fn blocks(minutes: &[Minute], tf: Timeframe) -> Vec<Block> {
+    let (mut blocks, mut at, mut candles) = (Vec::new(), 0, 0);
+    while let Some(first) = minutes.get(at) {
         let (begin, end) = match tf {
             Timeframe::Minutes(_) => Timeframe::Day.candle_at(first.time),
             longer => longer.candle_at(first.time),
         };
-        let (inside, later) = rest.split_at(rest.partition_point(|m| m.time < end));
-        match tf {
-            Timeframe::Minutes(n) => starts.extend(inside.iter().map(|m| m.time - (m.time - begin) % (n * 60))),
-            _ => starts.push(begin),
-        }
-        rest = later;
+        let inside = minutes[at..].partition_point(|m| m.time < end);
+        blocks.push(Block { begin, minutes: at, candles });
+        candles += match tf {
+            // Every minute is a candle.
+            Timeframe::Minutes(1) => inside,
+            _ => starts(&minutes[at..at + inside], begin, tf).count(),
+        };
+        at += inside;
     }
-    starts.dedup();
-    starts
+    blocks
+}
+
+/// When the candles in one block start.
+fn starts(minutes: &[Minute], begin: u32, tf: Timeframe) -> impl Iterator<Item = u32> {
+    let mut last = None;
+    minutes.iter().filter_map(move |m| {
+        let start = match tf {
+            Timeframe::Minutes(n) => m.time - (m.time - begin) % (n * 60),
+            _ => begin,
+        };
+        (last.replace(start) != Some(start)).then_some(start)
+    })
+}
+
+/// How many of the candles start at or before `time`, and when the last of those and the next one start.
+/// `minutes` can end earlier than the ones that the blocks were made from.
+fn place(minutes: &[Minute], blocks: &[Block], tf: Timeframe, time: u32) -> (usize, Option<u32>, Option<u32>) {
+    let inside = |i: usize| {
+        let to = blocks.get(i + 1).map_or(minutes.len(), |next| next.minutes.min(minutes.len()));
+        blocks.get(i).map(|b| starts(&minutes[b.minutes.min(to)..to], b.begin, tf))
+    };
+    let next = blocks.partition_point(|b| b.begin <= time);
+    let (mut count, mut last, mut later) = (0, None, None);
+    if let Some(own) = next.checked_sub(1) {
+        count = blocks[own].candles;
+        for start in inside(own).into_iter().flatten() {
+            if start > time {
+                later = Some(start);
+                break;
+            }
+            count += 1;
+            last = Some(start);
+        }
+        last = last.or_else(|| inside(own.checked_sub(1)?)?.last());
+    }
+    (count, last, later.or_else(|| inside(next)?.next()))
 }
 
 /// Gives the id of a drawing that can be kept.
@@ -240,8 +295,54 @@ mod tests {
             let tf: Timeframe = tf.parse().unwrap();
             let page = tv_core::candles(&minutes, tf, None, None, usize::MAX);
             let expected: Vec<_> = page.candles.iter().map(|c| c.time).collect();
-            assert_eq!(starts(&minutes, tf), expected, "{tf:?}");
+            assert_eq!(all(&minutes, tf), expected, "{tf:?}");
         }
-        assert!(starts(&[], Timeframe::Day).is_empty());
+        assert!(all(&[], Timeframe::Day).is_empty());
+    }
+
+    #[test]
+    fn a_million_minutes_need_no_list_of_them() {
+        let minutes: Vec<_> = (0..1_000_000)
+            .map(|i| Minute { time: 1_704_146_400 + i * 60, bid: [107112; 4], ask: [107113; 4], volume: 1 })
+            .collect();
+        for tf in ["1m", "2m", "4h"] {
+            let tf: Timeframe = tf.parse().unwrap();
+            let most = crate::memory::most(|| {
+                let blocks = blocks(&minutes, tf);
+                assert_eq!(place(&minutes, &blocks, tf, minutes[0].time + 60).1, Some(starts_with(&minutes, tf)));
+            });
+            assert!(most < 100_000, "{tf:?} needs {most} bytes");
+        }
+    }
+
+    fn starts_with(minutes: &[Minute], tf: Timeframe) -> u32 {
+        tf.candle_at(minutes[0].time + 60).0
+    }
+
+    /// Every candle's start, one block after the other.
+    fn all(minutes: &[Minute], tf: Timeframe) -> Vec<u32> {
+        let list = blocks(minutes, tf);
+        let end = |i: usize| list.get(i + 1).map_or(minutes.len(), |b| b.minutes);
+        list.iter().enumerate().flat_map(|(i, b)| starts(&minutes[b.minutes..end(i)], b.begin, tf)).collect()
+    }
+
+    #[test]
+    fn places_are_counted_right_wherever_the_prices_end() {
+        let minutes = minutes();
+        for tf in ["1m", "2m", "7m", "15m", "4h", "D", "W", "1M"] {
+            let tf: Timeframe = tf.parse().unwrap();
+            let blocks = blocks(&minutes, tf);
+            for cut in (0..=minutes.len()).step_by(97) {
+                let seen = &minutes[..cut];
+                let starts = all(seen, tf);
+                let end = seen.last().map_or(minutes[0].time, |m| m.time);
+                for time in (minutes[0].time - 90_000..=end).step_by(23 * 3600 + 420).chain([end]) {
+                    let count = starts.partition_point(|start| *start <= time);
+                    let last = count.checked_sub(1).map(|i| starts[i]);
+                    let expected = (count, last, starts.get(count).copied());
+                    assert_eq!(place(seen, &blocks, tf, time), expected, "{tf:?} at {time}, {cut} minutes");
+                }
+            }
+        }
     }
 }

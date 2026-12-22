@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { until } from "./browser.mjs";
-import { JUNE, open, page, press, setInput, shows } from "./looks.mjs";
-import { ask, at, back, forward, has, memory, openSession } from "./replay.mjs";
+import { app, JUNE, open, page, press, setInput, shows } from "./looks.mjs";
+import { ask, at, back, forward, has, knowable, memory, openSession } from "./replay.mjs";
 import { source } from "./source.mjs";
 
 const { KINDS, standardOf } = await source("indicators/kinds.ts");
@@ -226,5 +226,61 @@ test("while replaying, nothing from after the replay time, and stepping gives wh
     assert.ok(now <= nows[2] && times.every((time) => time < now), `${times.at(-1)} is after ${now}`);
     for (const list of results) for (const it of list) if (typeof it === "number") assert.ok(it < now);
   }
+  assert.deepEqual(page.errors, []);
+});
+
+test("moving on before the answers are there: no number of any answer is from later", async () => {
+  const kinds = ["timings", "ema", "vwap", "previous", "rsi", "macd", "atr"];
+  const start = at("2024-06-12T12:37Z");
+  const made = await openSession("EUR_USD", start, { tf: "15m", indicators: make(...kinds), place: { time: null, offset: 20, spacing: 8 } }, open);
+  const log = await page.record();
+  // As fast as the keys come, without looking at anything in between.
+  for (const step of [forward, forward, back, forward, forward, back, back, back, forward, back, back, forward]) await step();
+  const { now } = await until("the end of the moves", async () => {
+    const before = await ask(`/api/sessions/${made.id}`);
+    await new Promise((done) => setTimeout(done, 400));
+    const after = await ask(`/api/sessions/${made.id}`);
+    return before.now === after.now && after;
+  });
+  await page.move(900, 19);
+  const { candles } = await ask(`/api/sessions/${made.id}/candles?tf=15m&limit=1`);
+  const wanted = [KINDS.timings.name(), ...(await Promise.all(kinds.slice(1).map((kind) => expected(kind, "15m", candles[0][0], made.id))))];
+  await until("the values of now", async () => (await lines()).join("|") === wanted.join("|")).catch(async () => assert.deepEqual(await lines(), wanted));
+  await until("all answers", () => log.every((e) => e.done !== undefined));
+  page.stopRecording();
+
+  const fits = await knowable("EUR_USD", now + 86400);
+  const others = new Map();
+  let [checked, boxes] = [0, 0];
+  for (const { url, answer } of log.filter((e) => e.url.includes("/api/indicators"))) {
+    const found = await answer?.catch(() => undefined);
+    // Given up on by the page.
+    if (!found) continue;
+    // Every number is the one that a session gets that never was any later.
+    if (!others.has(found.now)) {
+      const body = JSON.stringify({ name: "Never later", symbol: "EUR_USD", start: found.now });
+      others.set(found.now, (await (await fetch(`${app.url}/api/sessions`, { method: "POST", headers: { "content-type": "application/json" }, body })).json()).id);
+    }
+    const query = new URL(url).searchParams;
+    query.set("session", others.get(found.now));
+    assert.deepEqual(await ask(`/api/indicators?${query}`), found);
+    assert.ok(found.times.every((time) => time < found.now));
+    const asks = JSON.parse(query.get("ask"));
+    asks.forEach(({ kind }, i) => {
+      if (kind !== "hours") return;
+      const [first, last, high, low] = (found.results[i].at(-1) ?? []).slice(1);
+      if (first === undefined) return;
+      assert.ok(last < found.now);
+      // Worked out from the minutes, so also right if every session were wrong.
+      const { minutes } = fits;
+      const end = Math.min(found.now, last + 900);
+      const inside = minutes.filter(([time]) => time >= first && time + 60 <= end);
+      const [top, bottom] = [Math.max(...inside.map((m) => m[2])), Math.min(...inside.map((m) => m[3]))];
+      assert.ok(Math.abs(top - high) < 1e-9 && Math.abs(bottom - low) < 1e-9, `at ${found.now}: ${high} to ${low}, not ${top} to ${bottom}`);
+      boxes++;
+    });
+    checked++;
+  }
+  assert.ok(checked >= 3 && boxes >= 3, `${checked} answers, ${boxes} boxes`);
   assert.deepEqual(page.errors, []);
 });

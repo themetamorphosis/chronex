@@ -2,6 +2,8 @@ mod api;
 mod download;
 mod drawings;
 mod indicators;
+#[cfg(test)]
+mod memory;
 mod orders;
 mod results;
 mod sessions;

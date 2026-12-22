@@ -39,14 +39,15 @@ pub struct Closed {
 
 /// Every trade of which something is closed, in the order in which their last part closed.
 pub fn closed(account: &Account) -> Vec<Closed> {
-    let mut list: Vec<Closed> = vec![];
-    for t in &account.trades {
-        let before = list.iter().position(|c| c.id == t.id).map(|i| list.remove(i));
-        let (units, exit, commission, profit, unclear) =
-            before.map_or((0, 0.0, 0.0, 0.0, false), |c| (c.units, c.exit, c.commission, c.profit, c.unclear));
+    // By the number of the trade, with the place of its last part. There can be thousands.
+    let mut by_id: HashMap<u32, (usize, Closed)> = HashMap::new();
+    for (place, t) in account.trades.iter().enumerate() {
+        let (units, exit, commission, profit, unclear) = by_id
+            .get(&t.id)
+            .map_or((0, 0.0, 0.0, 0.0, false), |(_, c)| (c.units, c.exit, c.commission, c.profit, c.unclear));
         let (all, profit) = (units + t.units, profit + t.profit);
         let risk = t.first_stop.map(|stop| account.terms.money((t.entry - stop).abs(), all));
-        list.push(Closed {
+        let sum = Closed {
             id: t.id,
             side: t.side,
             units: all,
@@ -61,9 +62,12 @@ pub fn closed(account: &Account) -> Vec<Closed> {
             profit,
             r: risk.filter(|risk| *risk > 0.0).map(|risk| profit / risk),
             unclear: unclear || t.unclear,
-        });
+        };
+        by_id.insert(t.id, (place, sum));
     }
-    list
+    let mut list: Vec<_> = by_id.into_values().collect();
+    list.sort_unstable_by_key(|(place, _)| *place);
+    list.into_iter().map(|(_, sum)| sum).collect()
 }
 
 #[derive(Debug, Clone, PartialEq)]

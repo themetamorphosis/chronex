@@ -22,6 +22,22 @@ export const pickInBar = async (title, name) => {
   await page.run(`[...document.querySelectorAll(".replay-menu .menu button")].find((b) => b.innerText.trim() === ${JSON.stringify(name)}).click()`);
 };
 
+/**
+ * Tells whether a candle is one that could be seen at a time: its high, low and close must come from minutes that were
+ * over by then. Good for the 5000 minutes before `end`.
+ */
+export async function knowable(symbol, end) {
+  const { candles } = await ask(`/api/candles?symbol=${symbol}&tf=1m&before=${end}&limit=5000`);
+  const close = (a, b) => Math.abs(a - b) < 1e-9;
+  const fits = (candle, now) => {
+    const past = candles.filter(([time]) => time >= candle[0] && time + 60 <= now);
+    if (!past.length || candle[0] < candles[0][0]) return false;
+    const [high, low] = [Math.max(...past.map((m) => m[2])), Math.min(...past.map((m) => m[3]))];
+    return close(candle[2], high) && close(candle[3], low) && close(candle[4], past.at(-1)[4]);
+  };
+  return Object.assign(fits, { minutes: candles });
+}
+
 /** Makes a session on the server and opens the page in it. */
 export async function openSession(symbol, start, more, openPage) {
   const made = await (

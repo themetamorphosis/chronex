@@ -3,7 +3,7 @@
 use chrono::{DateTime, Datelike, Days, NaiveDate, TimeZone, Timelike, Weekday};
 use chrono_tz::{America::New_York, Tz};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Timeframe {
     Minutes(u32),
     Day,

@@ -202,7 +202,6 @@ pub struct Account {
 pub fn play(terms: &Terms, minutes: &[Minute], actions: &[(u32, Action)], now: u32) -> Result<Account, String> {
     let seen = visible(minutes, now);
     let first = actions.first().map_or(now, |(time, _)| *time).min(now);
-    let mut done = visible(seen, first).len();
     let last = *visible(seen, first).last().ok_or("There are no prices yet at that time.")?;
     let mut account = Account {
         terms: *terms,
@@ -219,12 +218,10 @@ pub fn play(terms: &Terms, minutes: &[Minute], actions: &[(u32, Action)], now: u
             return Err(format!("An order can only be placed at a whole minute, and {time} isn't one."));
         }
         // Rule 4: only the minutes from here on can fill what the action changes.
-        let until = visible(seen, *time).len().max(done);
-        account.watch(&seen[done..until]);
-        done = until;
+        account.advance(minutes, *time);
         account.act(*time, action)?;
     }
-    account.watch(&seen[done..]);
+    account.advance(minutes, now);
     Ok(account)
 }
 
@@ -261,6 +258,13 @@ fn waits_for_rise(side: Side, kind: Pending) -> bool {
 }
 
 impl Account {
+    /// The same account at a later `now`, if the user does nothing until then. An earlier one changes nothing.
+    pub fn advance(&mut self, minutes: &[Minute], now: u32) {
+        let done = minutes.partition_point(|m| m.time <= self.last.time);
+        let until = visible(minutes, now).len().max(done);
+        self.watch(&minutes[done..until]);
+    }
+
     /// What a market order fills at right now. Rule 3.
     pub fn market(&self, side: Side) -> i64 {
         self.slipped(side, quotes(&self.last, side)[3])
@@ -400,7 +404,7 @@ impl Account {
         });
     }
 
-    fn act(&mut self, time: u32, action: &Action) -> Result<(), String> {
+    pub fn act(&mut self, time: u32, action: &Action) -> Result<(), String> {
         match *action {
             Action::Market { side, units, stop, target } => {
                 let entry = self.market(side);

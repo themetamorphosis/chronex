@@ -88,7 +88,7 @@ export class Values {
       if (this.known.get(id)?.asks === asks) continue;
       this.known.set(id, { asks, have: new Set(), rows: new Map(), boxes: questions.map(() => new Map()), moments: questions.map(() => new Set()) });
     }
-    this.prune(now.candles);
+    this.prune(now);
     void this.fill();
     return back;
   }
@@ -116,11 +116,15 @@ export class Values {
     }
   }
 
-  private prune(candles: Candle[]) {
+  private prune({ candles, tf }: Current) {
     const [first, last] = [candles[0][0], candles.at(-1)![0]];
-    for (const { have, rows } of this.known.values()) {
+    const end = endOf(last, tf);
+    for (const { have, rows, boxes, moments } of this.known.values()) {
       if (have.size <= candles.length + SPARE) continue;
       for (const time of have) if (time < first || time > last) (have.delete(time), rows.delete(time));
+      // Ones with a candle that is still loaded stay whole.
+      for (const list of boxes) for (const [start, [, from, to]] of list) if (to < first || from > last) list.delete(start);
+      for (const list of moments) for (const time of list) if (time < first || time >= end) list.delete(time);
     }
   }
 

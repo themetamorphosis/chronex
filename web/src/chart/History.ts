@@ -475,6 +475,7 @@ export class History {
     }
     // When it follows, the candle that was in the middle no longer is.
     this.placed = follow && place.time !== null ? { position: NaN, spacing, width: 0 } : this.position();
+    this.dropOld();
     this.point();
     void this.fill();
     return true;
@@ -549,6 +550,21 @@ export class History {
     this.place = place;
     this.placed = this.position();
     this.point();
+  }
+
+  /**
+   * While a replay plays, candles only come. Once there is a page too many, the oldest go, as far as they aren't on
+   * screen. Not one at a time, because then everything is drawn again.
+   */
+  private dropOld() {
+    const range = this.chart.timeScale().getVisibleLogicalRange();
+    const extra = this.extra();
+    if (!range || extra < PAGE) return;
+    const drop = Math.min(extra, Math.floor(range.from - this.margin(range)));
+    if (drop < PAGE) return;
+    this.candles = this.candles.slice(drop);
+    this.moreBefore = true;
+    this.draw();
   }
 
   /** How many candles are more than needed. Zoomed far out on a wide screen, more are kept. */

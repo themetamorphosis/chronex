@@ -146,3 +146,35 @@ test("another kind of candles has other values", async () => {
   assert.deepEqual(values.row(1, time), [1.02]);
   values.dispose();
 });
+
+test("a long playback drops the boxes and moments of candles that are gone, and no others", async () => {
+  const start = at("2024-02-05T00:00Z");
+  const page = (n) => Array.from({ length: 5000 }, (_, i) => [start + (n * 5000 + i) * 60]);
+  const current = { symbol: "EUR_USD", decimals: 5, tf: "1m", candles: page(0), session: 1, now: start + 5000 * 60 };
+  const HOUR = 3600;
+  const { values, asked } = valuesOf("timings", {}, current, ({ from, until, asks }) => {
+    const hours = [];
+    for (let time = Math.ceil(from / HOUR) * HOUR; time <= until; time += HOUR) hours.push(time);
+    return {
+      times: Array.from({ length: (until - from) / 60 + 1 }, (_, i) => from + i * 60),
+      results: asks.map(({ kind }) => (kind === "moment" ? hours : hours.map((time) => [time, time, Math.min(time + 1800, until), 1.2, 1.1]))),
+    };
+  });
+  values.update();
+  for (let n = 0; n < 12; n++) {
+    await settled();
+    assert.equal(asked.length, n + 1);
+    asked[n].reply();
+    await settled();
+    [current.candles, current.now] = [page(n + 1), start + (n + 2) * 5000 * 60];
+    values.update();
+  }
+  const [first, last] = [current.candles[0][0], current.candles.at(-1)[0]];
+  for (const list of [...values.boxes(1).map((boxes) => [...boxes.keys()]), ...values.moments(1).map((times) => [...times])]) assert.ok(list.length < 450, `${list.length} are kept`);
+  asked.at(-1).reply();
+  await settled();
+  const within = (list) => list.filter((time) => time >= first && time <= last).length;
+  // 5000 minutes that begin at a whole hour have 84 of those.
+  assert.equal(within([...values.boxes(1)[0].keys()]), 84);
+  assert.equal(within([...values.moments(1)[3]]), 84);
+});

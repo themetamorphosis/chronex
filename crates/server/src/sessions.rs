@@ -60,6 +60,9 @@ const MOST_SLIPPAGE: f64 = 1000.0;
 pub struct Sessions {
     prices: Prices,
     db: Mutex<Connection>,
+    /// What the sessions looked like last, with their revision. Working that out goes over every minute since the first
+    /// order, which can be years.
+    accounts: Mutex<HashMap<i64, (String, Arc<Account>)>>,
 }
 
 struct Session {
@@ -136,7 +139,30 @@ impl Sessions {
         let db = Connection::open(file)
             .and_then(|db| db.execute_batch(TABLES).map(|()| db))
             .map_err(|e| format!("can't use {}: {e}", file.display()))?;
-        Ok(Sessions { prices, db: Mutex::new(db) })
+        Ok(Sessions { prices, db: Mutex::new(db), accounts: Mutex::default() })
+    }
+
+    /// The account at the session's `now`. Whoever asks holds the database, so it can't change meanwhile.
+    fn known(&self, db: &Connection, session: &Session) -> Result<Arc<Account>, Problem> {
+        let revision = revision(db, session.id, session.now)?;
+        if let Some((of, account)) = self.accounts().get(&session.id)
+            && *of == revision
+        {
+            return Ok(account.clone());
+        }
+        let (symbol, minutes) = self.prices(&session.symbol)?;
+        let account = tv_sim::play(&session.terms(symbol), minutes, &actions(db, session.id)?, session.now)?;
+        Ok(self.remember(session.id, revision, account))
+    }
+
+    fn remember(&self, session: i64, revision: String, account: Account) -> Arc<Account> {
+        let account = Arc::new(account);
+        self.accounts().insert(session, (revision, account.clone()));
+        account
+    }
+
+    fn accounts(&self) -> MutexGuard<'_, HashMap<i64, (String, Arc<Account>)>> {
+        self.accounts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
@@ -219,12 +245,11 @@ impl Sessions {
 
     /// The session at its `now`, with the notes on its trades. With a `revision` only if it still has that one: whoever
     /// shows an earlier time must not get what happened after it.
-    fn played(&self, id: &str, query: &HashMap<String, String>) -> Result<(Session, Account, Notes), Problem> {
+    fn played(&self, id: &str, query: &HashMap<String, String>) -> Result<(Session, Arc<Account>, Notes), Problem> {
         let db = self.db();
         let session = find(&db, id)?;
         unchanged(&db, &session, query.get("revision").map(|text| json!(text)).as_ref())?;
-        let (symbol, minutes) = self.prices(&session.symbol)?;
-        let account = tv_sim::play(&session.terms(symbol), minutes, &actions(&db, session.id)?, session.now)?;
+        let account = self.known(&db, &session)?;
         let notes = notes(&db, session.id)?;
         Ok((session, account, notes))
     }
@@ -263,8 +288,7 @@ impl Sessions {
         // Held until it is saved, so the trade can't be undone in between.
         let db = self.db();
         let session = find(&db, id)?;
-        let (symbol, minutes) = self.prices(&session.symbol)?;
-        let account = tv_sim::play(&session.terms(symbol), minutes, &actions(&db, session.id)?, session.now)?;
+        let account = self.known(&db, &session)?;
         let number = trade.parse().ok().filter(|id| account.fills.iter().any(|f| f.id == *id));
         let number: u32 = number.ok_or_else(|| format!("There is no trade \"{trade}\"."))?;
         save_note(&db, session.id, number, text, &tags)
@@ -303,8 +327,8 @@ impl Sessions {
     fn account(&self, id: &str) -> Result<Value, Problem> {
         let db = self.db();
         let session = find(&db, id)?;
-        let (symbol, minutes) = self.prices(&session.symbol)?;
-        let account = tv_sim::play(&session.terms(symbol), minutes, &actions(&db, session.id)?, session.now)?;
+        let (symbol, _) = self.prices(&session.symbol)?;
+        let account = self.known(&db, &session)?;
         Ok(json!({
             "now": session.now,
             "revision": revision(&db, session.id, session.now)?,
@@ -322,6 +346,7 @@ impl Sessions {
         db.execute("DELETE FROM notes WHERE session = ?1", [session.id])?;
         db.execute("DELETE FROM sessions WHERE id = ?1", [session.id])?;
         db.commit()?;
+        self.accounts().remove(&session.id);
         Ok(json!({ "deleted": session.id }))
     }
 
@@ -390,23 +415,31 @@ impl Sessions {
             reach_price(&body, symbol, minutes, session.now)?
         };
         let terms = session.terms(symbol);
-        let actions = actions(&db, session.id)?;
+        let before = self.known(&db, &session)?;
+        let at = |now| {
+            if now < session.now {
+                return Ok(tv_sim::play(&terms, minutes, &actions(&db, session.id)?, now)?);
+            }
+            let mut account = Account::clone(&before);
+            account.advance(minutes, now);
+            Ok::<_, Problem>(account)
+        };
         let mut stopped = None;
         if now < session.now {
-            let trades = tv_sim::play(&terms, minutes, &actions, session.now)?.trades_after(now);
+            let trades = before.trades_after(now);
             if trades > 0 && !undo {
                 let trades = if trades == 1 { "1 trade".to_string() } else { format!("{trades} trades") };
                 let text = format!("Going back to {} undoes {trades}.", date(now));
                 return Err(Problem(StatusCode::CONFLICT, text));
             }
         }
-        let mut account = tv_sim::play(&terms, minutes, &actions, now)?;
+        let mut account = at(now)?;
         if (jump || step.is_none())
             && let Some(time) = account.first_fill_after(session.now)
         {
             if time < now || missed.is_some() {
                 now = time;
-                account = tv_sim::play(&terms, minutes, &actions, now)?;
+                account = at(now)?;
             }
             let reasons = account.fills.iter().filter(|f| f.time == time);
             stopped = Some(reasons.map(|f| orders::reason(symbol, f)).collect::<Vec<_>>().join(" "));
@@ -426,6 +459,8 @@ impl Sessions {
         db.execute("UPDATE sessions SET now = ?1 WHERE id = ?2", params![now, session.id])?;
         let revision = revision(&db, session.id, now)?;
         db.commit()?;
+        let filled = orders::fills(symbol, filled);
+        let account = self.remember(session.id, revision.clone(), account);
         let changed = tf.and_then(|tf| tv_sim::changed(minutes, session.now, now, tf, MOST));
         Ok(json!({
             "now": now,
@@ -433,7 +468,7 @@ impl Sessions {
             "candles": changed.map(|c| api::rows(symbol, &c)),
             "account": orders::account(&account),
             "quotes": orders::quotes(&account),
-            "filled": orders::fills(symbol, filled),
+            "filled": filled,
             "stopped": stopped,
         }))
     }
@@ -463,15 +498,27 @@ impl Sessions {
         let db = self.db();
         let session = find(&db, id)?;
         unchanged(&db, &session, expected)?;
-        let (symbol, minutes) = self.prices(&session.symbol)?;
-        let terms = session.terms(symbol);
-        let mut actions = actions(&db, session.id)?;
-        let before = tv_sim::play(&terms, minutes, &actions, session.now)?;
+        let (symbol, _) = self.prices(&session.symbol)?;
+        let before = self.known(&db, &session)?;
         let new = before.actions(&ask)?;
-        actions.extend(new.iter().map(|action| (session.now, action.clone())));
-        let account = tv_sim::play(&terms, minutes, &actions, session.now)?;
+        let mut account = Account::clone(&before);
+        for action in &new {
+            account.act(session.now, action)?;
+        }
+        let answer = |revision: &str| {
+            json!({
+                "now": session.now,
+                "revision": revision,
+                "account": orders::account(&account),
+                "quotes": orders::quotes(&account),
+                "filled": orders::fills(symbol, &account.fills[before.fills.len()..]),
+            })
+        };
 
-        if !preview {
+        if preview {
+            return Ok(answer(&revision(&db, session.id, session.now)?));
+        }
+        {
             let db = db.unchecked_transaction()?;
             for action in &new {
                 let text = serde_json::to_string(action).map_err(|e| e.to_string())?;
@@ -480,13 +527,10 @@ impl Sessions {
             }
             db.commit()?;
         }
-        Ok(json!({
-            "now": session.now,
-            "revision": revision(&db, session.id, session.now)?,
-            "account": orders::account(&account),
-            "quotes": orders::quotes(&account),
-            "filled": orders::fills(symbol, &account.fills[before.fills.len()..]),
-        }))
+        let revision = revision(&db, session.id, session.now)?;
+        let answer = answer(&revision);
+        self.remember(session.id, revision, account);
+        Ok(answer)
     }
 
     fn reach(&self, symbol: &Symbol, minutes: &[Minute], time: u32) -> Result<u32, String> {

@@ -28,29 +28,38 @@ const onlyRefusals = () => {
 /**
  * From now on the page's requests can be disturbed. A rule is `[what, method and address]`, and the first that fits
  * counts: `hold` keeps the answer back until `release`, `lose` lets the server do it but drops its answer, `fail`
- * never reaches the server.
+ * never reaches the server. A third part names a gate of its own, which can be released before the others.
+ * `net.orders` has every order and preview with what the server said.
  */
 async function disturb(...rules) {
   await page.run(`(() => {
-    window.net ??= { real: window.fetch.bind(window), log: [] };
+    window.net ??= { real: window.fetch.bind(window), log: [], orders: [] };
     net.rules = ${JSON.stringify(rules)};
-    net.gate ??= new Promise((open) => (net.open = open));
+    net.gates ??= {};
     window.fetch = async (path, how = {}) => {
-      const name = (how.method ?? "GET") + " " + path;
-      net.log.push(name);
-      const [what] = net.rules.find(([, pattern]) => new RegExp(pattern).test(name)) ?? [];
+      const asked = (how.method ?? "GET") + " " + path;
+      net.log.push(asked);
+      const [what, , name = "all"] = net.rules.find(([, pattern]) => new RegExp(pattern).test(asked)) ?? [];
       if (what === "fail") throw new TypeError("Failed to fetch");
       const answer = await net.real(path, how);
+      if (/\\/orders$/.test(path)) {
+        const { preview = false, revision } = JSON.parse(how.body);
+        net.orders.push({ preview, revision, status: answer.status, answer: await answer.clone().json() });
+      }
       if (what === "lose") throw new TypeError("Failed to fetch");
       if (what === "hold") await new Promise((done, failed) => {
-        net.gate.then(done);
+        (net.gates[name] ??= Promise.withResolvers()).promise.then(done);
         how.signal?.addEventListener("abort", () => failed(how.signal.reason));
       });
       return answer;
     };
   })()`);
 }
-const release = () => page.run(`(() => { net.rules = []; net.open(); net.gate = undefined; })()`);
+const release = (gate) =>
+  page.run(`(() => {
+    for (const name of ${JSON.stringify(gate ? [gate] : null)} ?? Object.keys(net.gates)) (net.gates[name]?.resolve(), delete net.gates[name]);
+    net.rules = ${gate ? `net.rules.filter(([, , name]) => name !== ${JSON.stringify(gate)})` : "[]"};
+  })()`);
 const requests = () => page.run("net.log");
 /** Every price in the legend, the newest candle's if the mouse is beside the chart. */
 const closing = async () => {
@@ -163,7 +172,7 @@ test("Continue doesn't open a session any more once another symbol is chosen", a
   await disturb(["hold", "POST /api/sessions"], ["fail", "/account"]);
   await startAtDate();
   await press('[title="Close replay"]');
-  await page.run(`(() => { net.rules = [["fail", "/account"]]; net.open(); })()`);
+  await page.run(`(() => { net.rules = [["fail", "/account"]]; Object.values(net.gates).forEach((gate) => gate.resolve()); })()`);
   await wait(500);
   assert.equal(await has(".replay-bar"), false, "a failure doesn't open it again");
   assert.equal(await has(".problem"), false);
@@ -423,12 +432,46 @@ test("a click while a step is under way doesn't trade at the price after it", as
   assert.deepEqual(page.errors, []);
 });
 
+test("what is approved is what the server executes, whatever is still waiting for its turn", async () => {
+  await openSession("EUR_USD", NOW, { tf: "1m", panel: true, size: { value: "100", unit: "risk" } }, open);
+  await disturb();
+  await press(".quotes .buy");
+  await setInput("Stop loss", "20");
+  const ready = () => until("the preview", async () => !(await page.run(`document.querySelector(".place").disabled`)) && !(await has(".outcome .old")));
+  let placed = 0;
+  for (const waiting of [0, 1, 3]) {
+    await ready();
+    const approved = (await page.run("net.orders")).findLast((o) => o.preview);
+    const text = await page.text(".place");
+    await disturb(["hold", "/move"]);
+    for (let i = 0; i < waiting; i++) await forward();
+    const count = (await page.run("net.orders")).filter((o) => !o.preview).length;
+    await press(".place");
+    await release();
+    await until("the end of the steps", async () => (await page.text(".clock")).includes(new Date(((await session()).now + 6 * 3600) * 1000).toISOString().slice(11, 19)));
+    await wait(300);
+    const sent = (await page.run("net.orders")).filter((o) => !o.preview).slice(count);
+    if (!waiting) {
+      assert.equal(sent.length, 1, text);
+      assert.deepEqual([sent[0].status, sent[0].revision], [200, approved.revision]);
+      const lots = (it) => it.answer.account.positions.at(-1);
+      assert.deepEqual(lots(sent[0]), lots(approved), "the same position as in the preview");
+      placed++;
+      await press(".quotes .buy");
+      await setInput("Stop loss", "20");
+    } else assert.deepEqual(sent, [], `nothing is executed after ${waiting} steps that weren't there yet`);
+    assert.equal((await trades()).account.positions.length, placed);
+  }
+  assert.deepEqual(page.errors, []);
+});
+
 test("a late step of one session never reaches the chart of another", async () => {
   const other = await post("/api/sessions", { name: "Other", symbol: "EUR_USD", start: NOW });
   await openSession("EUR_USD", NOW - 60, { tf: "4h", step: "15m" }, open);
   const { id } = await session();
   for (const how of ["hold", "fail"]) {
-    await disturb(["hold", `sessions/${id}/move`], [how, `sessions/${other.id}/candles`]);
+    await disturb(["hold", `sessions/${id}/move`, "step"], [how, `sessions/${other.id}/candles`]);
+    const log = await page.record();
     await pickInBar("Step size", "Auto");
     await forward();
     await until("the end of the candle", async () => (await ask(`/api/sessions/${id}`)).now === at("2024-02-14T14:00Z"));
@@ -437,8 +480,16 @@ test("a late step of one session never reaches the chart of another", async () =
     await press(`[data-session="${other.id}"] .pick`, "Open");
     await until("the other session", async () => (await memory()).replay === other.id);
     await until("its question", async () => (await requests()).some((r) => r.includes(`sessions/${other.id}/candles`)));
-    // Only the step's answer comes now.
-    await page.run(`(() => { const { rules } = net; net.rules = rules.slice(1); const { open } = net; net.held = net.gate; net.gate = new Promise((done) => (net.open = done)); open(); })()`);
+    // Whatever the legend says from here on, also for a moment.
+    await away();
+    await page.run(`(() => {
+      window.legends = [];
+      const look = () => legends.push(document.querySelector(".legend").innerText);
+      window.looking?.disconnect();
+      (window.looking = new MutationObserver(look)).observe(document.querySelector(".legend"), { subtree: true, childList: true, characterData: true });
+    })()`);
+    // Only the step's answer comes now. The candles of the other one are still missing.
+    await release("step");
     await wait(300);
     const [whole] = (await ask(`/api/candles?symbol=EUR_USD&tf=4h&before=${NOW}&limit=1`)).candles;
     await away();
@@ -446,6 +497,19 @@ test("a late step of one session never reaches the chart of another", async () =
     await release();
     await page.shortcut("KeyR", ALT);
     await until("its own candle", async () => (await closing()) === AT_47);
+    assert.ok(!(await page.run("legends")).some((text) => text.includes(ohlc(whole))), how);
+    page.stopRecording();
+    // The other one was at its time all along, and no answer about it says more.
+    let checked = 0;
+    for (const { url, answer } of log) {
+      if (!url.includes(`sessions/${other.id}/candles`)) continue;
+      const found = await answer?.catch(() => undefined);
+      if (!found) continue;
+      const [last] = found.candles.slice(-1);
+      assert.ok(found.now === NOW && last[0] < NOW && last[4] === Number(AT_47), `${url}: ${last}`);
+      checked++;
+    }
+    assert.ok(checked, "an answer about the other session");
     if (how === "fail") break;
     await ask(`/api/sessions/${id}`);
     await post(`/api/sessions/${id}/move`, { to: NOW - 60 });

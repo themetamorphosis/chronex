@@ -58,6 +58,7 @@ results: build
 
 late: build
 	node web/tests/late.units.test.mjs
+	node web/tests/history.units.test.mjs
 	node web/tests/late.test.mjs
 	node web/tests/hole.test.mjs
 

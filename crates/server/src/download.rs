@@ -93,32 +93,49 @@ fn fill(history: &Path, symbol: Symbol, settings: &Settings) -> Result<(), Strin
 
     let todo: Vec<_> = missing.iter().copied().filter(|&day| saved(day).is_none()).collect();
     println!("{}: {} days missing, {} already saved", symbol.name, missing.len(), missing.len() - todo.len());
-    let empty = fetch_all(&todo, symbol, settings, |day, minutes| write_safely(&day_file(day), minutes, symbol))?;
+    let empty = fetch_all(&todo, symbol, settings, |day, minutes| {
+        write_safely(&day_file(day), || minutes.iter().map(|m| Ok(*m)), symbol).map(|_| ())
+    })?;
     check_empty_days(&empty, &missing)?;
 
-    let mut all = old.clone();
-    let mut finished = Vec::new();
-    for &day in missing.iter().filter(|day| !empty.contains(day)) {
-        all.extend(saved(day).ok_or_else(|| format!("the saved day {day} can't be read back"))?);
-        finished.push(day_file(day));
-    }
-    if !finished.is_empty() {
-        all.sort_by_key(|m| m.time);
-        tv_core::check_order(&all)?;
+    let new: Vec<_> = missing.into_iter().filter(|day| !empty.contains(day)).collect();
+    let mut added = 0;
+    if !new.is_empty() {
         // Keeps the file from before this download, in case the new prices turn out to be wrong.
         let previous = history.join(format!("{}_M1.previous.csv.gz", symbol.id));
-        write_safely(&previous, &old, symbol)?;
-        write_safely(&path, &all, symbol)?;
-        for file in &finished {
-            fs::remove_file(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        write_safely(&previous, || old.iter().map(|m| Ok(*m)), symbol)?;
+        added = write_safely(&path, || merged(&old, &new, saved), symbol)? - old.len();
+        for file in new.iter().map(|day| day_file(*day)) {
+            fs::remove_file(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         }
     }
-    println!("{}: added {} minutes on {} days", symbol.name, all.len() - old.len(), finished.len());
+    println!("{}: added {added} minutes on {} days", symbol.name, new.len());
     if !empty.is_empty() {
         let days: Vec<_> = empty.iter().map(NaiveDate::to_string).collect();
         println!("{}: no prices for {} (holiday, or not published yet)", symbol.name, days.join(", "));
     }
     Ok(())
+}
+
+/// The old minutes with those of the new days in between, one day at a time: all of them together are hundreds of
+/// megabytes. The old ones have nothing on the new days.
+fn merged(
+    old: &[Minute],
+    new: &[NaiveDate],
+    saved: impl Fn(NaiveDate) -> Option<Vec<Minute>>,
+) -> impl Iterator<Item = Result<Minute, String>> {
+    let mut rest = old;
+    new.iter().map(Some).chain([None]).flat_map(move |day| {
+        let until = day.map_or(rest.len(), |day| rest.partition_point(|m| date(m.time) < *day));
+        let (before, later) = rest.split_at(until);
+        rest = later;
+        let day: Vec<_> = match day.map(|day| saved(*day).ok_or(day)) {
+            None => vec![],
+            Some(Ok(minutes)) => minutes.into_iter().map(Ok).collect(),
+            Some(Err(day)) => vec![Err(format!("the saved day {day} can't be read back"))],
+        };
+        before.iter().map(|m| Ok(*m)).chain(day)
+    })
 }
 
 fn date(time: u32) -> NaiveDate {
@@ -358,21 +375,37 @@ fn combine(symbol: Symbol, day: NaiveDate, bid: &[Record], ask: &[Record]) -> Re
     Ok(minutes.zip(traded).filter(|(m, traded)| *traded && market_open(symbol.id, m.time)).map(|(m, _)| m).collect())
 }
 
-/// Writes next to the target, reads it back, and only then puts it in place in one move.
-fn write_safely(path: &Path, minutes: &[Minute], symbol: Symbol) -> Result<(), String> {
+/// Writes next to the target, reads it back, and only then puts it in place in one move. Tells how many minutes it has.
+/// `minutes` is asked twice, so that they never have to be in memory all at once.
+fn write_safely<I>(path: &Path, minutes: impl Fn() -> I, symbol: Symbol) -> Result<usize, String>
+where
+    I: Iterator<Item = Result<Minute, String>>,
+{
     let mut new = PathBuf::from(path).into_os_string();
     new.push(".new");
     let new = PathBuf::from(new);
     let at_new = |e: std::io::Error| format!("{}: {e}", new.display());
 
     let file = File::create(&new).map_err(at_new)?;
-    let mut file = tv_core::write(file, minutes, symbol.decimals).map_err(at_new)?;
+    let mut file = tv_core::write_each(file, minutes(), symbol.decimals).map_err(at_new)?;
     file.flush().and_then(|_| file.sync_all()).map_err(at_new)?;
-    if crate::load(&new, symbol)? != minutes {
+    let (mut expected, mut count) = (minutes(), 0);
+    let file = File::open(&new).map_err(at_new)?;
+    let in_new = |e: String| format!("{}: {e}", new.display());
+    // Reading also checks their order.
+    for minute in tv_core::stream(file, symbol.decimals).map_err(in_new)? {
+        let minute = minute.map_err(in_new)?;
+        if expected.next() != Some(Ok(minute)) {
+            return Err(format!("{} doesn't read back the same, so it isn't used", new.display()));
+        }
+        count += 1;
+    }
+    if expected.next().is_some() {
         return Err(format!("{} doesn't read back the same, so it isn't used", new.display()));
     }
     fs::rename(&new, path).map_err(at_new)?;
-    File::open(path.parent().unwrap()).and_then(|dir| dir.sync_all()).map_err(at_new)
+    File::open(path.parent().unwrap()).and_then(|dir| dir.sync_all()).map_err(at_new)?;
+    Ok(count)
 }
 
 #[cfg(test)]
@@ -398,6 +431,44 @@ mod tests {
         );
         assert!(unpack(&packed[..packed.len() - 8]).is_err());
         assert!(unpack(b"<html>busy</html>").is_err());
+    }
+
+    /// All days are already saved, so nothing is downloaded. The old minutes are in memory once, and not again for
+    /// putting the new ones in between, writing or checking.
+    #[test]
+    fn filling_a_long_history_keeps_it_in_memory_once() {
+        let history = std::env::temp_dir().join(format!("chronex-memory-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&history);
+        let symbol = Symbol::find("EUR_USD").unwrap();
+        let partial = history.join("partial/EUR_USD");
+        fs::create_dir_all(&partial).unwrap();
+        let first = day("2024-03-04");
+        let start = first.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp() as u32;
+        let all: Vec<_> = (0..130_000)
+            .map(|i| Minute { time: start + i * 60, bid: [107112; 4], ask: [107113; 4], volume: i })
+            .filter(|m| date(m.time).weekday() != Weekday::Sat)
+            .collect();
+        let new = [day("2024-03-06"), day("2024-04-10")];
+        let old: Vec<_> = all.iter().copied().filter(|m| !new.contains(&date(m.time))).collect();
+        for day in new {
+            let minutes: Vec<_> = all.iter().copied().filter(|m| date(m.time) == day).collect();
+            tv_core::write(File::create(partial.join(format!("{day}.csv.gz"))).unwrap(), &minutes, 5).unwrap();
+        }
+        let path = history.join(symbol.file_name());
+        tv_core::write(File::create(&path).unwrap(), &old, 5).unwrap();
+        let settings = Settings {
+            source: "http://127.0.0.1:9".into(),
+            from: None,
+            pause: None,
+            until: date(all[all.len() - 1].time),
+            retry_wait: Duration::ZERO,
+        };
+        let once = size_of_val(&old[..]);
+        let most = crate::memory::most(|| fill(&history, symbol, &settings).unwrap());
+        assert!(crate::load(&path, symbol).unwrap() == all);
+        fs::remove_dir_all(&history).unwrap();
+        // Reading makes room for up to twice as many while it doesn't know how many there are.
+        assert!(most < once * 5 / 2, "{most} bytes for {once} bytes of minutes");
     }
 
     #[test]

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { until } from "./browser.mjs";
-import { app, page, open, press, setInput } from "./looks.mjs";
-import { ask, at, has, memory, openSession, session } from "./replay.mjs";
+import { app, page, open, press, setInput, shows } from "./looks.mjs";
+import { ask, at, has, knowable, memory, openSession, session } from "./replay.mjs";
 import { source } from "./source.mjs";
 
 const { crosshairTime, money, percent, r } = await source("format.ts");
@@ -137,6 +137,38 @@ test("statistics add up, notes stay, and an old trade shows without moving the c
   const total = lines.slice(1).reduce((sum, line) => sum + Number(line.split(",")[profit]), 0);
   assert.ok(Math.abs(total - s.net) < 0.02, `${total}`);
   assert.ok(lines.some((line) => line.endsWith(',news; A+,"Too early, ""again"""')));
+  assert.deepEqual(page.errors, []);
+});
+
+test("showing an old trade gives away nothing of the candles that aren't over", async () => {
+  const id = await traded();
+  // 14:34, in the middle of a candle of every interval below.
+  const now = START + 86400 + 47 * 60;
+  await post(`${id}/move`, { to: now, undo: true });
+  const fits = await knowable("EUR_USD", now + 86400);
+  await open({ symbol: "EUR_USD", replay: id, tf: "15m", panel: true, zone: ZONE }, "15m");
+  await tab("Trades");
+  await until("the trades", () => has('[data-trade="1"]'));
+  const log = await page.record();
+  for (const tf of ["15m", "4h", "D", "1h"]) {
+    await press(".intervals > button", tf);
+    await shows(tf === "D" ? "1D" : tf);
+    for (const trade of [1, 2]) {
+      await press(`[data-trade="${trade}"] td:nth-child(3)`);
+      await new Promise((done) => setTimeout(done, 200));
+    }
+  }
+  // Some never get one, because the page didn't want them any more.
+  await new Promise((done) => setTimeout(done, 500));
+  page.stopRecording();
+  let checked = 0;
+  for (const { url, answer } of log) {
+    const body = await answer?.catch(() => undefined);
+    if (!body?.candles?.length || body.more_after) continue;
+    assert.ok(fits(body.candles.at(-1), now), `${url}: ${body.candles.at(-1)} isn't what could be seen at ${now}`);
+    checked++;
+  }
+  assert.ok(checked >= 4, `${checked} answers checked`);
   assert.deepEqual(page.errors, []);
 });
 

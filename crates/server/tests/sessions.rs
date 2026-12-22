@@ -447,3 +447,162 @@ fn jumps_to_a_session_and_to_a_price() {
         assert!(reply["error"].as_str().unwrap().contains(word), "{body}: {reply}");
     }
 }
+
+/// Twelve days of prices that jump around, over a weekend and the change to summer time in New York.
+fn random_prices(symbol: &Symbol) -> Vec<Minute> {
+    let (mut price, size) = if symbol.id == "EUR_USD" { (110_000, 15) } else { (2_000_000, 300) };
+    // Monday 4 March 2024.
+    let first = 1_709_510_400;
+    let open = |time: &u32| tv_core::market_open(symbol.id, *time) && fastrand::u32(..20) > 0;
+    let times: Vec<u32> = (0..12 * 1440).map(|i| first + i * 60).filter(open).collect();
+    let mut minute = |time| {
+        let open = price;
+        let close = open + fastrand::i32(-size..=size);
+        let (high, low) = (open.max(close) + fastrand::i32(0..size), open.min(close) - fastrand::i32(0..size));
+        price = close;
+        let (bid, spread) = ([open, high, low, close], fastrand::i32(1..size));
+        Minute { time, bid, ask: bid.map(|p| p + spread), volume: 1 + time % 7 }
+    };
+    times.into_iter().map(&mut minute).collect()
+}
+
+/// Random moves and trades. After each one, everything about the session is also asked from a server that has the same
+/// saved work and no price at all after `now`. It can't know what comes later, so the answers have to be the same.
+fn no_answer_knows_what_comes_later(seed: u64, moves: usize) -> [usize; 3] {
+    fastrand::seed(seed);
+    let folder = Folder::new();
+    let prices = SYMBOLS.map(|s| (s, random_prices(&s)));
+    let write = |folder: &Folder, s: &Symbol, minutes: &[Minute]| {
+        let file = File::create(folder.0.join("history").join(s.file_name())).unwrap();
+        tv_core::write(file, minutes, s.decimals).unwrap();
+    };
+    prices.iter().for_each(|(s, minutes)| write(&folder, s, minutes));
+    let server = Server::start(&folder);
+    let (symbol, minutes) = &prices[seed as usize % 2];
+    let random_time = || fastrand::u32(minutes[3000].time..minutes[minutes.len() - 1].time);
+    let body = json!({
+        "name": "Test", "symbol": symbol.id, "start": random_time(), "commission": 7, "slippage": 0.3,
+    });
+    let id = ok(server.post("/api/sessions", &body))["id"].clone();
+    let url = format!("/api/sessions/{id}");
+    let (mut trades, mut undone, mut values) = (0, 0, 0);
+    for _ in 0..moves {
+        let step = ["1m", "7m", "15m", "1h", "4h", "D"][fastrand::usize(..6)];
+        let mut body = match fastrand::u32(..8) {
+            0..=4 => json!({ "step": step, "jump": fastrand::bool() }),
+            5 | 6 => json!({ "back": step }),
+            _ => json!({ "to": random_time() }),
+        };
+        let chart = ["1m", "5m", "45m", "4h", "D", "W"][fastrand::usize(..6)];
+        body["tf"] = json!(chart);
+        let (status, mut moved) = server.post(&format!("{url}/move"), &body);
+        if status == 409 {
+            body["undo"] = json!(true);
+            moved = ok(server.post(&format!("{url}/move"), &body));
+            undone += 1;
+        }
+        let side = ["buy", "sell"][fastrand::usize(..2)];
+        let pips = || json!({ "pips": fastrand::u32(10..400) as f64 / 10.0 });
+        let near = moved["quotes"]["bid"].as_f64().unwrap() * (1.0 + fastrand::i32(-9..10) as f64 / 10_000.0);
+        let place =
+            |how: &str| json!({ "place": how, "side": side, "lots": 0.3, "stop_loss": pips(), "target": pips() });
+        let order = match fastrand::u32(..9) {
+            0..=2 => place("market"),
+            3 | 4 => {
+                let mut order = place(["limit", "stop"][fastrand::usize(..2)]);
+                order["price"] = json!((near * 1000.0).round() / 1000.0);
+                order
+            }
+            5 => json!({ "close": "all" }),
+            6 => json!({ "close": fastrand::u32(1..9), "lots": 0.1 }),
+            7 => json!({ "reverse": fastrand::u32(1..9) }),
+            _ => json!({ "break_even": fastrand::u32(1..9) }),
+        };
+        // Some aren't possible, which is fine: then nothing happens.
+        assert!([200, 400].contains(&server.post(&format!("{url}/orders"), &order).0), "{order}");
+
+        let now = ok(server.get(&url))["now"].as_u64().unwrap() as u32;
+        let short = Folder::new();
+        for (s, minutes) in &prices {
+            write(&short, s, &minutes[..minutes.partition_point(|m| m.time + 60 <= now)]);
+        }
+        fs::copy(folder.0.join("app.db"), short.0.join("app.db")).unwrap();
+        let short = (Server::start(&short), short);
+        let zone = ["UTC", "Asia/Tokyo", "America/New_York"][fastrand::usize(..3)];
+        let ask = [
+            json!({ "kind": "ema", "length": 9 }),
+            json!({ "kind": "rsi", "length": 14 }),
+            json!({ "kind": "atr", "length": 14 }),
+            json!({ "kind": "macd", "fast": 3, "slow": 7, "signal": 4 }),
+            json!({ "kind": "bollinger", "length": 5, "width": 2 }),
+            json!({ "kind": "vwap" }),
+            json!({ "kind": "previous" }),
+            json!({ "kind": "hours", "zone": "Asia/Tokyo", "start": "08:00", "end": "14:00" }),
+            json!({ "kind": "moment", "zone": "Europe/London", "at": "07:00" }),
+        ];
+        let ask = Value::from(ask.to_vec()).to_string().replace('"', "%22");
+        let from = now - fastrand::u32(60..200_000);
+        let until = now + fastrand::u32(0..200_000);
+        let times: Vec<_> = (0..20).map(|_| (now - 200_000 + fastrand::u32(..400_000)).to_string()).collect();
+        let times = times.join(",");
+        let about = format!("symbol={}&tf={chart}&session={id}", symbol.id);
+        for path in [
+            format!("{url}/account"),
+            format!("{url}/results?zone={zone}"),
+            format!("{url}/trades.csv?zone={zone}"),
+            format!("{url}/candles?tf={chart}&limit=300"),
+            format!("/api/indicators?{about}&from={from}&until={until}&ask={ask}"),
+            format!("/api/indicators?{about}&from={from}&until={until}&ask={ask}&candles=heikin"),
+            format!("/api/drawings/places?{about}&times={times}"),
+            format!("/api/drawings/places?{about}&times={times}&around=true"),
+        ] {
+            let found = ok(server.get(&path));
+            assert!(found == ok(short.0.get(&path)), "seed {seed}: {path} at {now} knows something later: {found}");
+            values += found["times"].as_array().map_or(0, Vec::len);
+        }
+        trades = trades.max(ok(server.get(&format!("{url}/results")))["trades"].as_array().unwrap().len());
+    }
+    [trades, undone, values]
+}
+
+#[test]
+fn results_the_file_indicators_and_drawings_know_nothing_later_either() {
+    let found = std::thread::scope(|scope| {
+        let jobs: Vec<_> =
+            (0..4).map(|seed| scope.spawn(move || no_answer_knows_what_comes_later(seed, 250))).collect();
+        jobs.into_iter().map(|job| job.join().unwrap()).collect::<Vec<_>>()
+    });
+    for [trades, undone, values] in &found {
+        assert!(*trades > 3 && *undone > 5 && *values > 5000, "too little happened: {found:?}");
+    }
+}
+
+/// What a position went through is worked out once, not for every preview and step.
+#[test]
+fn an_old_position_makes_nothing_slower() {
+    let folder = Folder::real();
+    let server = Server::start(&folder);
+    let session = |start: u32| server.create("EUR_USD", start)["id"].clone();
+    let end = START + 2 * 365 * 86400;
+    let (old, new) = (session(START), session(end));
+    let order = json!({ "place": "market", "side": "buy", "units": 1 });
+    ok(server.post(&format!("/api/sessions/{old}/orders"), &order));
+    ok(server.post(&format!("/api/sessions/{old}/move"), &json!({ "step": "12M" })));
+    ok(server.post(&format!("/api/sessions/{old}/move"), &json!({ "to": end })));
+    ok(server.post(&format!("/api/sessions/{new}/orders"), &order));
+    let mut preview = order.clone();
+    preview["preview"] = json!(true);
+    // The quickest of many, so that whatever else the computer does isn't counted.
+    let quickest = |id: &Value, what: &str, body: &Value| {
+        let once = |_| {
+            let start = std::time::Instant::now();
+            ok(server.post(&format!("/api/sessions/{id}/{what}"), body));
+            start.elapsed()
+        };
+        (0..40).map(once).min().unwrap()
+    };
+    for (what, body) in [("orders", &preview), ("move", &json!({ "step": "1m" }))] {
+        let [old, new] = [&old, &new].map(|id| quickest(id, what, body));
+        assert!(old < new * 3, "{what} takes {old:?} with an old position and {new:?} with a new one");
+    }
+}
