@@ -1,5 +1,5 @@
 import { PriceScaleMode, type IChartApi, type Logical } from "lightweight-charts";
-import { getCandles, moveSession, type Candle, type CandlePage, type Move, type SymbolInfo } from "../api";
+import { getCandles, moveSession, Refusal, type Candle, type CandlePage, type Move, type SymbolInfo } from "../api";
 import type { Place, PriceRange } from "../memory";
 import { countIn, type Range } from "../ranges";
 import type { Clock } from "../replay/Clock";
@@ -304,16 +304,19 @@ export class History {
 
   /**
    * Moves the replay clock and shows what changed. Tells whether the clock moved. With `room`, a jump: the chart goes
-   * to the newest candle and leaves that many pixels beside it.
+   * to the newest candle and leaves that many pixels beside it. Going back over trades throws until `undo` says yes.
    */
-  async move(clock: Clock, how: Move, room?: number) {
+  async move(clock: Clock, how: Move, room?: number, undo = false) {
     try {
       let complete = true;
+      let stopped: string | null = null;
       const moved = await clock.turn(async () => {
         const jump = room !== undefined;
-        const { now, candles } = await moveSession(clock.id, jump ? how : { ...how, tf: this.view!.tf });
+        const { candles, stopped: why, ...rest } = await moveSession(clock.id, { ...how, ...(!jump && { tf: this.view!.tf }), ...(undo && { undo }) });
+        const { now } = rest;
+        stopped = why;
         const before = clock.now;
-        clock.set(now);
+        clock.set(now, rest);
         complete = !jump && candles !== null && this.view!.clock === clock && this.change(candles);
         return now !== before;
       });
@@ -322,8 +325,10 @@ export class History {
       // A jump that went nowhere leaves the chart where it is.
       else if (room === undefined) await this.open(this.wanted);
       else if (moved) await this.open({ ...this.wanted, goto: { newest: room } });
+      if (stopped && this.wanted?.clock === clock) this.events.onProblem(stopped);
       return moved;
     } catch (e) {
+      if (e instanceof Refusal && e.status === 409) throw e;
       if (this.wanted?.clock === clock) this.events.onProblem((e as Error).message);
       return false;
     }

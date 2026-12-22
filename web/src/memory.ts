@@ -26,6 +26,10 @@ export interface Axis {
   invert: boolean;
 }
 
+/** What the size of an order can be given in, named as the server does. */
+export const SIZE_UNITS = ["lots", "units", "risk_percent", "risk"] as const;
+export type SizeUnit = (typeof SIZE_UNITS)[number];
+
 /** What the user changed in each theme. */
 export type Changes = Partial<Record<ThemeName, Partial<Look>>>;
 
@@ -51,6 +55,10 @@ export interface Memory {
   starts?: Starts;
   /** Whether the time axis labels those starts. */
   labels?: boolean;
+  /** Of the last order, as it was typed. */
+  size?: { value: string; unit: SizeUnit };
+  /** Whether positions and orders are listed under the chart. Until the user chooses, that is when there are any. */
+  panel?: boolean;
 }
 
 const KEY = "chronex";
@@ -81,7 +89,7 @@ export function recall(): Memory {
   } catch {
     return {};
   }
-  const { symbol, tf, favorites, place, prices, type, theme, changes, zone, axis, watchlist, replay, speed, step, starts, labels } = saved;
+  const { symbol, tf, favorites, place, prices, type, theme, changes, zone, axis, watchlist, replay, speed, step, starts, labels, size, panel } = saved;
   const isInterval = (text: unknown) => typeof text === "string" && parse(text) === text;
   const goodPlace =
     place && (place.time === null || Number.isFinite(place.time)) && Number.isFinite(place.offset) && place.spacing > 0;
@@ -104,6 +112,8 @@ export function recall(): Memory {
     step: isInterval(step) ? step : undefined,
     starts: startsOf(starts ?? {}),
     labels: labels !== false,
+    size: size && SIZE_UNITS.includes(size.unit) && Number(size.value) > 0 ? { value: String(size.value), unit: size.unit } : undefined,
+    panel: typeof panel === "boolean" ? panel : undefined,
   };
 }
 

@@ -12,12 +12,29 @@ export const ticker = (symbol: string) => symbol.replace("_", "");
 export const price = (value: number, decimals: number) =>
   value.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 
-const signed = (value: number, decimals: number) =>
-  `${value < 0 ? "\u2212" : "+"}${price(Math.abs(value), decimals)}`;
+const plus = (value: number, decimals: number) => `${value < 0 ? "\u2212" : "+"}${price(Math.abs(value), decimals)}`;
+
+/** With its sign, and without one for what rounds to 0. */
+export const signed = (value: number, decimals: number) => {
+  const text = price(Math.abs(value), decimals);
+  return Number(text.replaceAll(",", "")) === 0 ? text : plus(value, decimals);
+};
+
+/** $1,250.00, or with `sign` +$12.50 */
+export const money = (value: number, sign = false) => {
+  const text = signed(value, 2);
+  return /^\d/.test(text) ? `$${text}` : `${text[0] === "+" && !sign ? "" : text[0]}$${text.slice(1)}`;
+};
+export const pips = (value: number) => `${signed(value, 1)} pips`;
+/** A dash without a stop loss, because then 1R isn't known. */
+export const r = (value: number | null) => (value === null ? "\u2014" : `${signed(value, 2)}R`);
+/** 0.50, and more decimals only when they are needed. */
+export const lots = (value: number) => value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 5 });
+export const sideName = (side: "buy" | "sell") => (side === "buy" ? "Buy" : "Sell");
 
 /** +0.00280 (+0.26%), counted from the previous close. */
 export const change = (close: number, previous: number, decimals: number) =>
-  `${signed(close - previous, decimals)} (${signed(((close - previous) / previous) * 100, 2)}%)`;
+  `${plus(close - previous, decimals)} (${plus(((close - previous) / previous) * 100, 2)}%)`;
 
 /**
  * Midnight of the date a daily or longer candle is named after, whatever the timezone. It starts at 17:00 New York

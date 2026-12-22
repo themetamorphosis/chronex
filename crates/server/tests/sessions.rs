@@ -194,7 +194,14 @@ fn no_answer_has_a_minute_after_now() {
 
         let moved = ok(server.post(&format!("{url}/move"), &body));
         assert_eq!(moved["now"], now, "{body} from {old}");
-        assert_eq!(moved.as_object().unwrap().len(), 5, "something new in the answer: check it here too");
+        let last = past[seen - 1];
+        let quotes = [last.bid, last.ask].map(|p| p[3] as f64 / 10f64.powi(symbol.decimals as i32));
+        assert_eq!([&moved["quotes"]["bid"], &moved["quotes"]["ask"]], [&json!(quotes[0]), &json!(quotes[1])]);
+        assert_eq!(moved["quotes"].as_object().unwrap().len(), 3);
+        let account = ok(server.get(&format!("{url}/account")));
+        let known = json!({ "now": now, "account": untouched(), "quotes": moved["quotes"], "filled": [] });
+        assert_eq!(account, known);
+        assert_eq!(moved.as_object().unwrap().len(), 6, "something new in the answer: check it here too");
         assert_eq!((&moved["account"], &moved["filled"], &moved["stopped"]), (&untouched(), &json!([]), &Value::Null));
         let expected = rows(symbol, &whole(5000).candles);
         match moved["candles"].as_array() {
@@ -323,6 +330,7 @@ fn moving_past_the_ends() {
         go(json!({ "to": START + 60 })),
         json!({
             "now": START + 60, "candles": null, "account": untouched(), "filled": [], "stopped": null,
+            "quotes": { "bid": 1.07112, "ask": 1.07113, "spread": 0.1 },
         })
     );
     assert_eq!(go(json!({ "back": "1h" }))["now"], START + 60);

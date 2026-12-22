@@ -4,10 +4,12 @@ import { Chart, type ChartHandle } from "./chart/Chart";
 import type { View } from "./chart/History";
 import { lookOf, type Look, type ThemeName } from "./chart/look";
 import type { ChartType } from "./chart/types";
+import * as format from "./format";
 import { FAVORITES } from "./intervals";
 import { recall, remember } from "./memory";
 import type { Range } from "./ranges";
 import { ReplayBar } from "./replay/ReplayBar";
+import type { Clock } from "./replay/Clock";
 import { PriceJump } from "./replay/PriceJump";
 import { ReplayButton } from "./replay/ReplayButton";
 import { useReplay } from "./replay/useReplay";
@@ -20,6 +22,9 @@ import { Intervals } from "./toolbar/Intervals";
 import { Ranges } from "./toolbar/Ranges";
 import { SymbolButton } from "./toolbar/SymbolButton";
 import { Timezone } from "./toolbar/Timezone";
+import { OrderWindow, type Draft } from "./trading/OrderWindow";
+import { TradePanel } from "./trading/TradePanel";
+import { Undo } from "./trading/Undo";
 import { useDismiss } from "./toolbar/useDismiss";
 import { useKeys } from "./toolbar/useKeys";
 import { Watchlist } from "./watchlist/Watchlist";
@@ -42,6 +47,9 @@ export function App() {
   const [settings, setSettings] = useState(false);
   const [goingTo, setGoingTo] = useState(false);
   const [watching, setWatching] = useState(() => recall().watchlist ?? false);
+  /** The open order window, of this clock's session. Every opening is a new object. */
+  const [ordering, setOrdering] = useState<Draft & { clock?: Clock; count: number }>();
+  const [panel, setPanel] = useState(() => recall().panel);
   const settingsBox = useRef<HTMLDivElement>(null);
   useDismiss(settingsBox, settings, () => setSettings(false));
   const chart = useRef<ChartHandle>(null);
@@ -59,10 +67,11 @@ export function App() {
     // An open replay goes on where it was, without showing anything newer first.
     const session = id === undefined ? undefined : getSessions(request.signal).then((all) => all.find((s) => s.id === id));
     Promise.all([getSymbols(request.signal), session])
-      .then(([list, session]) => {
+      .then(async ([list, session]) => {
         const shown = list.find((s) => s.symbol === (session?.symbol ?? symbol)) ?? list[0];
+        const clock = session && (await replay.resume(session, request.signal));
         setSymbols(list);
-        setView({ symbol: shown, tf, clock: session && replay.resume(session) });
+        setView({ symbol: shown, tf, clock });
         if (!session) remember({ replay: undefined });
       })
       .catch((e: Error) => {
@@ -91,6 +100,13 @@ export function App() {
   const goTo = (time: number) => {
     setGoingTo(false);
     setView((old) => old && { symbol: old.symbol, tf: old.tf, clock: old.clock, goto: { time } });
+  };
+  const { trading } = replay;
+  const count = trading ? trading.account.positions.length + trading.account.orders.length : 0;
+  const listing = trading !== undefined && (panel ?? count > 0);
+  const togglePanel = () => {
+    remember({ panel: !listing });
+    setPanel(!listing);
   };
   const toggleWatchlist = () => {
     remember({ watchlist: !watching });
@@ -176,8 +192,32 @@ export function App() {
       </header>
       <aside className="left bar" />
       {view ? (
-        <Chart ref={chart} view={view} appearance={appearance} selecting={replay.selecting} onStart={replay.onStart}>
+        <Chart
+          ref={chart}
+          view={view}
+          appearance={appearance}
+          selecting={replay.selecting}
+          onStart={replay.onStart}
+          trading={trading}
+          onOrder={(draft) => setOrdering((old) => ({ ...draft, clock: view.clock, count: (old?.count ?? 0) + 1 }))}
+        >
           {replay.open && <ReplayBar replay={replay} tf={view.tf} />}
+          {trading && ordering && ordering.clock === view.clock && (
+            <OrderWindow
+              key={ordering.count}
+              side={ordering.side}
+              kind={ordering.kind}
+              price={ordering.price}
+              trading={trading}
+              decimals={view.symbol.decimals}
+              onPlaced={() => {
+                setOrdering(undefined);
+                // From now on it stays, so the chart doesn't change size with every trade.
+                setPanel(panel ?? true);
+              }}
+              onClose={() => setOrdering(undefined)}
+            />
+          )}
         </Chart>
       ) : (
         <main className="chart">{problem && <p className="problem">{problem}</p>}</main>
@@ -211,8 +251,18 @@ export function App() {
         />
       )}
       {view && replay.asking === "price" && <PriceJump decimals={view.symbol.decimals} onJump={replay.jumpToPrice} onClose={replay.stopAsking} />}
+      {replay.undoing && <Undo text={replay.undoing} onYes={replay.undo} onClose={replay.keepTrades} />}
+      {view && trading && listing && <TradePanel trading={trading} decimals={view.symbol.decimals} />}
       <footer className="bottom bar">
         {view && <Ranges onPick={pickRange} onGoTo={() => setGoingTo(true)} />}
+        {trading && (
+          <button className="account" title="Positions and orders" aria-pressed={listing} onClick={togglePanel}>
+            <span>Positions {trading.account.positions.length}</span>
+            <span>Orders {trading.account.orders.length}</span>
+            <span>Balance {format.money(trading.account.balance)}</span>
+            <span>Equity {format.money(trading.account.equity)}</span>
+          </button>
+        )}
         <Timezone zone={zone} replay={replay.now} onPick={pickZone} />
       </footer>
       {view && watching && <Watchlist key={view.clock?.id} symbols={symbols} current={view.symbol} session={view.clock?.id} now={replay.now} onPick={pickSymbol} />}

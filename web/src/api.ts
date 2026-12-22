@@ -12,13 +12,23 @@ export interface SymbolInfo {
 /** Time is the real start of the candle in unix seconds, UTC. */
 export type Candle = [time: number, open: number, high: number, low: number, close: number, volume: number];
 
+/** An answer that isn't ok. `status` 409 means it needs a yes first. */
+export class Refusal extends Error {
+  constructor(
+    text: string,
+    readonly status: number,
+  ) {
+    super(text);
+  }
+}
+
 async function ask<T>(path: string, how: RequestInit): Promise<T> {
   const reply = await fetch(path, how).catch((problem) => {
     if (how.signal?.aborted) throw problem;
     throw new Error("Can't reach the server. Is it running?");
   });
   const body = await reply.json().catch(() => null);
-  if (!reply.ok || body === null) throw new Error(body?.error ?? `The server answered with error ${reply.status}.`);
+  if (!reply.ok || body === null) throw new Refusal(body?.error ?? `The server answered with error ${reply.status}.`, reply.status);
   return body;
 }
 
@@ -75,6 +85,79 @@ export const getSessions = (signal?: AbortSignal) => get<Session[]>("/api/sessio
 export const createSession = (name: string, symbol: string, start: number) =>
   post<Session>("/api/sessions", { name, symbol, start });
 
+export type Side = "buy" | "sell";
+export type Kind = "market" | "limit" | "stop";
+/** What a trade brings if it closes at its stop loss or target. */
+export interface Outcome {
+  profit: number;
+  pips: number;
+  r: number | null;
+}
+
+interface Waiting {
+  id: number;
+  side: Side;
+  units: number;
+  lots: number;
+  stop_loss: number | null;
+  target: number | null;
+  /** The money that is 1R. */
+  risk: number | null;
+  at_stop: Outcome | null;
+  at_target: Outcome | null;
+}
+export interface Order extends Waiting {
+  kind: "limit" | "stop";
+  price: number;
+  /** In pips from the current price. */
+  away: number;
+}
+export interface Position extends Waiting {
+  entry: number;
+  profit: number;
+  pips: number;
+  r: number | null;
+}
+export interface Account {
+  balance: number;
+  equity: number;
+  orders: Order[];
+  positions: Position[];
+}
+export interface Fill {
+  /** The end of the minute in which it filled. */
+  time: number;
+  id: number;
+  what: Kind | "closed" | "stop_loss" | "target";
+  /** Of the position, also when it closes. */
+  side: Side;
+  price: number;
+}
+export interface OrderReply {
+  account: Account;
+  /** The last visible prices, the spread in pips. */
+  quotes: { bid: number; ask: number; spread: number };
+  /** What this filled, oldest first. */
+  filled: Fill[];
+}
+
+type Level = { price?: number; pips?: number; r?: number };
+/** See `orders::read` in the server. */
+export type OrderAsk =
+  | { place: Kind; side: Side; price?: number; stop_loss?: Level; target?: Level; lots?: number; units?: number; risk?: number; risk_percent?: number }
+  | { change: number; price?: number; stop_loss?: Level | null; target?: Level | null }
+  | { cancel: number }
+  | { close: number | "all"; lots?: number }
+  | { break_even: number }
+  | { reverse: number };
+
+/** The trades of a session, with everything that filled so far. */
+export const getTrades = (id: number, signal?: AbortSignal) => get<OrderReply & { now: number }>(`/api/sessions/${id}/account`, signal);
+export const sendOrder = (id: number, order: OrderAsk) => post<OrderReply>(`/api/sessions/${id}/orders`, order);
+/** The same answer without doing it, or why it would be refused. */
+export const previewOrder = (id: number, order: OrderAsk) =>
+  post<Partial<OrderReply> & { refused?: string }>(`/api/sessions/${id}/orders`, { ...order, preview: true });
+
 export type Move =
   /** A jump stops where a trade opens or closes. */
   | { step: string; jump?: boolean }
@@ -85,6 +168,9 @@ export type Move =
   /** To where the price is next reached, looking no further than `limit` days. */
   | { price: number; limit: number };
 
-/** Every candle from the first that changed on, or null when they have to be loaded again. */
-export const moveSession = (id: number, move: Move & { tf?: string }) =>
-  post<{ now: number; candles: Candle[] | null }>(`/api/sessions/${id}/move`, move);
+/**
+ * `candles` is every candle from the first that changed on, or null when they have to be loaded again. `stopped` is why
+ * a jump ended early. Going back over trades is refused with 409 until `undo` is true.
+ */
+export const moveSession = (id: number, move: Move & { tf?: string; undo?: boolean }) =>
+  post<OrderReply & { now: number; candles: Candle[] | null; stopped: string | null }>(`/api/sessions/${id}/move`, move);

@@ -97,12 +97,14 @@ pub fn router(sessions: Sessions) -> Router {
     let candles =
         async |State(app): App, UrlPath(id): UrlPath<String>, Query(query): Asked| reply(app.candles(&id, &query));
     let go = async |State(app): App, UrlPath(id): UrlPath<String>, body: Body| reply(app.go(&id, body));
+    let account = async |State(app): App, UrlPath(id): UrlPath<String>| reply(app.account(&id));
     let order = async |State(app): App, UrlPath(id): UrlPath<String>, body: Body| reply(app.order(&id, body));
     Router::new()
         .route("/api/sessions", get(list).post(create))
         .route("/api/sessions/{id}", get(open).delete(delete))
         .route("/api/sessions/{id}/candles", get(candles))
         .route("/api/sessions/{id}/move", post(go))
+        .route("/api/sessions/{id}/account", get(account))
         .route("/api/sessions/{id}/orders", post(order))
         .with_state(Arc::new(sessions))
 }
@@ -184,6 +186,20 @@ impl Sessions {
 
     fn show(&self, id: &str) -> Result<Value, Problem> {
         Ok(find(&self.db(), id)?.json())
+    }
+
+    /// The trades as they are now, with everything that filled so far.
+    fn account(&self, id: &str) -> Result<Value, Problem> {
+        let db = self.db();
+        let session = find(&db, id)?;
+        let (symbol, minutes) = self.prices(&session.symbol)?;
+        let account = tv_sim::play(&session.terms(symbol), minutes, &actions(&db, session.id)?, session.now)?;
+        Ok(json!({
+            "now": session.now,
+            "account": orders::account(&account),
+            "quotes": orders::quotes(&account),
+            "filled": orders::fills(symbol, &account.fills),
+        }))
     }
 
     fn delete(&self, id: &str) -> Result<Value, Problem> {
@@ -290,14 +306,26 @@ impl Sessions {
             "now": now,
             "candles": changed.map(|c| api::rows(symbol, &c)),
             "account": orders::account(&account),
+            "quotes": orders::quotes(&account),
             "filled": orders::fills(symbol, filled),
             "stopped": stopped,
         }))
     }
 
     /// See `orders::read` for what can be asked. Answers with the account and what filled at once.
+    /// With `preview: true` the answer is the same but nothing is saved, and a refusal is `{refused: "why"}`.
     fn order(&self, id: &str, body: Result<Json<Value>, JsonRejection>) -> Result<Value, Problem> {
-        let ask = orders::read(&object(body)?)?;
+        let mut body = object(body)?;
+        let preview = yes(&body, "preview")?;
+        body.remove("preview");
+        match self.place(id, &body, preview) {
+            Err(Problem(StatusCode::BAD_REQUEST, text)) if preview => Ok(json!({ "refused": text })),
+            result => result,
+        }
+    }
+
+    fn place(&self, id: &str, body: &Map<String, Value>, preview: bool) -> Result<Value, Problem> {
+        let ask = orders::read(body)?;
         // Held until it is saved, so the clock can't move in between.
         let db = self.db();
         let session = find(&db, id)?;
@@ -309,15 +337,18 @@ impl Sessions {
         actions.extend(new.iter().map(|action| (session.now, action.clone())));
         let account = tv_sim::play(&terms, minutes, &actions, session.now)?;
 
-        let db = db.unchecked_transaction()?;
-        for action in &new {
-            let text = serde_json::to_string(action).map_err(|e| e.to_string())?;
-            let row = params![session.id, session.now, text];
-            db.execute("INSERT INTO actions (session, time, action) VALUES (?1, ?2, ?3)", row)?;
+        if !preview {
+            let db = db.unchecked_transaction()?;
+            for action in &new {
+                let text = serde_json::to_string(action).map_err(|e| e.to_string())?;
+                let row = params![session.id, session.now, text];
+                db.execute("INSERT INTO actions (session, time, action) VALUES (?1, ?2, ?3)", row)?;
+            }
+            db.commit()?;
         }
-        db.commit()?;
         Ok(json!({
             "account": orders::account(&account),
+            "quotes": orders::quotes(&account),
             "filled": orders::fills(symbol, &account.fills[before.fills.len()..]),
         }))
     }
@@ -379,7 +410,7 @@ fn actions(db: &Connection, session: i64) -> Result<Vec<(u32, Action)>, Problem>
     .collect()
 }
 
-fn pip_points(symbol: &Symbol) -> f64 {
+pub fn pip_points(symbol: &Symbol) -> f64 {
     (symbol.pip * 10f64.powi(symbol.decimals as i32)).round()
 }
 

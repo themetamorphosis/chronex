@@ -226,11 +226,12 @@ async function connect(address) {
       for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, code, modifiers, key: code.at(-1), windowsVirtualKeyCode: code.charCodeAt(code.length - 1) });
       await settle();
     },
-    /** Presses, moves up or down and lets go. */
-    async dragDown(x, from, to) {
+    /** Presses, moves up or down and lets go. `during` runs just before letting go. */
+    async dragDown(x, from, to, during) {
       await mouse("mouseMoved", x, from);
       await mouse("mousePressed", x, from, { button: "left", buttons: 1, clickCount: 1 });
       for (let i = 1; i <= 10; i++) await mouse("mouseMoved", x, from + ((to - from) * i) / 10, { button: "left", buttons: 1 });
+      await during?.();
       await mouse("mouseReleased", x, to, { button: "left", clickCount: 1 });
       await settle();
     },

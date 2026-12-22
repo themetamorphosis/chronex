@@ -4,7 +4,10 @@ use serde_json::{Map, Value, json};
 use tv_core::Symbol;
 use tv_sim::{Account, Ask, Fill, Level, Pending, Side, Size, What};
 
-use crate::{api::known_only, sessions::needed_text};
+use crate::{
+    api::known_only,
+    sessions::{needed_text, pip_points},
+};
 
 type Body = Map<String, Value>;
 
@@ -126,24 +129,55 @@ fn lots(symbol: &Symbol, units: i64) -> f64 {
     units as f64 / symbol.lot as f64
 }
 
+/// From `from` to `to`, more than 0 if that is good for `side`.
+fn pips(symbol: &Symbol, side: Side, from: i64, to: i64) -> f64 {
+    ((to - from) * side.sign()) as f64 / pip_points(symbol)
+}
+
+/// The last visible prices. `spread` is in pips.
+pub fn quotes(account: &Account) -> Value {
+    let symbol = &account.terms.symbol;
+    let (bid, ask) = account.bid_ask();
+    json!({ "bid": price(symbol, bid), "ask": price(symbol, ask), "spread": pips(symbol, Side::Buy, bid, ask) })
+}
+
 /// `risk` is the money between the entry and the stop loss, for a position its first one: that is 1R.
+/// `at_stop` and `at_target` are what the trade brings if it closes there. An order's `away` is how many pips the
+/// price still has to go.
 pub fn account(account: &Account) -> Value {
     let symbol = &account.terms.symbol;
     let p = |points: i64| price(symbol, points);
     let risk = |entry: i64, stop: Option<i64>, units| stop.map(|s| account.terms.money((entry - s).abs(), units));
+    let r = |profit: f64, risk: Option<f64>| risk.filter(|risk| *risk > 0.0).map(|risk| profit / risk);
+    let at = |side, units, entry, exit: Option<i64>, why, risk| {
+        exit.map(|exit| {
+            let profit = account.outcome(side, units, entry, exit, why);
+            json!({ "profit": profit, "pips": pips(symbol, side, entry, exit), "r": r(profit, risk) })
+        })
+    };
+    let (bid, ask) = account.bid_ask();
     let orders = account.orders.iter().map(|o| {
+        let risk = risk(o.price, o.stop, o.units);
+        let now = if o.side == Side::Buy { ask } else { bid };
         json!({
             "id": o.id, "side": o.side, "kind": o.kind, "price": p(o.price), "placed": o.placed,
             "units": o.units, "lots": lots(symbol, o.units),
-            "stop_loss": o.stop.map(p), "target": o.target.map(p), "risk": risk(o.price, o.stop, o.units),
+            "stop_loss": o.stop.map(p), "target": o.target.map(p), "risk": risk,
+            "away": pips(symbol, Side::Buy, now, o.price).abs(),
+            "at_stop": at(o.side, o.units, o.price, o.stop, What::StopLoss, risk),
+            "at_target": at(o.side, o.units, o.price, o.target, What::Target, risk),
         })
     });
     let positions = account.positions.iter().map(|o| {
+        let (risk, profit) = (risk(o.entry, o.first_stop, o.units), account.open_profit(o));
+        let now = if o.side == Side::Buy { bid } else { ask };
         json!({
             "id": o.id, "side": o.side, "entry": p(o.entry), "opened": o.opened,
             "units": o.units, "lots": lots(symbol, o.units),
-            "stop_loss": o.stop.map(p), "target": o.target.map(p), "risk": risk(o.entry, o.first_stop, o.units),
-            "profit": account.open_profit(o),
+            "stop_loss": o.stop.map(p), "target": o.target.map(p), "risk": risk,
+            "profit": profit, "pips": pips(symbol, o.side, o.entry, now), "r": r(profit, risk),
+            "at_stop": at(o.side, o.units, o.entry, o.stop, What::StopLoss, risk),
+            "at_target": at(o.side, o.units, o.entry, o.target, What::Target, risk),
         })
     });
     json!({

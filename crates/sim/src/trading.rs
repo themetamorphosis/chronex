@@ -272,6 +272,17 @@ impl Account {
         self.terms.money((price - p.entry) * p.side.sign(), p.units) - self.terms.commission(p.units) / 2.0
     }
 
+    /// The last visible bid and ask.
+    pub fn bid_ask(&self) -> (i64, i64) {
+        (quotes(&self.last, Side::Sell)[3], quotes(&self.last, Side::Buy)[3])
+    }
+
+    /// What a trade brings in all if it closes exactly at its stop loss (with slippage) or target (without).
+    pub fn outcome(&self, side: Side, units: i64, entry: i64, exit: i64, why: What) -> f64 {
+        let exit = if why == What::StopLoss { self.slipped(side.other(), exit) } else { exit };
+        self.terms.money((exit - entry) * side.sign(), units) - self.terms.commission(units)
+    }
+
     pub fn equity(&self) -> f64 {
         self.balance + self.positions.iter().map(|p| self.open_profit(p)).sum::<f64>()
     }

@@ -4,7 +4,12 @@ import * as format from "../format";
 import { recall, remember, type Axis } from "../memory";
 import type { Move } from "../api";
 import type { Clock } from "../replay/Clock";
+import type { Trading } from "../replay/useReplay";
 import { useKeys } from "../toolbar/useKeys";
+import { fitting } from "../trading/lines";
+import type { Draft } from "../trading/OrderWindow";
+import { Quotes } from "../trading/Quotes";
+import { TradeLayer } from "../trading/TradeLayer";
 import { CandleMenu } from "./CandleMenu";
 import { History, type Pointed, type Start, type View } from "./History";
 import { Legend } from "./Legend";
@@ -24,7 +29,7 @@ const axisOptions = ({ mode, invert }: Axis) => ({ mode: MODES[mode], invertScal
 export interface ChartHandle {
   saveImage: () => void;
   /** Moves the replay clock. Tells whether it moved. */
-  move: (clock: Clock, how: Move, room?: number) => Promise<boolean>;
+  move: (clock: Clock, how: Move, room?: number, undo?: boolean) => Promise<boolean>;
   tell: (problem?: string) => void;
 }
 
@@ -34,22 +39,27 @@ interface Props {
   /** Whether a click chooses where the replay starts. */
   selecting: boolean;
   onStart: (start: Start) => void;
+  /** Only while replaying. */
+  trading?: Trading;
+  /** Opens the order window. */
+  onOrder: (draft: Draft) => void;
   /** What floats over the chart. */
   children?: ReactNode;
   ref: Ref<ChartHandle>;
 }
 
-export function Chart({ view, appearance, selecting, onStart, children, ref }: Props) {
+export function Chart({ view, appearance, selecting, onStart, trading, onOrder, children, ref }: Props) {
   const main = useRef<HTMLElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi>(null);
   const history = useRef<History>(null);
+  const drawn = useRef<Prices>(null);
   const [axis, setAxis] = useState<Axis>(() => recall().axis ?? { mode: "regular", invert: false });
   /** Whether the prices fit the screen, looked up when the menu opens. */
   const [menu, setMenu] = useState<{ auto: boolean }>();
   const [pointed, setPointed] = useState<Pointed>();
   const [problem, setProblem] = useState<string>();
-  const [candleMenu, setCandleMenu] = useState<{ x: number; y: number; start: Start }>();
+  const [candleMenu, setCandleMenu] = useState<{ x: number; y: number; start?: Start; price?: number }>();
   const start = useRef({ axis, appearance });
 
   useEffect(() => {
@@ -73,6 +83,7 @@ export function Chart({ view, appearance, selecting, onStart, children, ref }: P
     const shown = new History(made, prices, box.current!, events, memory.place ?? START, memory.prices);
     chart.current = made;
     history.current = shown;
+    drawn.current = prices;
     window.addEventListener("pagehide", saveNow);
     // The chart doesn't tell when the price axis is dragged or double-clicked.
     window.addEventListener("mouseup", saveSoon);
@@ -137,9 +148,16 @@ export function Chart({ view, appearance, selecting, onStart, children, ref }: P
   });
   useImperativeHandle(ref, () => ({
     saveImage: () => saveImage(chart.current!, main.current!, `${format.ticker(view.symbol.symbol)}_${view.tf}`),
-    move: async (clock, how, room) => (await history.current?.move(clock, how, room)) ?? false,
+    move: async (clock, how, room, undo) => (await history.current?.move(clock, how, room, undo)) ?? false,
     tell: setProblem,
   }));
+
+  const { decimals } = view.symbol;
+  const ordersAt = (price: number) =>
+    fitting(price, trading!.quotes.bid, trading!.quotes.ask).map(({ side, kind }): [string, () => void] => [
+      `${format.sideName(side)} ${kind} ${format.price(price, decimals)}`,
+      () => onOrder({ side, kind, price }),
+    ]);
 
   return (
     <main ref={main} className="chart" style={{ background: appearance.look.background }}>
@@ -151,9 +169,10 @@ export function Chart({ view, appearance, selecting, onStart, children, ref }: P
           const { left, top, right, bottom } = box.current!.getBoundingClientRect();
           if (e.clientX < right - axisWidth) {
             const start = history.current!.startAt(e.clientX - left, true);
-            if (!start || e.clientY > bottom - chart.current!.timeScale().height()) return;
+            const price = trading && drawn.current!.trades.priceAt(e.clientY - top);
+            if ((!start && !price) || e.clientY > bottom - chart.current!.timeScale().height()) return;
             e.preventDefault();
-            setCandleMenu({ x: e.clientX - left, y: e.clientY - top, start });
+            setCandleMenu({ x: e.clientX - left, y: e.clientY - top, start, price: price && Number(price.toFixed(decimals)) });
             return;
           }
           e.preventDefault();
@@ -161,6 +180,12 @@ export function Chart({ view, appearance, selecting, onStart, children, ref }: P
         }}
       />
       {pointed && <Legend {...pointed} />}
+      {pointed && trading && (
+        <>
+          <TradeLayer lines={drawn.current!.trades} box={box} trading={trading} decimals={decimals} selecting={selecting} />
+          <Quotes quotes={trading.quotes} decimals={decimals} onOrder={(side) => onOrder({ side, kind: "market" })} />
+        </>
+      )}
       {pointed && (
         <PriceMenu
           axis={axis}
@@ -173,9 +198,12 @@ export function Chart({ view, appearance, selecting, onStart, children, ref }: P
       )}
       {candleMenu && (
         <CandleMenu
-          {...candleMenu}
+          x={candleMenu.x}
+          y={candleMenu.y}
+          up={candleMenu.y > box.current!.clientHeight / 2}
+          orders={trading && candleMenu.price ? ordersAt(candleMenu.price) : []}
           onClose={() => setCandleMenu(undefined)}
-          onReplay={() => onStart(candleMenu.start)}
+          onReplay={candleMenu.start && (() => onStart(candleMenu.start!))}
         />
       )}
       {children}

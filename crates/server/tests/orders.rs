@@ -138,8 +138,13 @@ fn a_trade_from_order_to_stop_loss() {
                 "positions": [{
                     "id": 1, "side": "buy", "entry": 1.1001, "opened": after(10), "units": 100000, "lots": 1.0,
                     "stop_loss": 1.0991, "target": 1.1031, "risk": 100.0, "profit": -13.5,
+                    // 1 pip of spread. At either end the whole $7 is paid: -$107 and $293.
+                    "pips": -1.0, "r": -0.135,
+                    "at_stop": { "profit": -107.0, "pips": -10.0, "r": -1.07 },
+                    "at_target": { "profit": 293.0, "pips": 30.0, "r": 2.93 },
                 }],
             },
+            "quotes": { "bid": 1.1, "ask": 1.1001, "spread": 1.0 },
             "filled": [{
                 "time": after(10), "id": 1, "what": "market", "side": "buy", "price": 1.1001, "units": 100000,
                 "lots": 1.0, "profit": null, "unclear": false,
@@ -265,6 +270,50 @@ fn change_part_close_reverse_and_a_restart() {
     let id = app.post("/api/sessions", body)["id"].clone();
     let answer = app.post(&format!("/api/sessions/{id}/move"), json!({ "step": "1m" }));
     assert_eq!(answer["account"]["orders"], json!([]));
+}
+
+#[test]
+fn a_preview_tells_everything_and_changes_nothing() {
+    let app = App::new();
+    app.session("EUR_USD", 0.0);
+    let limit = json!({
+        "place": "limit", "side": "buy", "price": 1.099, "risk": 100, "stop_loss": { "pips": 30 }, "target": { "r": 2 },
+    });
+    let ask = |body: &Value| {
+        let mut body = body.clone();
+        body["preview"] = json!(true);
+        app.order(body)
+    };
+    let preview = ask(&limit);
+    // $100 / 0.0030 is 0.33 lots, so really $99. The ask 1.10010 is 11 pips above the limit.
+    let o = &preview["account"]["orders"][0];
+    assert_eq!((&o["lots"], &o["risk"], &o["away"]), (&json!(0.33), &json!(99.0), &json!(11.0)));
+    assert_eq!(o["at_stop"], json!({ "profit": -99.0, "pips": -30.0, "r": -1.0 }));
+    assert_eq!(o["at_target"], json!({ "profit": 198.0, "pips": 60.0, "r": 2.0 }));
+    let session = || {
+        let mut reply = app.web.get(format!("{}/api/sessions/1/account", app.url)).call().unwrap();
+        serde_json::from_str::<Value>(&reply.body_mut().read_to_string().unwrap()).unwrap()
+    };
+    assert_eq!((&session()["account"]["orders"], &session()["filled"]), (&json!([]), &json!([])));
+    // Placed for real it is exactly what the preview told.
+    assert_eq!(app.order(limit), preview);
+    assert_eq!(session()["account"], preview["account"]);
+
+    // A change that is refused is a normal answer here, and leaves the order as it was.
+    let refused = ask(&json!({ "change": 1, "stop_loss": { "price": 1.1 } }));
+    assert_eq!(
+        refused,
+        json!({ "refused": "The stop loss of a buy must be below the order's price, 1.09900. 1.10000 isn't." })
+    );
+    assert_eq!(ask(&json!({ "change": 1, "stop_loss": null }))["account"]["orders"][0]["at_stop"], Value::Null);
+    assert_eq!(session()["account"], preview["account"]);
+    assert_eq!(app.try_post("/api/sessions/1/orders", json!({ "close": "all", "preview": 1 })).0, 400);
+
+    // After a fill, opening the session again also tells what filled.
+    let moved = app.go(json!({ "to": after(110) }));
+    let opened = session();
+    assert_eq!((&opened["filled"], &opened["quotes"]), (&moved["filled"], &moved["quotes"]));
+    assert_eq!(opened["filled"][0]["what"], "limit");
 }
 
 #[test]

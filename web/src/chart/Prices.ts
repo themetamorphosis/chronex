@@ -11,6 +11,7 @@ import type { Candle } from "../api";
 import * as format from "../format";
 import { isDated } from "../intervals";
 import type { Starts } from "../sessions";
+import { TradeLines } from "../trading/TradeLines";
 import { endOf, shifted } from "../zones";
 import { CutLine } from "./CutLine";
 import { SessionLabels } from "./SessionLabels";
@@ -34,6 +35,10 @@ const MANY = 200;
 /** Draws the candles the way the user chose: type, colors and timezone. It never decides which candles. */
 export class Prices {
   readonly cut = new CutLine(() => this.candles.length - 1);
+  readonly trades = new TradeLines(
+    (time) => this.indexOf(time),
+    (price) => this.priceText(price),
+  );
   private readonly lastPrice = new LastPrice();
   private readonly labels = new SessionLabels(
     (i) => this.candles[i]?.[0],
@@ -73,6 +78,7 @@ export class Prices {
     const { type, theme, look } = this.appearance;
     chart.applyOptions(colors(theme, look));
     this.cut.style(look.background);
+    this.trades.style(look.background);
     this.labels.set(this.appearance.labels);
     lastPrice.style({
       text: THEMES[theme].axisText,
@@ -111,12 +117,14 @@ export class Prices {
       old.detachPrimitive(this.middle);
       old.detachPrimitive(this.cut);
       old.detachPrimitive(this.labels);
+      old.detachPrimitive(this.trades);
       chart.removeSeries(old);
     }
     this.series.attachPrimitive(lastPrice);
     this.series.attachPrimitive(this.middle);
     this.series.attachPrimitive(this.cut);
     this.series.attachPrimitive(this.labels);
+    this.series.attachPrimitive(this.trades);
   }
 
   /** Changes symbol or interval. */
@@ -185,6 +193,19 @@ export class Prices {
   private timeOf(i: number) {
     const [time] = this.candles[i];
     return (isDated(this.view!.tf) ? format.tradingDay(time) : shifted(time, this.appearance.zone)) as UTCTimestamp;
+  }
+
+  /** The candle that has this minute in it, if it is loaded. */
+  private indexOf(time: number) {
+    let [from, to] = [0, this.candles.length];
+    while (from < to) {
+      const middle = (from + to) >> 1;
+      if (this.candles[middle][0] <= time) from = middle + 1;
+      else to = middle;
+    }
+    // Later candles may not be loaded, and then the last one isn't the right one.
+    if (from === 0 || (from === this.candles.length && endOf(this.candles[from - 1][0], this.view!.tf) <= time)) return undefined;
+    return from - 1;
   }
 
   private item(shaped: Candle[], i: number) {
