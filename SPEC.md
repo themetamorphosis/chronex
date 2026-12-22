@@ -75,7 +75,7 @@ The star button at the bottom of the left bar shows or hides it.
 | Part | Choice | Why |
 |---|---|---|
 | Backend | One Rust program with `axum`, listening on 127.0.0.1 only | Starts with one command |
-| Prices | Compressed files in `data/history/`, held in memory | About 40 bytes a minute, so 3 years of both symbols is under 100 MB. No database server |
+| Prices | Compressed files in `data/history/`, held in memory | About 40 bytes a minute, so both symbols from 2003 are about 700 MB. No database server |
 | Drawings, sessions, settings | SQLite file `data/app.db` (`rusqlite`, bundled) | One file to back up |
 | Frontend | React, TypeScript, Vite | |
 | Chart | `lightweight-charts` 5.4, by TradingView, Apache-2.0 | Draws candles and axes the same way. Keep its small logo, the license asks for attribution |
@@ -121,12 +121,15 @@ EUR/USD has 5 decimals, pip 0.0001. XAU/USD has 3 decimals, pip 0.01.
 
 ### 3.3 Downloading more (Dukascopy, free, no account)
 
+The history is wanted from May 2003, as far as the source goes: `download --from`. The table in 3.1 is what the project started with.
+
 `https://datafeed.dukascopy.com/datafeed/{EURUSD|XAUUSD}/{year}/{month}/{day}/{BID|ASK}_candles_min_1.bi5`
 
 - **Month counts from 00**: January is `00`. Day is `01` to `31`. Always two digits.
 - The file is LZMA. Each record is 24 bytes, big-endian: seconds since midnight UTC (u32), **open, close, low, high** (u32, in that order), volume (f32).
 - Divide prices by 100,000 for EUR/USD and by 1,000 for gold. Stored volume = (bid volume + ask volume) x 1000, rounded.
 - 404 or an empty file means no trading that day. Skip minutes with zero volume on both sides, and minutes when the market is closed.
+- The source refuses (429) a heavy downloader. For long runs use `--pause`: one request at a time, and refusals are waited out.
 - At most 6 requests at once. Connections do get dropped: retry with growing waits, save finished days as you go, and continue where it stopped.
 - **Report failure as failure.** A download that stops early must not end with a success message.
 

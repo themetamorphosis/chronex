@@ -21,11 +21,18 @@ use tv_core::{Minute, Symbol, market_open};
 pub const DUKASCOPY: &str = "https://datafeed.dukascopy.com/datafeed";
 const AT_ONCE: usize = 6;
 const ATTEMPTS: u32 = 6;
+/// With a pause set, a refusal is waited out: this many tries, each wait at most `LONGEST_WAIT` first waits.
+const PATIENT_ATTEMPTS: u32 = 100;
+const LONGEST_WAIT: u32 = 900;
 /// The market never closes for longer than this, weekends aside. More empty days means the source is broken.
 const LONGEST_HOLIDAY: u64 = 3;
 
 pub struct Settings {
     pub source: String,
+    /// First day to download, if earlier than the first one in the file.
+    pub from: Option<NaiveDate>,
+    /// For long downloads: one request at a time with this long between them, and far more patience.
+    pub pause: Option<Duration>,
     /// Last day to download.
     pub until: NaiveDate,
     /// Wait before the first retry. Doubles after each one.
@@ -42,9 +49,17 @@ pub fn parse_until(text: Option<String>) -> Result<NaiveDate, String> {
     }
 }
 
+pub fn parse_from(text: Option<String>, until: NaiveDate) -> Result<Option<NaiveDate>, String> {
+    let Some(text) = text else { return Ok(None) };
+    match text.parse() {
+        Ok(day) if day <= until => Ok(Some(day)),
+        _ => Err(format!("--from must look like 2003-05-05 and not be later than {until}")),
+    }
+}
+
 pub fn parse_wait(text: &str) -> Result<Duration, String> {
     let seconds = text.parse().ok().and_then(|s| Duration::try_from_secs_f64(s).ok());
-    seconds.filter(|d| d.as_secs() <= 60).ok_or("--retry-wait must be from 0 to 60 seconds".into())
+    seconds.filter(|d| d.as_secs() <= 60).ok_or("--retry-wait and --pause must be from 0 to 60 seconds".into())
 }
 
 pub fn run(history: &Path, symbols: &[Symbol], settings: &Settings) -> Result<(), String> {
@@ -61,7 +76,7 @@ pub fn run(history: &Path, symbols: &[Symbol], settings: &Settings) -> Result<()
 fn fill(history: &Path, symbol: Symbol, settings: &Settings) -> Result<(), String> {
     let path = history.join(symbol.file_name());
     let old = crate::load(&path, symbol)?;
-    let missing = missing_days(&old, settings.until)?;
+    let missing = missing_days(&old, settings.from, settings.until)?;
     if missing.is_empty() {
         println!("{}: nothing missing up to {}", symbol.name, settings.until);
         return Ok(());
@@ -110,9 +125,11 @@ fn date(time: u32) -> NaiveDate {
     DateTime::from_timestamp(time as i64, 0).unwrap().date_naive()
 }
 
-/// Days without a single price, from the first day in the file. Saturdays are always closed.
-fn missing_days(minutes: &[Minute], until: NaiveDate) -> Result<Vec<NaiveDate>, String> {
+/// Days without a single price, from `from` or the first day in the file, whichever is earlier.
+/// Saturdays are always closed.
+fn missing_days(minutes: &[Minute], from: Option<NaiveDate>, until: NaiveDate) -> Result<Vec<NaiveDate>, String> {
     let first = date(minutes.first().ok_or("the file has no prices in it")?.time);
+    let first = from.map_or(first, |from| from.min(first));
     let have: HashSet<_> = minutes.iter().map(|m| m.time / 86400).collect();
     let number = |day: NaiveDate| (day.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp() / 86400) as u32;
     Ok(first
@@ -142,7 +159,7 @@ fn fetch_all(
     let done = Mutex::new(0usize);
 
     std::thread::scope(|scope| {
-        for _ in 0..AT_ONCE {
+        for _ in 0..if settings.pause.is_some() { 1 } else { AT_ONCE } {
             scope.spawn(|| {
                 while !stop.load(Ordering::Relaxed) {
                     let Some(&day) = queue.lock().unwrap().next() else { break };
@@ -216,9 +233,14 @@ fn fetch_day(
             day.month0(), // January is 00
             day.day(),
         );
-        with_retries(settings.retry_wait, stop, || {
+        with_retries(settings.retry_wait, settings.pause.is_some(), stop, || {
+            std::thread::sleep(settings.pause.unwrap_or_default());
             let Some(packed) = get_once(agent, &url)? else { return Ok(Vec::new()) };
-            unpack(&packed).map_err(|e| Problem { text: format!("{side} file is damaged: {e}"), wait: None })
+            unpack(&packed).map_err(|e| Problem {
+                text: format!("{side} file is damaged: {e}"),
+                wait: None,
+                refused: false,
+            })
         })
     };
     let (bid, ask) = (get("BID")?, get("ASK")?);
@@ -229,31 +251,44 @@ struct Problem {
     text: String,
     /// How long the server asked us to wait.
     wait: Option<Duration>,
+    /// The server refused because we ask too often.
+    refused: bool,
 }
 
 fn with_retries<T>(
     first_wait: Duration,
+    patient: bool,
     stop: &AtomicBool,
     mut attempt: impl FnMut() -> Result<T, Problem>,
 ) -> Result<T, String> {
+    let attempts = if patient { PATIENT_ATTEMPTS } else { ATTEMPTS };
     let mut wait = first_wait;
     for number in 1.. {
         let problem = match attempt() {
             Ok(value) => return Ok(value),
             Err(problem) => problem,
         };
-        if number == ATTEMPTS || stop.load(Ordering::Relaxed) {
+        if number == attempts || stop.load(Ordering::Relaxed) {
             return Err(format!("{} (tried {number} times)", problem.text));
         }
-        std::thread::sleep(wait.max(problem.wait.unwrap_or_default()));
+        let mut this_wait = wait.max(problem.wait.unwrap_or_default());
         wait *= 2;
+        if patient {
+            // A refusal isn't over in a second, so start with a minute's worth.
+            if problem.refused {
+                this_wait = this_wait.max(first_wait * 60);
+            }
+            wait = wait.min(first_wait * LONGEST_WAIT);
+            println!("Waiting {:.0} seconds: {}", this_wait.as_secs_f64(), problem.text);
+        }
+        std::thread::sleep(this_wait);
     }
     unreachable!()
 }
 
 /// `None` if the source has no file for that day.
 fn get_once(agent: &ureq::Agent, url: &str) -> Result<Option<Vec<u8>>, Problem> {
-    let problem = |text: String| Problem { text, wait: None };
+    let problem = |text: String| Problem { text, wait: None, refused: false };
     let mut reply = agent.get(url).call().map_err(|e| problem(format!("connection problem: {e}")))?;
     match reply.status().as_u16() {
         200 => {
@@ -266,7 +301,7 @@ fn get_once(agent: &ureq::Agent, url: &str) -> Result<Option<Vec<u8>>, Problem> 
             let header = reply.headers().get("retry-after").and_then(|v| v.to_str().ok()?.parse().ok());
             let wait = header.map(|seconds: u64| Duration::from_secs(seconds.min(120)));
             let message: String = reply.body_mut().read_to_string().unwrap_or_default().chars().take(300).collect();
-            Err(Problem { text: format!("the source answered {status}: {message}"), wait })
+            Err(Problem { text: format!("the source answered {status}: {message}"), wait, refused: status == 429 })
         }
     }
 }

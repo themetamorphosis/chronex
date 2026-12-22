@@ -44,6 +44,8 @@ struct Source {
     flaky: bool,
     /// After this many requests every answer is 429.
     refuse_after: Option<usize>,
+    /// This many requests are answered with 429 before the source behaves.
+    refuse_first: usize,
     delay: Duration,
 }
 
@@ -104,7 +106,7 @@ impl Source {
         };
         let empty = Vec::new();
         let body = self.files.get(&path).unwrap_or(&empty);
-        let (status, length, sent) = if self.refuse_after.is_some_and(|n| total > n) {
+        let (status, length, sent) = if total <= self.refuse_first || self.refuse_after.is_some_and(|n| total > n) {
             (429, 0, &empty[..])
         } else if !self.files.contains_key(&path) {
             (404, 0, &empty[..])
@@ -151,7 +153,12 @@ impl Folder {
     }
 
     fn start(&self, url: &str) -> Child {
+        self.start_with(url, &[])
+    }
+
+    fn start_with(&self, url: &str, more: &[&str]) -> Child {
         Command::new(env!("CARGO_BIN_EXE_chronex"))
+            .args(more)
             .args(["download", "EUR_USD", "--until", LAST_DATE, "--retry-wait", "0.01", "--source", url, "--data"])
             .arg(&self.0)
             .stdout(Stdio::piped())
@@ -161,7 +168,11 @@ impl Folder {
     }
 
     fn download(&self, url: &str) -> (bool, String) {
-        let Output { status, stdout, stderr } = self.start(url).wait_with_output().unwrap();
+        self.download_with(url, &[])
+    }
+
+    fn download_with(&self, url: &str, more: &[&str]) -> (bool, String) {
+        let Output { status, stdout, stderr } = self.start_with(url, more).wait_with_output().unwrap();
         let text = String::from_utf8([stdout, stderr].concat()).unwrap();
         assert_eq!(status.success(), text.contains("Done."), "{text}");
         assert_eq!(!status.success(), text.contains("FAILED"), "{text}");
@@ -240,4 +251,27 @@ fn a_source_without_prices_is_a_failure() {
     let (ok, text) = folder.download(&url);
     assert!(!ok && text.contains("no holiday"), "{text}");
     assert!(folder.file() == before);
+}
+
+#[test]
+fn goes_back_before_the_first_day_in_the_file() {
+    let folder = Folder::new("further_back");
+    let mut minutes = all_minutes();
+    minutes.retain(|m| (m.time - FIRST) / DAY >= 14);
+    tv_core::write(File::create(folder.0.join("history/EUR_USD_M1.csv.gz")).unwrap(), &minutes, 5).unwrap();
+    let (url, _) = Source::new().start();
+    let (ok, text) = folder.download_with(&url, &["--from", "2024-03-04"]);
+    assert!(ok, "{text}");
+    assert!(folder.is_complete());
+}
+
+#[test]
+fn a_pause_means_one_at_a_time_and_waiting_out_refusals() {
+    let folder = Folder::new("patient");
+    let (url, source) = Source { refuse_first: 8, delay: Duration::from_millis(2), ..Source::new() }.start();
+    let (ok, text) = folder.download_with(&url, &["--pause", "0.001"]);
+    assert!(ok, "{text}");
+    assert!(folder.is_complete());
+    assert_eq!(source.most_at_once.load(SeqCst), 1);
+    assert!(text.contains("Waiting"), "{text}");
 }

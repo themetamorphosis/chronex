@@ -11,10 +11,13 @@ use tv_core::{Minute, SYMBOLS, Symbol};
 
 const USAGE: &str = "Usage:
   chronex serve [--port 8080] [--data data] [--web web/dist]
-  chronex download [EUR_USD|XAU_USD] [--data data] [--until 2026-12-21] [--source URL] [--retry-wait 1]
+  chronex download [EUR_USD|XAU_USD] [--data data] [--from 2003-05-05] [--until 2026-12-21] [--pause 2]
+                   [--source URL] [--retry-wait 1]
 
 serve      starts the app on this computer only
-download   fills missing days up to yesterday; run it again to continue after a stop";
+download   fills missing days up to yesterday; run it again to continue after a stop
+           --from goes further back than the file does
+           --pause asks one file at a time, that many seconds apart, and waits out refusals";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -55,9 +58,13 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 [id] => vec![Symbol::find(id).ok_or_else(|| format!("Unknown symbol {id}\n\n{USAGE}"))?],
                 _ => SYMBOLS.to_vec(),
             };
+            let source = option("source", download::DUKASCOPY);
+            let until = download::parse_until(options.remove("until"))?;
             let settings = download::Settings {
-                source: option("source", download::DUKASCOPY),
-                until: download::parse_until(options.remove("until"))?,
+                source,
+                from: download::parse_from(options.remove("from"), until)?,
+                pause: options.remove("pause").map(|text| download::parse_wait(&text)).transpose()?,
+                until,
                 retry_wait: download::parse_wait(&options.remove("retry-wait").unwrap_or("1".into()))?,
             };
             no_more(&options)?;
