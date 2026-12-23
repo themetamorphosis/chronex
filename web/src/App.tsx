@@ -40,7 +40,7 @@ import { useKeys } from "./toolbar/useKeys";
 import { Watchlist } from "./watchlist/Watchlist";
 import { DEFAULT_ZONE } from "./zones";
 import { Icon } from "./Icon";
-import { ChartLogo, CornerLogo } from "./Logo";
+import { CornerLogo, NameLogo } from "./Logo";
 import * as icons from "./icons";
 
 const toggleFullScreen = () =>
@@ -246,7 +246,7 @@ export function App({ onGone }: { onGone: (left: string[]) => void }) {
           indicators={indicators}
           onSettings={() => setSettings(true)}
         >
-          <ChartLogo />
+          <NameLogo className="chart-logo" />
           <FavoritesBar drawings={drawings} onTool={onTool} />
           {replay.open && <ReplayBar replay={replay} tf={view.tf} />}
           {trading && ordering && ordering.clock === view.clock && (

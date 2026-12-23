@@ -65,10 +65,9 @@ magnet, keep drawing, lock all, hide all | delete. A small arrow on a tool opens
 
 **Chart, top left:** `Euro / U.S. Dollar · 4h` then `O H L C` and change. Below it Sell, spread, Buy (only while replaying). Below that, one line per indicator.
 
-**Logos (the user's choice):** the logo is the fading name, `docs/logo/chronex-name.svg`, for the README and the window that asks
-for prices at the first start. The icon of the desktop and the
-browser tab is the nested C, `chronex.svg` and its copy `web/public/icon.svg`. The nested C is also in the bottom left corner of the chart,
-32 x 32 without its background, and never catches the mouse.
+**Logos (the user's choice):** the logo is the fading name, `docs/logo/chronex-name.svg`. It is in the README, in the window that asks for
+prices at the first start, and in the bottom left corner of the chart, 124 x 30, where it never catches the mouse. The icon is the nested C:
+in the corner of the top bar, on the desktop and in the browser tab (`chronex.svg` and its copy `web/public/icon.svg`).
 
 **Floating favorites bar:** draggable, with six tools in this order: **rectangle, long position, horizontal ray, brush, trend line, short position.**
 The star button at the bottom of the left bar shows or hides it.

@@ -95,18 +95,29 @@ button {
   left: 12px;
 }
 
-/* Above the time axis. */
+/* Above the time axis. The mouse goes through it. */
 .chart-logo {
   position: absolute;
   z-index: 3;
-  bottom: 38px;
-  left: 12px;
+  bottom: 36px;
+  left: 10px;
+  width: 124px;
+  height: 30px;
   color: #222222;
   pointer-events: none;
 }
 
 [data-theme="dark"] .chart-logo {
-  color: var(--text);
+  color: var(--legend-value);
+}
+
+/* Pale letters disappear on black and between the bars of the volume. */
+[data-theme="dark"] .chart-logo path:nth-child(3) {
+  opacity: 0.52;
+}
+
+[data-theme="dark"] .chart-logo path:nth-child(4) {
+  opacity: 0.38;
 }
 
 .left {

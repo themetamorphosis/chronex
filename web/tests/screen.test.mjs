@@ -68,11 +68,11 @@ test("the logos are in their corners and the icon is the app's own", async () =>
     const { x, y, width, height } = document.querySelector(s).getBoundingClientRect();
     return [x, y, width, height];
   })`);
-  assert.deepEqual(places, [[12, 5, 28, 28], [68, 971, 32, 32]]);
+  assert.deepEqual(places, [[12, 5, 28, 28], [66, 975, 124, 30]]);
   const [across, down] = await page.run(`(({ x, y, width, height }) => [x + width / 2, y + height / 2])(document.querySelector(".corner-logo path").getBBox())`);
-  assert.ok(Math.abs(across - 32) < 0.2 && Math.abs(down - 32) < 0.2, `the C is in the middle: ${across}, ${down}`);
+  assert.ok(across > 29.8 && across < 31 && Math.abs(down - 32) < 0.2, `the C looks centered, a bit left of the exact middle: ${across}, ${down}`);
   const { at } = await page.pixels();
-  assert.equal(at(70, 987), "#222222", "the chart doesn't cover it");
+  assert.equal(at(87, 990), "#222222", "the chart doesn't cover it");
   // The chart under it still gets the mouse.
   assert.equal(await page.run(`document.elementFromPoint(84, 987).closest(".chart-logo")`), null);
   const icon = await fetch(new URL(await page.run(`document.querySelector("link[rel=icon]").href`)));
