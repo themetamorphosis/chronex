@@ -71,6 +71,8 @@ mod tests {
         let copy = Connection::open(data.join(format!("backups/app-{}.db", days[16]))).unwrap();
         let rows: i64 = copy.query_row("SELECT count(*) FROM t", [], |row| row.get(0)).unwrap();
         assert_eq!(rows, 1);
+        // Windows can't delete files that are open.
+        drop((db, copy));
         fs::remove_dir_all(&data).unwrap();
     }
 }
