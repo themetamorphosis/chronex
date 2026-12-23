@@ -627,6 +627,8 @@ where
         return Err(format!("{} doesn't read back the same, so it isn't used", new.display()));
     }
     fs::rename(&new, path).map_err(at_new)?;
+    // Windows can't open a folder like a file, and needs no such call.
+    #[cfg(unix)]
     File::open(path.parent().unwrap()).and_then(|dir| dir.sync_all()).map_err(at_new)?;
     Ok(count)
 }

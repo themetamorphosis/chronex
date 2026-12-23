@@ -138,3 +138,10 @@ verify replay-speed: fetching
 fetching: build
 	node web/tests/fetch.units.test.mjs
 	node web/tests/fetch.test.mjs
+
+# Step 18: the ready-made program, with the page inside. In a folder of its own, so it doesn't replace the other one.
+.PHONY: ready
+verify replay-speed: ready
+ready: build
+	cargo build --quiet --release --features bundled --target-dir target/ready
+	node web/tests/ready.test.mjs

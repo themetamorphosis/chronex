@@ -7,6 +7,10 @@ edition = "2024"
 name = "chronex"
 path = "src/main.rs"
 
+[features]
+# Puts the page from web/dist inside the program. Build the page first.
+bundled = []
+
 [dependencies]
 tv-core = { path = "../core" }
 tv-sim = { path = "../sim" }

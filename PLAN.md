@@ -379,6 +379,21 @@ and asks for them, so a new copy needs no command for its prices.
 
 ---
 
+## Step 18: Ready-made downloads
+
+Read SPEC.md sections 2, 2.1 and 3.4.
+
+**Build:** one program for Windows and one for Linux with the page inside, made and tested by GitHub for every version. Nobody needs Rust, Node.js or `make` to use the app.
+
+**Must pass**
+- The program starts from an empty folder, opens the browser, and fetches prices with only clicks, on both systems
+- A second start only opens the one that runs. A newer version keeps the prices and the saved work
+
+**You check**
+- [ ] Download it from GitHub on a Windows computer and start it
+
+---
+
 # Not planned
 
 Live prices, alerts, seconds candles, and anything automatic. Live prices would need an OANDA v20 account or a bridge to your MT5 demo; ask when you want it.

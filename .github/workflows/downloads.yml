@@ -1,0 +1,79 @@
+# Builds and tests the ready-made programs. A tag like v0.1.0 also publishes them; a push to try-build only tries it.
+name: Downloads
+on:
+  push:
+    tags: ["v*"]
+    branches: [try-build]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          # The oldest one there is, so that the program also runs on older Linux systems.
+          - { os: ubuntu-22.04, name: linux, program: chronex, browser: /usr/bin/google-chrome }
+          - { os: windows-latest, name: windows, program: chronex.exe, browser: 'C:\Program Files\Google\Chrome\Application\chrome.exe' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      # On Windows nothing else has to be installed for it.
+      RUSTFLAGS: ${{ matrix.name == 'windows' && '-C target-feature=+crt-static' || '' }}
+      BROWSER_BIN: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: The tag is the version of the program
+        if: github.ref_type == 'tag'
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" crates/server/Cargo.toml
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: npm --prefix web ci
+      - run: npm --prefix web run build
+      - run: cargo build --release --locked --features bundled
+      - name: Test the download and the copy of the saved work
+        run: cargo test --release --locked --features bundled --bin chronex --test download
+      - name: Test the program
+        run: |
+          export CHRONEX_APP="$PWD/target/release/${{ matrix.program }}"
+          node web/tests/ready.test.mjs
+          node web/tests/fetch.test.mjs
+      - name: Pack
+        run: |
+          mkdir pack
+          cp target/release/${{ matrix.program }} THIRD-PARTY.md pack/
+          node web/licenses.mjs > pack/LICENSES.txt
+          cd pack
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a ../chronex-windows.zip ./*
+          else
+            tar czf ../chronex-linux.tar.gz *
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: chronex-${{ matrix.name }}.*
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" chronex-windows.zip chronex-linux.tar.gz --repo "$GITHUB_REPOSITORY" --title "chronex ${GITHUB_REF_NAME#v}" --notes "**Windows:** download chronex-windows.zip, drag chronex.exe out and double-click it. If Windows says that it protected your PC, click More info, then Run anyway: the program isn't signed.
+
+          **Linux:** see [Getting started](https://github.com/$GITHUB_REPOSITORY#linux)."

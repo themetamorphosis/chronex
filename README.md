@@ -73,37 +73,54 @@ Swap is not counted. The full rules are in [SPEC.md](SPEC.md), section 5.
 
 ## Getting started
 
-You need [Rust](https://rustup.rs) 1.89 or newer, [Node.js](https://nodejs.org) 22.12 or newer, and `make`. The commands below are for Linux.
+### Windows
 
-**1. Get the code and build it**
+1. Download **[chronex-windows.zip](https://github.com/themetamorphosis/chronex/releases/latest/download/chronex-windows.zip)**.
+2. Open it, drag `chronex.exe` out, for example to your desktop, and double-click it.
+
+Windows may say that it protected your PC, because the program isn't signed. Click **More info**, then **Run anyway**.
+
+### Linux
+
+Paste this into a terminal. It downloads chronex and puts an icon on the desktop and in the app menu:
+
+```bash
+curl -fL https://github.com/themetamorphosis/chronex/releases/latest/download/chronex-linux.tar.gz | tar xz chronex && ./chronex install && rm chronex
+```
+
+Then start it with the icon. Both downloads are for 64-bit Intel and AMD computers.
+
+### The first start
+
+chronex opens in your browser and asks which prices you want: choose EURUSD, XAUUSD or both,
+and from 1 year to everything since May 2003, and click **Fetch**. A bar shows how far it is and how long it still takes. The prices come from Dukascopy, for free. You can stop
+at any time and go on later. For more history afterwards, click **Price data** in the right bar.
+
+After that, it downloads the newest prices by itself, once a day. To stop chronex, close the small text window that opened with it.
+
+**A newer version:** stop chronex and do the same again. Your prices and your work stay, because they are in a folder of their own:
+`%LOCALAPPDATA%\chronex` on Windows, `~/.local/share/chronex` on Linux.
+
+<details>
+<summary><b>Build it from the code instead</b></summary>
+<br>
+
+You need Linux, [Rust](https://rustup.rs) 1.89 or newer, [Node.js](https://nodejs.org) 22.12 or newer, and `make`.
 
 ```bash
 git clone https://github.com/themetamorphosis/chronex.git
 cd chronex
 npm --prefix web ci
 make build
-```
-
-**2. Start it**
-
-```bash
 ./chronex.sh
 ```
 
-This opens chronex in your browser. The first time it asks which prices you want: choose EURUSD, XAUUSD or both,
-and from 1 year to everything since May 2003, and click **Fetch**. A bar shows how far it is and how long it still takes. The prices come from Dukascopy, for free. You can stop
-at any time and go on later. For more history afterwards, click **Price data** in the right bar.
-
-After that, it downloads the newest prices by itself, once a day. Close the terminal window to stop it.
-
-For an icon on the desktop and in the app menu, run this once:
-
-```bash
-./chronex.sh install
-```
+This copy keeps its prices and your work in its own folder `data`. `./chronex.sh install` makes the icons.
 
 To start only the server, for example on another port, use `target/release/chronex serve --port 8090`.
 Prices can also be fetched without the app: `target/release/chronex download --from 2015-01-01`. If the source refuses, add `--pause 2`.
+
+</details>
 
 ## Your first replay
 
@@ -151,12 +168,10 @@ flowchart LR
 
 ## Backups
 
-Your sessions and drawings are in `data/app.db`. Every day you use the app, it saves a copy in `data/backups` and keeps the newest 14.
-To go back to one, stop the app and copy it over `data/app.db`, with the date you want:
+Your sessions and drawings are in the file `app.db`, in the folder named under "A newer version" above, or in `data` if you built chronex
+yourself. Every day you use the app, it saves a copy in the folder `backups` next to it and keeps the newest 14.
 
-```bash
-rm -f data/app.db-journal && cp data/backups/app-2026-12-23.db data/app.db
-```
+To go back to one, stop the app, delete `app.db` and `app.db-journal` if it is there, copy the day you want from `backups`, and rename the copy to `app.db`.
 
 ## Working on it
 

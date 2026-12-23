@@ -8,6 +8,8 @@ import { delimiter, join } from "node:path";
 import { inflateSync } from "node:zlib";
 
 const ROOT = join(import.meta.dirname, "../..");
+// The ready-made program can be tested instead of the one built here.
+const APP = process.env.CHRONEX_APP ?? join(ROOT, "target/release/chronex");
 const BROWSERS = ["brave-browser", "google-chrome", "chromium", "chromium-browser"];
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -52,8 +54,8 @@ export async function start(history = join(ROOT, "data/history"), more = []) {
   const profile = mkdtempSync(join(tmpdir(), "chronex-test-"));
   // The real prices, but sessions of its own: a test must never touch the saved ones.
   const data = mkdtempSync(join(tmpdir(), "chronex-data-"));
-  symlinkSync(history, join(data, "history"));
-  const server = spawn("target/release/chronex", ["serve", "--port", port, "--data", data, ...more], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
+  symlinkSync(history, join(data, "history"), "junction");
+  const server = spawn(APP, ["serve", "--port", port, "--data", data, ...more], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
   const browser = spawn(
     findBrowser(),
     [

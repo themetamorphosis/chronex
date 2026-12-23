@@ -14,6 +14,7 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
+use chrono::{Days, NaiveDate};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use tv_core::{SYMBOLS, Symbol};
@@ -21,9 +22,12 @@ use tv_core::{SYMBOLS, Symbol};
 use crate::api::Reply;
 use crate::download::{self, Progress, Settings, Stage};
 
+/// The day of the last daily download that worked, in UTC. `chronex.sh` uses the same file.
+const DOWNLOADED: &str = ".downloaded";
+
 type Build = Box<dyn Fn() -> Result<Router, String> + Send + Sync>;
 
-struct Fetch {
+pub struct Fetch {
     history: PathBuf,
     source: String,
     retry_wait: Duration,
@@ -49,16 +53,17 @@ pub fn router(
     source: String,
     retry_wait: Duration,
     build: impl Fn() -> Result<Router, String> + Send + Sync + 'static,
-) -> Result<Router, String> {
+) -> Result<(Router, Arc<Fetch>), String> {
     let app = RwLock::new(build()?);
-    let fetch = Fetch { history, source, retry_wait, build: Box::new(build), app, now: Mutex::default() };
-    Ok(Router::new()
+    let fetch = Arc::new(Fetch { history, source, retry_wait, build: Box::new(build), app, now: Mutex::default() });
+    let router = Router::new()
         .route("/api/history", get(tell).post(start).delete(stop))
         .fallback(async |State(fetch): State<Arc<Fetch>>, request: Request| {
             let app = fetch.app.read().unwrap_or_else(PoisonError::into_inner).clone();
             app.oneshot(request).await.into_response()
         })
-        .with_state(Arc::new(fetch)))
+        .with_state(fetch.clone());
+    Ok((router, fetch))
 }
 
 async fn tell(State(fetch): State<Arc<Fetch>>) -> Json<Value> {
@@ -86,23 +91,8 @@ async fn start(State(fetch): State<Arc<Fetch>>, body: Result<Json<Value>, JsonRe
             }
         }
     };
-    let settings = Settings {
-        source: fetch.source.clone(),
-        from,
-        pause: None,
-        wait_out: true,
-        until,
-        retry_wait: fetch.retry_wait,
-    };
-    {
-        let mut now = fetch.now();
-        if now.running.is_some() {
-            return Err(wrong(StatusCode::CONFLICT, "Prices are already being fetched.".into()));
-        }
-        let progress = Arc::new(Progress::default());
-        *now = Now { running: Some(progress.clone()), updates: now.updates, ..Now::default() };
-        let fetch = fetch.clone();
-        std::thread::spawn(move || fetch.run(&symbols, &settings, &progress));
+    if !fetch.begin(symbols, from, until, |_| ()) {
+        return Err(wrong(StatusCode::CONFLICT, "Prices are already being fetched.".into()));
     }
     Ok(Json(fetch.tell()))
 }
@@ -118,6 +108,44 @@ async fn stop(State(fetch): State<Arc<Fetch>>) -> Json<Value> {
 impl Fetch {
     fn now(&self) -> MutexGuard<'_, Now> {
         self.now.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Starts it, unless one is running. `after` is told whether it all worked.
+    fn begin(
+        self: &Arc<Self>,
+        symbols: Vec<Symbol>,
+        from: Option<NaiveDate>,
+        until: NaiveDate,
+        after: impl FnOnce(bool) + Send + 'static,
+    ) -> bool {
+        let source = self.source.clone();
+        let settings = Settings { source, from, pause: None, wait_out: true, until, retry_wait: self.retry_wait };
+        let mut now = self.now();
+        if now.running.is_some() {
+            return false;
+        }
+        let progress = Arc::new(Progress::default());
+        *now = Now { running: Some(progress.clone()), updates: now.updates, ..Now::default() };
+        let fetch = self.clone();
+        std::thread::spawn(move || after(fetch.run(&symbols, &settings, &progress)));
+        true
+    }
+
+    /// Gets the newest prices of the symbols that are there, once a day.
+    pub fn daily(self: &Arc<Self>) -> Result<(), String> {
+        let symbols: Vec<_> = SYMBOLS.into_iter().filter(|s| self.history.join(s.file_name()).exists()).collect();
+        let file = self.history.with_file_name(DOWNLOADED);
+        let until = download::parse_until(None)?;
+        let today = (until + Days::new(1)).to_string();
+        if symbols.is_empty() || std::fs::read_to_string(&file).is_ok_and(|day| day.trim() == today) {
+            return Ok(());
+        }
+        self.begin(symbols, None, until, move |worked| {
+            if worked && let Err(e) = std::fs::write(&file, today) {
+                eprintln!("{}: {e}", file.display());
+            }
+        });
+        Ok(())
     }
 
     fn tell(&self) -> Value {
@@ -141,7 +169,7 @@ impl Fetch {
         })
     }
 
-    fn run(&self, symbols: &[Symbol], settings: &Settings, progress: &Progress) {
+    fn run(&self, symbols: &[Symbol], settings: &Settings, progress: &Progress) -> bool {
         let work = || {
             let fetched = download::run(&self.history, symbols, settings, progress);
             // Even after a problem one of the symbols can be complete.
@@ -153,6 +181,7 @@ impl Fetch {
             fetched
         };
         let ended = catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err("fetching crashed".into()));
+        let worked = ended.is_ok();
         let mut now = self.now();
         now.running = None;
         (now.result, now.problem) = match ended {
@@ -164,5 +193,6 @@ impl Fetch {
                 (Some("failed"), e.lines().next().map(str::to_string))
             }
         };
+        worked
     }
 }

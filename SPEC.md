@@ -99,6 +99,17 @@ The rule behind this layout: **the server decides, the browser only draws.** Rep
 
 ---
 
+### 2.1 Ready-made downloads (our choice)
+
+- One file with the page inside, so it works from any folder. `chronex` without a command starts the app and opens the browser. Closing its window stops it.
+- Prices and saved work are kept away from the program, so that a newer version finds them: `%LOCALAPPDATA%\chronex` on Windows, `~/.local/share/chronex` on Linux.
+- Port 8080. If another program has it, the next free one up to 8089. If chronex already runs there, only the browser opens.
+- Once a day, after the start, the pairs that are there get their newest prices in the background, as with Fetch (3.4).
+- On Linux `chronex install` copies the program next to its data and puts an icon on the desktop and in the app menu, because most Linux desktops don't start a program with a double click.
+- A tag like `v0.1.0`, the same as in `crates/server/Cargo.toml`, makes GitHub build both, test them with a real browser and publish them. If anything fails, nothing is published.
+
+---
+
 ## 3. Prices and timeframes
 
 ### 3.1 Files that already exist
@@ -137,6 +148,8 @@ The history is wanted from May 2003, as far as the source goes: `download --from
 - The source refuses (429) a heavy downloader. For long runs use `--pause`: one request at a time, and refusals are waited out.
 - At most 6 requests at once. Connections do get dropped: retry with growing waits, save finished days as you go, and continue where it stopped.
 - **Report failure as failure.** A download that stops early must not end with a success message.
+- An old day without prices (a holiday) is noted in `history/{symbol}.empty-days` and not asked for again, unless `--from` or Fetch asks from a day on.
+- The newest days come first. If only gaps of 3 trading days or fewer are left among the old days, the newest are saved even when an old one fails.
 
 ### 3.4 Getting prices inside the app (our choice)
 

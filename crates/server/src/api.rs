@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    net::TcpListener,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -14,12 +15,12 @@ use axum::{
     routing::get,
 };
 use serde_json::{Value, json};
-use tower_http::services::ServeDir;
 use tv_core::{Candle, Minute, SYMBOLS, Symbol, Timeframe};
 
 use crate::backup;
 use crate::drawings::{self, Drawings};
-use crate::fetch;
+use crate::fetch::{self, Fetch};
+use crate::page::Page;
 use crate::sessions::{self, Sessions};
 
 pub const MOST: usize = 5000;
@@ -29,40 +30,42 @@ pub const FAR_FUTURE: i64 = 4_102_444_800;
 pub type Prices = Arc<Vec<(Symbol, Vec<Minute>)>>;
 pub type Reply = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
-pub fn serve(data: &Path, web: &Path, port: u16, source: String, retry_wait: Duration) -> Result<(), String> {
+/// The whole app, with the prices loaded.
+pub fn app(data: &Path, page: Page, source: String, retry_wait: Duration) -> Result<(Router, Arc<Fetch>), String> {
     let history = data.join("history");
     std::fs::create_dir_all(&history).map_err(|e| format!("{}: {e}", history.display()))?;
-    if !web.join("index.html").is_file() {
-        return Err(format!(
-            "The page isn't built yet: {} has no index.html. Run: npm --prefix web run build",
-            web.display()
-        ));
-    }
-    let (data, web) = (data.to_path_buf(), web.to_path_buf());
+    page.check()?;
+    let data = data.to_path_buf();
     let app = fetch::router(history, source, retry_wait, {
         let data = data.clone();
-        move || everything(&data, &web)
+        move || everything(&data, &page)
     })?;
     keep_backups(data);
+    Ok(app)
+}
 
+pub fn listen(port: u16) -> std::io::Result<TcpListener> {
+    TcpListener::bind(("127.0.0.1", port))
+}
+
+pub fn serve(app: Router, listener: TcpListener) -> Result<(), String> {
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime.block_on(async {
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
-            .await
-            .map_err(|e| format!("can't use port {port}: {e}"))?;
+        let listener = tokio::net::TcpListener::from_std(listener).map_err(|e| e.to_string())?;
         println!("Running at http://{}", listener.local_addr().map_err(|e| e.to_string())?);
         axum::serve(listener, app).await.map_err(|e| e.to_string())
     })
 }
 
 /// The app with the prices that the files have now. Built again when there are new ones.
-fn everything(data: &Path, web: &Path) -> Result<Router, String> {
+fn everything(data: &Path, page: &Page) -> Result<Router, String> {
     let prices = Arc::new(load_prices(&data.join("history"))?);
     let file = data.join("app.db");
     let app = router(prices.clone()).merge(sessions::router(Sessions::open(&file, prices.clone())?));
     let app = app.merge(drawings::router(Drawings::open(&file, prices.clone())?));
     let app = app.merge(crate::indicators::router(&file, prices)?);
-    Ok(app.fallback_service(ServeDir::new(web)))
+    Ok(page.serve(app))
 }
 
 /// A symbol without a file isn't there yet. A file that can't be read is a mistake.
