@@ -253,6 +253,55 @@ fn a_source_without_prices_is_a_failure() {
     assert!(folder.file() == before);
 }
 
+/// Holes of one day in the middle, and the last week missing.
+fn with_old_holidays(folder: &Folder) -> Vec<Minute> {
+    let mut minutes = all_minutes();
+    minutes.retain(|m| !matches!((m.time - FIRST) / DAY, 8 | 16 | 28..));
+    tv_core::write(File::create(folder.0.join("history/EUR_USD_M1.csv.gz")).unwrap(), &minutes, 5).unwrap();
+    minutes
+}
+
+/// Without the files of 12 and 20 March, days 8 and 16.
+fn without_holidays() -> Source {
+    let mut source = Source::new();
+    source.files.retain(|path, _| !path.contains("/02/12/") && !path.contains("/02/20/"));
+    source
+}
+
+#[test]
+fn an_old_day_without_prices_is_asked_for_once() {
+    let folder = Folder::new("remembered");
+    with_old_holidays(&folder);
+    let (url, source) = without_holidays().start();
+    let (ok, text) = folder.download(&url);
+    assert!(ok, "{text}");
+    let noted = fs::read_to_string(folder.0.join("history/EUR_USD.empty-days")).unwrap();
+    assert_eq!(noted, "2024-03-12\n2024-03-20\n");
+
+    source.asked.lock().unwrap().clear();
+    let (ok, text) = folder.download(&url);
+    assert!(ok && text.contains("nothing missing"), "{text}");
+    assert!(source.asked.lock().unwrap().is_empty());
+    // Asking from a day on asks again.
+    assert!(folder.download_with(&url, &["--from", "2024-03-04"]).0);
+    assert_eq!(source.asked.lock().unwrap().len(), 4);
+}
+
+#[test]
+fn a_refused_old_holiday_doesnt_hold_back_the_newest_days() {
+    let folder = Folder::new("old_refused");
+    let mut before = with_old_holidays(&folder);
+    // The newest days are 1 to 5 April: 10 requests. Everything after is refused.
+    let (url, source) = Source { refuse_after: Some(10), ..without_holidays() }.start();
+    let (ok, text) = folder.download(&url);
+    assert!(!ok && text.contains("429") && text.contains("Only the newest days"), "{text}");
+    let asked = source.asked.lock().unwrap();
+    assert!(asked[..10].iter().all(|path| path.contains("/03/0")), "{asked:?}");
+    let now = tv_core::read(&folder.file()[..], 5).unwrap();
+    before.extend(all_minutes().into_iter().filter(|m| (m.time - FIRST) / DAY >= 28));
+    assert!(now == before);
+}
+
 #[test]
 fn goes_back_before_the_first_day_in_the_file() {
     let folder = Folder::new("further_back");

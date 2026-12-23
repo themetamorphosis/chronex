@@ -2,6 +2,8 @@
 //!
 //! Each finished day is saved in `data/history/partial/`, so a stopped download continues where it was.
 //! The history file itself is only replaced once every day is there and the new file has been read back.
+//! One exception: if only holiday-sized gaps are left among the old days, they don't hold back the newest ones.
+//! Old days without prices are noted in `{symbol}.empty-days`, and only asked for again with `from`.
 //! `Progress` is for who watches it from outside: how far it is, and a way to stop it.
 
 use std::{
@@ -27,6 +29,8 @@ const PATIENT_ATTEMPTS: u32 = 100;
 const LONGEST_WAIT: u32 = 900;
 /// The market never closes for longer than this, weekends aside. More empty days means the source is broken.
 const LONGEST_HOLIDAY: u64 = 3;
+/// A day without prices this many days back stays without. A newer one may just not be published yet.
+const FINAL_AFTER: u64 = 7;
 /// Where a new file begins, if nobody says.
 const FIRST_DAY: NaiveDate = NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
 /// The time left is worked out from this much of the past, and never from less than `SHORTEST`.
@@ -202,26 +206,40 @@ pub fn run(history: &Path, symbols: &[Symbol], settings: &Settings, progress: &P
     }
     let (total, todo) = jobs.iter().fold((0, 0), |(a, b), job| (a + job.missing.len(), b + job.todo.len()));
     progress.begin(total, total - todo);
-    // What is complete is saved, even if another symbol fails.
-    let (mut complete, mut problem) = (Vec::new(), None);
-    for job in jobs {
-        let symbol = job.symbol;
-        match job.fetch(settings, progress).map_err(named(symbol)) {
-            Ok(empty) => complete.push((job, empty)),
-            Err(e) => {
-                problem = Some(e);
-                break;
+    // The newest days of all symbols first, so that trouble with old ones can't keep them out.
+    let mut problem = None;
+    'all: for newest in [true, false] {
+        for job in &mut jobs {
+            if let Err(e) = job.fetch(newest, settings, progress) {
+                problem = Some((job.symbol, e));
+                break 'all;
             }
         }
     }
     progress.seen().stage = Stage::Saving;
-    for (job, empty) in complete {
-        if job.save(history, &empty).map_err(named(job.symbol))? {
+    // What is complete is saved, even if something else failed.
+    for job in jobs {
+        job.remember_empty(history).map_err(named(job.symbol))?;
+        let (older, newest) = job.missing.split_at(job.older);
+        let days = if job.older_done && job.newest_done {
+            &job.missing[..]
+        } else if job.newest_done && !newest.is_empty() && !progress.stopped() && check_empty_days(older, older).is_ok()
+        {
+            if let Some((symbol, e)) = &mut problem
+                && symbol.id == job.symbol.id
+            {
+                *e = e.replace("The price file was not changed.", "Only the newest days are in the price file.");
+            }
+            newest
+        } else {
+            continue;
+        };
+        if job.save(history, days).map_err(named(job.symbol))? {
             progress.changed.store(true, Ordering::Relaxed);
         }
     }
-    if let Some(e) = problem {
-        return Err(e);
+    if let Some((symbol, e)) = problem {
+        return Err(named(symbol)(e));
     }
     println!("Done.");
     Ok(())
@@ -234,19 +252,35 @@ struct Job {
     missing: Vec<NaiveDate>,
     /// Those that aren't saved yet.
     todo: Vec<NaiveDate>,
+    /// How many of the missing days come before the last one in the file. The others are the newest.
+    older: usize,
+    older_done: bool,
+    newest_done: bool,
+    /// Days without trading, as far as fetched.
+    empty: Vec<NaiveDate>,
 }
 
 impl Job {
     /// `None` if nothing is missing.
     fn find(history: &Path, symbol: Symbol, settings: &Settings) -> Result<Option<Job>, String> {
-        let missing = missing_days(&old_minutes(history, symbol)?, settings.from, settings.until);
+        let old = old_minutes(history, symbol)?;
+        let mut missing = missing_days(&old, settings.from, settings.until);
+        // Asking from a day on means asking again.
+        if settings.from.is_none() {
+            let known = empty_days(history, symbol)?;
+            missing.retain(|day| !known.contains(day));
+        }
         if missing.is_empty() {
             println!("{}: nothing missing up to {}", symbol.name, settings.until);
             return Ok(None);
         }
         let partial = history.join("partial").join(symbol.id);
         fs::create_dir_all(&partial).map_err(|e| format!("{}: {e}", partial.display()))?;
-        let mut job = Job { symbol, partial, missing, todo: vec![] };
+        let last = old.last().map(|m| date(m.time));
+        let older = missing.partition_point(|day| last.is_none_or(|last| *day < last));
+        let newest_done = older == missing.len();
+        let mut job =
+            Job { symbol, partial, missing, todo: vec![], older, older_done: older == 0, newest_done, empty: vec![] };
         job.todo = job.missing.iter().copied().filter(|&day| job.saved(day).is_none()).collect();
         let saved = job.missing.len() - job.todo.len();
         println!("{}: {} days missing, {saved} already saved", symbol.name, job.missing.len());
@@ -263,19 +297,46 @@ impl Job {
         (!minutes.is_empty() && minutes.iter().all(|m| date(m.time) == day)).then_some(minutes)
     }
 
-    /// Returns the days without trading.
-    fn fetch(&self, settings: &Settings, progress: &Progress) -> Result<Vec<NaiveDate>, String> {
-        let empty = fetch_all(&self.todo, self.symbol, settings, progress, |day, minutes| {
+    /// Fetches the newest days, or the older ones.
+    fn fetch(&mut self, newest: bool, settings: &Settings, progress: &Progress) -> Result<(), String> {
+        if if newest { self.newest_done } else { self.older_done } {
+            return Ok(());
+        }
+        let first = self.missing.get(self.older).copied();
+        let days: Vec<_> =
+            self.todo.iter().copied().filter(|&day| first.is_some_and(|first| day >= first) == newest).collect();
+        let (empty, fetched) = fetch_all(&days, self.symbol, settings, progress, |day, minutes| {
             write_safely(&self.day_file(day), || minutes.iter().map(|m| Ok(*m)), self.symbol).map(|_| ())
-        })?;
-        check_empty_days(&empty, &self.missing)?;
-        Ok(empty)
+        });
+        self.empty.extend(empty);
+        self.empty.sort();
+        fetched?;
+        check_empty_days(&self.empty, &self.missing)?;
+        *if newest { &mut self.newest_done } else { &mut self.older_done } = true;
+        Ok(())
     }
 
-    /// Tells whether the price file was replaced.
-    fn save(&self, history: &Path, empty: &[NaiveDate]) -> Result<bool, String> {
+    /// Notes the old days without trading, unless there are so many in a row that the source can't be trusted.
+    fn remember_empty(&self, history: &Path) -> Result<(), String> {
+        let latest = Utc::now().date_naive() - Days::new(FINAL_AFTER);
+        let found: Vec<_> = self.empty.iter().copied().filter(|day| *day < latest).collect();
+        if found.is_empty() || check_empty_days(&self.empty, &self.missing).is_err() {
+            return Ok(());
+        }
+        let mut all = empty_days(history, self.symbol)?;
+        all.extend(found);
+        all.sort();
+        all.dedup();
+        let path = empty_path(history, self.symbol);
+        let new = path.with_extension("new");
+        let text: String = all.iter().map(|day| format!("{day}\n")).collect();
+        fs::write(&new, text).and_then(|_| fs::rename(&new, &path)).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// Puts these days into the price file. Tells whether it was replaced.
+    fn save(&self, history: &Path, days: &[NaiveDate]) -> Result<bool, String> {
         let symbol = self.symbol;
-        let new: Vec<_> = self.missing.iter().copied().filter(|day| !empty.contains(day)).collect();
+        let (empty, new): (Vec<NaiveDate>, Vec<NaiveDate>) = days.iter().partition(|day| self.empty.contains(day));
         let mut added = 0;
         if !new.is_empty() {
             let old = old_minutes(history, symbol)?;
@@ -296,6 +357,20 @@ impl Job {
             println!("{}: no prices for {} (holiday, or not published yet)", symbol.name, days.join(", "));
         }
         Ok(!new.is_empty())
+    }
+}
+
+fn empty_path(history: &Path, symbol: Symbol) -> PathBuf {
+    history.join(format!("{}.empty-days", symbol.id))
+}
+
+/// The days noted as without trading. A line that isn't a date is left out, so that day is asked for again.
+fn empty_days(history: &Path, symbol: Symbol) -> Result<Vec<NaiveDate>, String> {
+    let path = empty_path(history, symbol);
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(text.lines().filter_map(|line| line.parse().ok()).collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(format!("{}: {e}", path.display())),
     }
 }
 
@@ -349,14 +424,15 @@ fn missing_days(minutes: &[Minute], from: Option<NaiveDate>, until: NaiveDate) -
 }
 
 /// Downloads the days, a few at once, and saves each one as soon as it's complete.
-/// Returns the days without trading. If one day fails for good, the rest isn't started.
+/// Returns the days without trading that were found, also after a failure. If one day fails for good, the rest
+/// isn't started.
 fn fetch_all(
     days: &[NaiveDate],
     symbol: Symbol,
     settings: &Settings,
     progress: &Progress,
     save: impl Fn(NaiveDate, &[Minute]) -> Result<(), String> + Sync,
-) -> Result<Vec<NaiveDate>, String> {
+) -> (Vec<NaiveDate>, Result<(), String>) {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(60)))
@@ -400,19 +476,20 @@ fn fetch_all(
         }
     });
 
-    if progress.stopped() {
-        return Err("stopped. Finished days are saved.".into());
-    }
-    if let Some(e) = problem.into_inner().unwrap() {
-        return Err(format!(
+    let mut empty = empty.into_inner().unwrap();
+    empty.sort();
+    let ended = if progress.stopped() {
+        Err("stopped. Finished days are saved.".into())
+    } else if let Some(e) = problem.into_inner().unwrap() {
+        Err(format!(
             "stopped after {} of {} days. {e}\nThe price file was not changed. Finished days are saved; run the same command again to continue.",
             done.into_inner().unwrap(),
             days.len(),
-        ));
-    }
-    let mut empty = empty.into_inner().unwrap();
-    empty.sort();
-    Ok(empty)
+        ))
+    } else {
+        Ok(())
+    };
+    (empty, ended)
 }
 
 fn check_empty_days(empty: &[NaiveDate], missing: &[NaiveDate]) -> Result<(), String> {
