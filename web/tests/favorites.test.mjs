@@ -230,7 +230,8 @@ test("brush: follows the hand, is one undo, never moves the chart, and keeps its
   } });
   const [made] = await drawn(1);
   assert.ok(made.points.length >= 4 && made.points.length < 12, `${made.points.length} points`);
-  assert.ok(made.points.some((p) => p.time % 3600 !== 3600 && p.time % 60 !== 0), "also between the candles");
+  // In June the 4h candles start at 21:00, 01:00 and so on in UTC.
+  assert.ok(made.points.some((p) => p.time % 14400 !== 3600), "also between the candles");
   await page.key("Escape");
   const ink = async () => {
     await page.move(900, 19);
