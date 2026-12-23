@@ -64,6 +64,7 @@ export const CAMERA = `M6.5 8.5h3.2l1.5-2.5a1 1 0 0 1 .9-.5h4.8a1 1 0 0 1 .9.5l1
 // The right and the bottom bar.
 export const WATCHLIST = "M8.5 5.5h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-12a2 2 0 0 1-2-2v-14a2 2 0 0 1 2-2zM10 10.5h9M10 14.5h9M10 18.5h9";
 export const SESSIONS = "M4.5 21.5v-14a1 1 0 0 1 1-1H11l2.5 3h10a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-18a1 1 0 0 1-1-1zM12.5 13v6l4.5-3z";
+export const PRICE_DATA = "M14.5 5.5v11M10 12l4.5 4.5L19 12M6.5 17.5v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4";
 export const GO_TO_DATE = "M11 22.5H6.5a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1h15a1 1 0 0 1 1 1V13M5.5 11.5h17M9.5 5v5M18.5 5v5M13 18.5h11.5M21 15l3.5 3.5L21 22";
 
 // The replay bar.

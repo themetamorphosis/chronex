@@ -1473,6 +1473,141 @@ button {
   display: flex;
 }
 
+.price-data {
+  position: fixed;
+  z-index: 20;
+  top: 45%;
+  left: 50%;
+  width: 380px;
+  max-width: calc(100vw - 20px);
+  padding: 8px 16px 16px;
+  border-radius: 10px;
+  background: var(--bar);
+  box-shadow: var(--float);
+  font-variant-numeric: tabular-nums;
+  transform: translate(-50%, -50%);
+}
+
+.price-data :is(header, footer, p, dl div) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.price-data header {
+  min-height: 38px;
+  margin-right: -10px;
+}
+
+.price-data h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.price-data dl {
+  margin: 0 0 10px;
+  color: var(--faint);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.price-data dd {
+  margin: 0;
+}
+
+.price-data p {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+
+.pairs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.price-data .pairs .pick {
+  flex: 1;
+}
+
+.amounts button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 6px;
+}
+
+.amounts button span:last-child {
+  color: var(--faint);
+  font-size: 13px;
+}
+
+.amounts button:is(:hover:enabled, [aria-checked="true"]) {
+  background: var(--gap);
+}
+
+.amounts button:disabled:not([aria-checked="true"]) {
+  opacity: 0.45;
+}
+
+.fetching {
+  margin-top: 14px;
+}
+
+.track {
+  overflow: hidden;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--gap);
+}
+
+/* As long as the page waits before it asks again, so the bar never stands still. */
+.track div {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--text);
+  transition: width 0.6s linear;
+}
+
+.price-data footer {
+  margin-top: 14px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.price-data .pick {
+  width: 90px;
+  height: 30px;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.price-data .pick.active {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--bar);
+}
+
+.price-data footer .pick:disabled {
+  opacity: 0.45;
+}
+
+.price-button {
+  position: relative;
+}
+
+.price-button > .track {
+  position: absolute;
+  right: 8px;
+  bottom: 2px;
+  left: 8px;
+  height: 3px;
+  pointer-events: none;
+}
+
 /* Drawings: the left bar, undo and redo, and what floats over the chart while a drawing is selected. */
 .left hr {
   width: 34px;

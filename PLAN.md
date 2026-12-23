@@ -44,6 +44,7 @@ Each step depends on the ones before it. Don't skip ahead.
 | **E. Finishing** | | | |
 | 15 | Indicators and session timings | Sonnet, medium | |
 | 16 | One-click start and backup | Sonnet, low | |
+| 17 | Fetch prices inside the app | **Opus 5.6**, medium | |
 
 **Good places to pause if credit runs low:** after 5 (a usable chart), after 11 (full manual backtesting), after 13 (with your own drawing tools).
 If you need drawings before trades, do 12 and 13 right after 8.
@@ -358,6 +359,23 @@ Turn each one on, take a screenshot, note its settings, and paste them into the 
 **Build:** one script and a desktop icon that start the app and open it; a daily copy of `data/app.db`, keeping 14; `download` run once a day; a list of keys (`Ctrl+/`); a short README.
 
 **Must pass:** restore a backup into a temporary folder and open a session from it. The app can't be reached from other computers.
+
+---
+
+## Step 17: Fetch prices inside the app
+
+Read SPEC.md sections 3.3, 3.4 and 7.
+
+**Build:** the window **Price data**: choose how much history, press Fetch, and watch a smooth bar with the time left. The app starts without any prices
+and asks for them, so a new copy needs no command for its prices.
+
+**Must pass**
+- An empty data folder becomes a working chart with only clicks
+- Stopping, a lost connection and a refusal all keep the finished days, and none of them looks like success
+- An open replay stays where it was, and still gets nothing from after its time
+
+**You check**
+- [ ] Choose more years than you have, press Fetch, and use the chart meanwhile
 
 ---
 

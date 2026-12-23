@@ -19,6 +19,7 @@ use tv_core::{Candle, Minute, SYMBOLS, Symbol, Timeframe};
 
 use crate::backup;
 use crate::drawings::{self, Drawings};
+use crate::fetch;
 use crate::sessions::{self, Sessions};
 
 pub const MOST: usize = 5000;
@@ -28,31 +29,21 @@ pub const FAR_FUTURE: i64 = 4_102_444_800;
 pub type Prices = Arc<Vec<(Symbol, Vec<Minute>)>>;
 pub type Reply = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
-pub fn serve(data: &Path, web: &Path, port: u16) -> Result<(), String> {
-    let history = &data.join("history");
-    let prices = std::thread::scope(|scope| {
-        SYMBOLS
-            .map(|s| (s, scope.spawn(move || crate::load(&history.join(s.file_name()), s))))
-            .into_iter()
-            .map(|(s, job)| Ok((s, job.join().map_err(|_| "loading prices crashed")??)))
-            .collect::<Result<Vec<_>, String>>()
-    })?;
-    if let Some((s, _)) = prices.iter().find(|(_, minutes)| minutes.is_empty()) {
-        return Err(format!("The {} file has no prices in it", s.name));
-    }
-
+pub fn serve(data: &Path, web: &Path, port: u16, source: String, retry_wait: Duration) -> Result<(), String> {
+    let history = data.join("history");
+    std::fs::create_dir_all(&history).map_err(|e| format!("{}: {e}", history.display()))?;
     if !web.join("index.html").is_file() {
         return Err(format!(
             "The page isn't built yet: {} has no index.html. Run: npm --prefix web run build",
             web.display()
         ));
     }
-
-    let prices = Arc::new(prices);
-    let saved = Sessions::open(&data.join("app.db"), prices.clone())?;
-    let drawn = Drawings::open(&data.join("app.db"), prices.clone())?;
-    let indicators = crate::indicators::router(&data.join("app.db"), prices.clone())?;
-    keep_backups(data.to_path_buf());
+    let (data, web) = (data.to_path_buf(), web.to_path_buf());
+    let app = fetch::router(history, source, retry_wait, {
+        let data = data.clone();
+        move || everything(&data, &web)
+    })?;
+    keep_backups(data);
 
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime.block_on(async {
@@ -60,11 +51,37 @@ pub fn serve(data: &Path, web: &Path, port: u16) -> Result<(), String> {
             .await
             .map_err(|e| format!("can't use port {port}: {e}"))?;
         println!("Running at http://{}", listener.local_addr().map_err(|e| e.to_string())?);
-        let app = router(prices).merge(sessions::router(saved)).fallback_service(ServeDir::new(web));
-        let app = app.merge(drawings::router(drawn));
-        let app = app.merge(indicators);
         axum::serve(listener, app).await.map_err(|e| e.to_string())
     })
+}
+
+/// The app with the prices that the files have now. Built again when there are new ones.
+fn everything(data: &Path, web: &Path) -> Result<Router, String> {
+    let prices = Arc::new(load_prices(&data.join("history"))?);
+    let file = data.join("app.db");
+    let app = router(prices.clone()).merge(sessions::router(Sessions::open(&file, prices.clone())?));
+    let app = app.merge(drawings::router(Drawings::open(&file, prices.clone())?));
+    let app = app.merge(crate::indicators::router(&file, prices)?);
+    Ok(app.fallback_service(ServeDir::new(web)))
+}
+
+/// A symbol without a file isn't there yet. A file that can't be read is a mistake.
+fn load_prices(history: &Path) -> Result<Vec<(Symbol, Vec<Minute>)>, String> {
+    let prices = std::thread::scope(|scope| {
+        SYMBOLS
+            .map(|s| (s, history.join(s.file_name())))
+            .into_iter()
+            .filter(|(_, file)| !matches!(file.try_exists(), Ok(false)))
+            .map(|(s, file)| (s, scope.spawn(move || crate::load(&file, s))))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|(s, job)| Ok((s, job.join().map_err(|_| "loading prices crashed")??)))
+            .collect::<Result<Vec<_>, String>>()
+    })?;
+    match prices.iter().find(|(_, minutes)| minutes.is_empty()) {
+        Some((s, _)) => Err(format!("The {} file has no prices in it", s.name)),
+        None => Ok(prices),
+    }
 }
 
 /// Today's copy of the saved work now, and every new day's while the app stays open.

@@ -40,13 +40,18 @@ wait_for_enter() {
 }
 
 running() {
-    curl --silent --fail --noproxy '*' --max-time 2 "$url/api/symbols" 2>/dev/null | grep -q EUR_USD
+    curl --silent --fail --noproxy '*' --max-time 2 "$url/api/symbols" 2>/dev/null | grep -q '^\['  # Empty without prices.
 }
 
 # Once a day, after it worked. The day is counted like the download counts it, in UTC.
 downloaded=$data/.downloaded
+# Those that have prices. The others weren't wanted.
+pairs() {
+    (cd "$data/history" 2>/dev/null && ls ./*_M1.csv.gz 2>/dev/null) | sed 's|^\./||; s|_M1\.csv\.gz$||'
+}
 due() {
-    [ "$(cat "$downloaded" 2>/dev/null)" != "$(date -u +%F)" ]
+    # Without any prices the app itself asks how much to fetch.
+    [ -n "$(pairs)" ] && [ "$(cat "$downloaded" 2>/dev/null)" != "$(date -u +%F)" ]
 }
 download() {
     echo "Downloading the newest prices. To skip this, press Ctrl+C."
@@ -54,7 +59,7 @@ download() {
     day=$(date -u +%F)
     # Ctrl+C ends only the download.
     trap 'stopped=yes' INT
-    if "$app" download --data "$data" ${CHRONEX_SOURCE:+--source "$CHRONEX_SOURCE" --retry-wait 0}; then
+    if "$app" download $(pairs) --data "$data" ${CHRONEX_SOURCE:+--source "$CHRONEX_SOURCE" --retry-wait 0}; then
         echo "$day" >"$downloaded"
     else
         echo "The download didn't finish${stopped:+, because you stopped it}. It is tried again at the next start."
@@ -81,7 +86,7 @@ fi
 
 due && download
 
-"$app" serve --data "$data" --port "$port" &
+"$app" serve --data "$data" --port "$port" ${CHRONEX_SOURCE:+--source "$CHRONEX_SOURCE"} &
 server=$!
 trap 'kill $server 2>/dev/null' EXIT
 trap 'exit 0' INT TERM HUP

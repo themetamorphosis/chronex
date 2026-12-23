@@ -84,36 +84,17 @@ npm --prefix web ci
 make build
 ```
 
-**2. Create the price files**
-
-Prices are not in this repository. The downloader extends files that already exist, so a new copy first needs one real minute for each symbol.
-
-> [!WARNING]
-> Only do this in a new copy. It overwrites the price files in `data/history`.
-
-```bash
-mkdir -p data/history
-columns=time,bid_o,bid_h,bid_l,bid_c,ask_o,ask_h,ask_l,ask_c,volume
-printf '%s\n' $columns 1704146400,1.10427,1.10429,1.10425,1.10429,1.10481,1.10481,1.10476,1.1048,11800 | gzip > data/history/EUR_USD_M1.csv.gz
-printf '%s\n' $columns 1704150000,2062.598,2064.525,2062.405,2064.235,2064.562,2065.645,2064.075,2065.185,63 | gzip > data/history/XAU_USD_M1.csv.gz
-```
-
-**3. Download the history**
-
-```bash
-target/release/chronex download
-```
-
-This fetches every day from January 2024 up to yesterday from Dukascopy, for free. If it stops, run it again and it continues where it left
-off. If the source refuses because of too many requests, add `--pause 2`. For older prices, add for example `--from 2015-01-01`.
-
-**4. Start it**
+**2. Start it**
 
 ```bash
 ./chronex.sh
 ```
 
-This opens chronex in your browser. Once a day it first downloads the newest prices. Close the terminal window to stop it.
+This opens chronex in your browser. The first time it asks which prices you want: choose EURUSD, XAUUSD or both,
+and from 1 year to everything since May 2003, and click **Fetch**. A bar shows how far it is and how long it still takes. The prices come from Dukascopy, for free. You can stop
+at any time and go on later. For more history afterwards, click **Price data** in the right bar.
+
+After that, it downloads the newest prices by itself, once a day. Close the terminal window to stop it.
 
 For an icon on the desktop and in the app menu, run this once:
 
@@ -122,6 +103,7 @@ For an icon on the desktop and in the app menu, run this once:
 ```
 
 To start only the server, for example on another port, use `target/release/chronex serve --port 8090`.
+Prices can also be fetched without the app: `target/release/chronex download --from 2015-01-01`. If the source refuses, add `--pause 2`.
 
 ## Your first replay
 

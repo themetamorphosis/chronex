@@ -40,6 +40,28 @@ const post = <T>(path: string, body: object, signal?: AbortSignal) => send<T>("P
 
 export const getSymbols = (signal: AbortSignal) => get<SymbolInfo[]>("/api/symbols", signal);
 
+/** The download of prices that the server does by itself. */
+export interface Fetching {
+  running: boolean;
+  stage: "looking" | "fetching" | "saving" | null;
+  /** From 0 to 1. */
+  share: number | null;
+  /** Seconds, once they are known. */
+  left: number | null;
+  /** The source wants to be left alone for a while. */
+  waiting: boolean;
+  stopping: boolean;
+  /** How the last one ended. */
+  result: "done" | "stopped" | "failed" | null;
+  problem: string | null;
+  /** Goes up every time there are new prices. */
+  updates: number;
+}
+export const getFetch = () => get<Fetching>("/api/history");
+/** `from` is a day like 2021-12-23. */
+export const startFetch = (from: string, symbols: string[]) => post<Fetching>("/api/history", { from, symbols });
+export const stopFetch = () => send<Fetching>("DELETE", "/api/history", {});
+
 export interface CandlePage {
   /** Oldest first. */
   candles: Candle[];

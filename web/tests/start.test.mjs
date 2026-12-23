@@ -10,14 +10,10 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { until } from "./browser.mjs";
+import { ONE_MINUTE } from "./minute.mjs";
 
 const ROOT = join(import.meta.dirname, "../..");
 const DAY = 86_400_000;
-/** A day's file with one minute, at 00:01, made by another program. See `download.rs`. */
-const ONE_MINUTE = Buffer.from([
-  93, 0, 0, 128, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 104, 13, 95, 196, 27, 40, 247, 244, 154, 105, 210, 37, 196,
-  216, 53, 220, 255, 96, 198, 96, 161, 63, 255, 153, 179, 0, 0,
-]);
 
 const folder = mkdtempSync(join(tmpdir(), "chronex-start-"));
 const opened = join(folder, "opened");
@@ -127,6 +123,27 @@ test("without a download the app still starts, and tries again the next time", a
   const app = await start(data, { CHRONEX_SOURCE: "http://127.0.0.1:9" });
   assert.match(app.output, /tried again/);
   assert.ok(!existsSync(join(data, ".downloaded")));
+  await stop(app);
+});
+
+test("without any prices the app starts at once and asks how much to fetch", async () => {
+  const requests = asked.length;
+  const data = join(folder, "nothing");
+  mkdirSync(data);
+  const app = await start(data);
+  assert.deepEqual(await (await fetch(`${url()}/api/symbols`)).json(), []);
+  assert.equal(asked.length, requests, "nothing is downloaded before the choice");
+  assert.equal(await run(data).ended, 0, "a second click only opens it");
+  await stop(app);
+});
+
+test("the daily download leaves out a pair that isn't there", async () => {
+  const data = newData("one");
+  rmSync(join(data, "history/XAU_USD_M1.csv.gz"));
+  const end = lastMinute(data, "EUR_USD");
+  const app = await start(data);
+  assert.ok(lastMinute(data, "EUR_USD") > end, app.output);
+  assert.deepEqual((await (await fetch(`${url()}/api/symbols`)).json()).map((s) => s.symbol), ["EUR_USD"]);
   await stop(app);
 });
 

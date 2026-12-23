@@ -2,17 +2,18 @@
 //!
 //! Each finished day is saved in `data/history/partial/`, so a stopped download continues where it was.
 //! The history file itself is only replaced once every day is there and the new file has been read back.
+//! `Progress` is for who watches it from outside: how far it is, and a way to stop it.
 
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
     sync::{
-        Mutex,
+        Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use chrono::{DateTime, Datelike, Days, NaiveDate, Utc, Weekday};
@@ -26,6 +27,12 @@ const PATIENT_ATTEMPTS: u32 = 100;
 const LONGEST_WAIT: u32 = 900;
 /// The market never closes for longer than this, weekends aside. More empty days means the source is broken.
 const LONGEST_HOLIDAY: u64 = 3;
+/// Where a new file begins, if nobody says.
+const FIRST_DAY: NaiveDate = NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
+/// The time left is worked out from this much of the past, and never from less than `SHORTEST`.
+const WINDOW: Duration = Duration::from_secs(60);
+const SHORTEST: Duration = Duration::from_secs(3);
+const FEWEST: usize = 5;
 
 pub struct Settings {
     pub source: String,
@@ -33,6 +40,8 @@ pub struct Settings {
     pub from: Option<NaiveDate>,
     /// For long downloads: one request at a time with this long between them, and far more patience.
     pub pause: Option<Duration>,
+    /// Waits out refusals too, but starts fast and only slows down after one.
+    pub wait_out: bool,
     /// Last day to download.
     pub until: NaiveDate,
     /// Wait before the first retry. Doubles after each one.
@@ -62,59 +71,242 @@ pub fn parse_wait(text: &str) -> Result<Duration, String> {
     seconds.filter(|d| d.as_secs() <= 60).ok_or("--retry-wait and --pause must be from 0 to 60 seconds".into())
 }
 
-pub fn run(history: &Path, symbols: &[Symbol], settings: &Settings) -> Result<(), String> {
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Stage {
+    /// Finding out which days are missing.
+    #[default]
+    Looking,
+    Fetching,
+    /// Putting the new days into the price files.
+    Saving,
+}
+
+#[derive(Default)]
+pub struct Progress {
+    stop: AtomicBool,
+    changed: AtomicBool,
+    seen: Mutex<Seen>,
+    /// How often it was slowed down, and when for the last time.
+    slowed: Mutex<(u32, Option<Instant>)>,
+}
+
+#[derive(Default)]
+struct Seen {
+    stage: Stage,
+    /// Days of all symbols together.
+    total: usize,
+    done: usize,
+    waiting: bool,
+    /// How many were done when, of the last `WINDOW`.
+    marks: VecDeque<(Instant, usize)>,
+}
+
+/// What a watcher is told.
+#[derive(Debug, PartialEq)]
+pub struct Report {
+    pub stage: Stage,
+    /// From 0 to 1.
+    pub share: f64,
+    /// How long the fetching still takes, once that is known.
+    pub left: Option<Duration>,
+    /// The source refused, and is left alone for a while.
+    pub waiting: bool,
+}
+
+impl Progress {
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Whether a price file was replaced.
+    pub fn changed(&self) -> bool {
+        self.changed.load(Ordering::Relaxed)
+    }
+
+    pub fn report(&self) -> Report {
+        self.report_at(Instant::now())
+    }
+
+    fn report_at(&self, now: Instant) -> Report {
+        let seen = self.seen();
+        let left = match seen.marks.front() {
+            Some(&(since, before))
+                if seen.stage == Stage::Fetching && !seen.waiting && seen.done >= before + FEWEST =>
+            {
+                let took = now - since;
+                let each = took.as_secs_f64() / (seen.done - before) as f64;
+                (took >= SHORTEST).then(|| Duration::from_secs_f64(each * (seen.total - seen.done) as f64))
+            }
+            _ => None,
+        };
+        let share = match seen.stage {
+            Stage::Looking => 0.0,
+            Stage::Saving => 1.0,
+            Stage::Fetching => seen.done as f64 / seen.total.max(1) as f64,
+        };
+        Report { stage: seen.stage, share, left, waiting: seen.waiting }
+    }
+
+    fn seen(&self) -> MutexGuard<'_, Seen> {
+        self.seen.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn begin(&self, total: usize, done: usize) {
+        *self.seen() =
+            Seen { stage: Stage::Fetching, total, done, marks: [(Instant::now(), done)].into(), ..Seen::default() };
+    }
+
+    fn day_done(&self, now: Instant) {
+        let mut seen = self.seen();
+        // The time of a break says nothing about the days that follow.
+        if std::mem::take(&mut seen.waiting) {
+            let done = seen.done;
+            seen.marks = [(now, done)].into();
+        }
+        seen.done += 1;
+        let done = seen.done;
+        seen.marks.push_back((now, done));
+        while seen.marks.len() > 2 && now - seen.marks[1].0 >= WINDOW {
+            seen.marks.pop_front();
+        }
+    }
+
+    /// All requests of a moment are refused together, which counts once.
+    fn slow_down(&self, apart: Duration) {
+        self.seen().waiting = true;
+        let mut slowed = self.slowed.lock().unwrap_or_else(PoisonError::into_inner);
+        if slowed.1.is_none_or(|last| last.elapsed() > apart) {
+            *slowed = (slowed.0 + 1, Some(Instant::now()));
+        }
+    }
+
+    fn slowed(&self) -> u32 {
+        self.slowed.lock().unwrap_or_else(PoisonError::into_inner).0
+    }
+}
+
+pub fn run(history: &Path, symbols: &[Symbol], settings: &Settings, progress: &Progress) -> Result<(), String> {
+    fs::create_dir_all(history).map_err(|e| format!("{}: {e}", history.display()))?;
     let lock_path = history.join(".download.lock");
     let lock = File::create(&lock_path).map_err(|e| format!("{}: {e}", lock_path.display()))?;
     lock.try_lock().map_err(|_| "another download is already running")?;
-    for symbol in symbols {
-        fill(history, *symbol, settings).map_err(|e| format!("{}: {e}", symbol.name))?;
+    let named = |symbol: Symbol| move |e: String| format!("{}: {e}", symbol.name);
+
+    let mut jobs = Vec::new();
+    for &symbol in symbols {
+        jobs.extend(Job::find(history, symbol, settings).map_err(named(symbol))?);
+    }
+    let (total, todo) = jobs.iter().fold((0, 0), |(a, b), job| (a + job.missing.len(), b + job.todo.len()));
+    progress.begin(total, total - todo);
+    // What is complete is saved, even if another symbol fails.
+    let (mut complete, mut problem) = (Vec::new(), None);
+    for job in jobs {
+        let symbol = job.symbol;
+        match job.fetch(settings, progress).map_err(named(symbol)) {
+            Ok(empty) => complete.push((job, empty)),
+            Err(e) => {
+                problem = Some(e);
+                break;
+            }
+        }
+    }
+    progress.seen().stage = Stage::Saving;
+    for (job, empty) in complete {
+        if job.save(history, &empty).map_err(named(job.symbol))? {
+            progress.changed.store(true, Ordering::Relaxed);
+        }
+    }
+    if let Some(e) = problem {
+        return Err(e);
     }
     println!("Done.");
     Ok(())
 }
 
-fn fill(history: &Path, symbol: Symbol, settings: &Settings) -> Result<(), String> {
-    let path = history.join(symbol.file_name());
-    let old = crate::load(&path, symbol)?;
-    let missing = missing_days(&old, settings.from, settings.until)?;
-    if missing.is_empty() {
-        println!("{}: nothing missing up to {}", symbol.name, settings.until);
-        return Ok(());
-    }
+/// The missing days of one symbol.
+struct Job {
+    symbol: Symbol,
+    partial: PathBuf,
+    missing: Vec<NaiveDate>,
+    /// Those that aren't saved yet.
+    todo: Vec<NaiveDate>,
+}
 
-    let partial = history.join("partial").join(symbol.id);
-    fs::create_dir_all(&partial).map_err(|e| format!("{}: {e}", partial.display()))?;
-    let day_file = |day: NaiveDate| partial.join(format!("{day}.csv.gz"));
-    // A saved day that can't be read is downloaded again.
-    let saved = |day: NaiveDate| {
-        let minutes = crate::load(&day_file(day), symbol).ok()?;
-        (!minutes.is_empty() && minutes.iter().all(|m| date(m.time) == day)).then_some(minutes)
-    };
-
-    let todo: Vec<_> = missing.iter().copied().filter(|&day| saved(day).is_none()).collect();
-    println!("{}: {} days missing, {} already saved", symbol.name, missing.len(), missing.len() - todo.len());
-    let empty = fetch_all(&todo, symbol, settings, |day, minutes| {
-        write_safely(&day_file(day), || minutes.iter().map(|m| Ok(*m)), symbol).map(|_| ())
-    })?;
-    check_empty_days(&empty, &missing)?;
-
-    let new: Vec<_> = missing.into_iter().filter(|day| !empty.contains(day)).collect();
-    let mut added = 0;
-    if !new.is_empty() {
-        // Keeps the file from before this download, in case the new prices turn out to be wrong.
-        let previous = history.join(format!("{}_M1.previous.csv.gz", symbol.id));
-        write_safely(&previous, || old.iter().map(|m| Ok(*m)), symbol)?;
-        added = write_safely(&path, || merged(&old, &new, saved), symbol)? - old.len();
-        for file in new.iter().map(|day| day_file(*day)) {
-            fs::remove_file(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+impl Job {
+    /// `None` if nothing is missing.
+    fn find(history: &Path, symbol: Symbol, settings: &Settings) -> Result<Option<Job>, String> {
+        let missing = missing_days(&old_minutes(history, symbol)?, settings.from, settings.until);
+        if missing.is_empty() {
+            println!("{}: nothing missing up to {}", symbol.name, settings.until);
+            return Ok(None);
         }
+        let partial = history.join("partial").join(symbol.id);
+        fs::create_dir_all(&partial).map_err(|e| format!("{}: {e}", partial.display()))?;
+        let mut job = Job { symbol, partial, missing, todo: vec![] };
+        job.todo = job.missing.iter().copied().filter(|&day| job.saved(day).is_none()).collect();
+        let saved = job.missing.len() - job.todo.len();
+        println!("{}: {} days missing, {saved} already saved", symbol.name, job.missing.len());
+        Ok(Some(job))
     }
-    println!("{}: added {added} minutes on {} days", symbol.name, new.len());
-    if !empty.is_empty() {
-        let days: Vec<_> = empty.iter().map(NaiveDate::to_string).collect();
-        println!("{}: no prices for {} (holiday, or not published yet)", symbol.name, days.join(", "));
+
+    fn day_file(&self, day: NaiveDate) -> PathBuf {
+        self.partial.join(format!("{day}.csv.gz"))
     }
-    Ok(())
+
+    /// A saved day that can't be read is downloaded again.
+    fn saved(&self, day: NaiveDate) -> Option<Vec<Minute>> {
+        let minutes = crate::load(&self.day_file(day), self.symbol).ok()?;
+        (!minutes.is_empty() && minutes.iter().all(|m| date(m.time) == day)).then_some(minutes)
+    }
+
+    /// Returns the days without trading.
+    fn fetch(&self, settings: &Settings, progress: &Progress) -> Result<Vec<NaiveDate>, String> {
+        let empty = fetch_all(&self.todo, self.symbol, settings, progress, |day, minutes| {
+            write_safely(&self.day_file(day), || minutes.iter().map(|m| Ok(*m)), self.symbol).map(|_| ())
+        })?;
+        check_empty_days(&empty, &self.missing)?;
+        Ok(empty)
+    }
+
+    /// Tells whether the price file was replaced.
+    fn save(&self, history: &Path, empty: &[NaiveDate]) -> Result<bool, String> {
+        let symbol = self.symbol;
+        let new: Vec<_> = self.missing.iter().copied().filter(|day| !empty.contains(day)).collect();
+        let mut added = 0;
+        if !new.is_empty() {
+            let old = old_minutes(history, symbol)?;
+            if !old.is_empty() {
+                // Keeps the file from before this download, in case the new prices turn out to be wrong.
+                let previous = history.join(format!("{}_M1.previous.csv.gz", symbol.id));
+                write_safely(&previous, || old.iter().map(|m| Ok(*m)), symbol)?;
+            }
+            let path = history.join(symbol.file_name());
+            added = write_safely(&path, || merged(&old, &new, |day| self.saved(day)), symbol)? - old.len();
+            for file in new.iter().map(|day| self.day_file(*day)) {
+                fs::remove_file(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            }
+        }
+        println!("{}: added {added} minutes on {} days", symbol.name, new.len());
+        if !empty.is_empty() {
+            let days: Vec<_> = empty.iter().map(NaiveDate::to_string).collect();
+            println!("{}: no prices for {} (holiday, or not published yet)", symbol.name, days.join(", "));
+        }
+        Ok(!new.is_empty())
+    }
+}
+
+/// What the price file has. Nothing if there is no file yet, but a file without prices is a mistake.
+fn old_minutes(history: &Path, symbol: Symbol) -> Result<Vec<Minute>, String> {
+    let path = history.join(symbol.file_name());
+    if !path.try_exists().map_err(|e| format!("{}: {e}", path.display()))? {
+        return Ok(vec![]);
+    }
+    let old = crate::load(&path, symbol)?;
+    if old.is_empty() { Err("the file has no prices in it".into()) } else { Ok(old) }
 }
 
 /// The old minutes with those of the new days in between, one day at a time: all of them together are hundreds of
@@ -144,16 +336,16 @@ fn date(time: u32) -> NaiveDate {
 
 /// Days without a single price, from `from` or the first day in the file, whichever is earlier.
 /// Saturdays are always closed.
-fn missing_days(minutes: &[Minute], from: Option<NaiveDate>, until: NaiveDate) -> Result<Vec<NaiveDate>, String> {
-    let first = date(minutes.first().ok_or("the file has no prices in it")?.time);
-    let first = from.map_or(first, |from| from.min(first));
+fn missing_days(minutes: &[Minute], from: Option<NaiveDate>, until: NaiveDate) -> Vec<NaiveDate> {
+    let first = minutes.first().map(|m| date(m.time));
+    let first = first.into_iter().chain(from).min().unwrap_or(FIRST_DAY);
     let have: HashSet<_> = minutes.iter().map(|m| m.time / 86400).collect();
     let number = |day: NaiveDate| (day.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp() / 86400) as u32;
-    Ok(first
+    first
         .iter_days()
         .take_while(|day| *day <= until)
         .filter(|day| day.weekday() != Weekday::Sat && !have.contains(&number(*day)))
-        .collect())
+        .collect()
 }
 
 /// Downloads the days, a few at once, and saves each one as soon as it's complete.
@@ -162,6 +354,7 @@ fn fetch_all(
     days: &[NaiveDate],
     symbol: Symbol,
     settings: &Settings,
+    progress: &Progress,
     save: impl Fn(NaiveDate, &[Minute]) -> Result<(), String> + Sync,
 ) -> Result<Vec<NaiveDate>, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -170,17 +363,21 @@ fn fetch_all(
         .build()
         .into();
     let queue = Mutex::new(days.iter());
-    let stop = AtomicBool::new(false);
+    let failed = AtomicBool::new(false);
+    let stop = || failed.load(Ordering::Relaxed) || progress.stopped();
     let empty = Mutex::new(Vec::new());
     let problem = Mutex::new(None);
     let done = Mutex::new(0usize);
 
     std::thread::scope(|scope| {
-        for _ in 0..if settings.pause.is_some() { 1 } else { AT_ONCE } {
-            scope.spawn(|| {
-                while !stop.load(Ordering::Relaxed) {
+        for number in 0..if settings.pause.is_some() { 1 } else { AT_ONCE } {
+            let (queue, empty, problem, done, failed, save, agent) =
+                (&queue, &empty, &problem, &done, &failed, &save, &agent);
+            scope.spawn(move || {
+                // Every refusal leaves half as many at once.
+                while !stop() && number < (AT_ONCE >> progress.slowed().min(8)).max(1) {
                     let Some(&day) = queue.lock().unwrap().next() else { break };
-                    let result = fetch_day(&agent, symbol, day, settings, &stop).and_then(|minutes| {
+                    let result = fetch_day(agent, symbol, day, settings, progress, &stop).and_then(|minutes| {
                         if minutes.is_empty() {
                             empty.lock().unwrap().push(day);
                             return Ok(());
@@ -188,10 +385,11 @@ fn fetch_all(
                         save(day, &minutes)
                     });
                     if let Err(e) = result {
-                        stop.store(true, Ordering::Relaxed);
+                        failed.store(true, Ordering::Relaxed);
                         problem.lock().unwrap().get_or_insert(format!("{day}: {e}"));
                         break;
                     }
+                    progress.day_done(Instant::now());
                     let mut done = done.lock().unwrap();
                     *done += 1;
                     if (*done).is_multiple_of(20) || *done == days.len() {
@@ -202,6 +400,9 @@ fn fetch_all(
         }
     });
 
+    if progress.stopped() {
+        return Err("stopped. Finished days are saved.".into());
+    }
     if let Some(e) = problem.into_inner().unwrap() {
         return Err(format!(
             "stopped after {} of {} days. {e}\nThe price file was not changed. Finished days are saved; run the same command again to continue.",
@@ -239,7 +440,8 @@ fn fetch_day(
     symbol: Symbol,
     day: NaiveDate,
     settings: &Settings,
-    stop: &AtomicBool,
+    progress: &Progress,
+    stop: &impl Fn() -> bool,
 ) -> Result<Vec<Minute>, String> {
     let get = |side: &str| {
         let url = format!(
@@ -250,8 +452,8 @@ fn fetch_day(
             day.month0(), // January is 00
             day.day(),
         );
-        with_retries(settings.retry_wait, settings.pause.is_some(), stop, || {
-            std::thread::sleep(settings.pause.unwrap_or_default());
+        with_retries(settings, progress, stop, || {
+            rest(settings.pause.unwrap_or(settings.retry_wait * progress.slowed().min(2)), stop);
             let Some(packed) = get_once(agent, &url)? else { return Ok(Vec::new()) };
             unpack(&packed).map_err(|e| Problem {
                 text: format!("{side} file is damaged: {e}"),
@@ -273,19 +475,20 @@ struct Problem {
 }
 
 fn with_retries<T>(
-    first_wait: Duration,
-    patient: bool,
-    stop: &AtomicBool,
+    settings: &Settings,
+    progress: &Progress,
+    stop: &impl Fn() -> bool,
     mut attempt: impl FnMut() -> Result<T, Problem>,
 ) -> Result<T, String> {
-    let attempts = if patient { PATIENT_ATTEMPTS } else { ATTEMPTS };
+    let first_wait = settings.retry_wait;
     let mut wait = first_wait;
     for number in 1.. {
         let problem = match attempt() {
             Ok(value) => return Ok(value),
             Err(problem) => problem,
         };
-        if number == attempts || stop.load(Ordering::Relaxed) {
+        let patient = settings.pause.is_some() || settings.wait_out && problem.refused;
+        if number >= if patient { PATIENT_ATTEMPTS } else { ATTEMPTS } || stop() {
             return Err(format!("{} (tried {number} times)", problem.text));
         }
         let mut this_wait = wait.max(problem.wait.unwrap_or_default());
@@ -294,13 +497,29 @@ fn with_retries<T>(
             // A refusal isn't over in a second, so start with a minute's worth.
             if problem.refused {
                 this_wait = this_wait.max(first_wait * 60);
+                progress.slow_down(first_wait * 30);
             }
             wait = wait.min(first_wait * LONGEST_WAIT);
             println!("Waiting {:.0} seconds: {}", this_wait.as_secs_f64(), problem.text);
         }
-        std::thread::sleep(this_wait);
+        rest(this_wait, stop);
+        if stop() {
+            return Err(problem.text);
+        }
     }
     unreachable!()
+}
+
+/// Sleeps, but not on after a stop.
+fn rest(time: Duration, stop: &impl Fn() -> bool) {
+    let end = Instant::now() + time;
+    while !stop() {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        std::thread::sleep(left.min(Duration::from_millis(100)));
+    }
 }
 
 /// `None` if the source has no file for that day.
@@ -318,7 +537,11 @@ fn get_once(agent: &ureq::Agent, url: &str) -> Result<Option<Vec<u8>>, Problem> 
             let header = reply.headers().get("retry-after").and_then(|v| v.to_str().ok()?.parse().ok());
             let wait = header.map(|seconds: u64| Duration::from_secs(seconds.min(120)));
             let message: String = reply.body_mut().read_to_string().unwrap_or_default().chars().take(300).collect();
-            Err(Problem { text: format!("the source answered {status}: {message}"), wait, refused: status == 429 })
+            // Some answers are whole web pages, which nobody wants to read here.
+            let message = if message.starts_with('<') { String::new() } else { format!(": {}", message.trim()) };
+            let text = format!("the source answered {status}{message}");
+            // When it has had enough of somebody it also says 503.
+            Err(Problem { text, wait, refused: matches!(status, 429 | 503) })
         }
     }
 }
@@ -460,15 +683,49 @@ mod tests {
             source: "http://127.0.0.1:9".into(),
             from: None,
             pause: None,
+            wait_out: false,
             until: date(all[all.len() - 1].time),
             retry_wait: Duration::ZERO,
         };
         let once = size_of_val(&old[..]);
-        let most = crate::memory::most(|| fill(&history, symbol, &settings).unwrap());
+        let most = crate::memory::most(|| run(&history, &[symbol], &settings, &Progress::default()).unwrap());
         assert!(crate::load(&path, symbol).unwrap() == all);
         fs::remove_dir_all(&history).unwrap();
         // Reading makes room for up to twice as many while it doesn't know how many there are.
         assert!(most < once * 5 / 2, "{most} bytes for {once} bytes of minutes");
+    }
+
+    #[test]
+    fn the_time_left_comes_from_the_last_minute() {
+        let progress = Progress::default();
+        assert_eq!(progress.report().stage, Stage::Looking);
+        progress.begin(1000, 100);
+        let start = progress.seen().marks[0].0;
+        let at = |seconds: f64| start + Duration::from_secs_f64(seconds);
+        let left = |seconds| progress.report_at(at(seconds)).left.map(|left| left.as_secs_f64().round());
+        // Not a guess from too little.
+        progress.day_done(at(0.5));
+        assert_eq!((progress.report_at(at(0.5)).share, left(0.5)), (0.101, None));
+        // 2 a second for 100 seconds.
+        (2..=200).for_each(|i| progress.day_done(at(i as f64 / 2.0)));
+        assert_eq!((progress.report_at(at(100.0)).share, left(100.0)), (0.3, Some(350.0)));
+        // Then 1 a second: after a minute only that counts.
+        (1..=61).for_each(|i| progress.day_done(at(100.0 + i as f64)));
+        assert_eq!(left(161.0), Some(639.0));
+        // Nothing comes any more, so it takes longer.
+        assert!(left(191.0) > Some(900.0));
+        // During a break nobody knows, and afterwards it doesn't count.
+        progress.slow_down(Duration::ZERO);
+        assert_eq!((progress.report_at(at(200.0)).waiting, left(200.0)), (true, None));
+        (0..=10).for_each(|i| progress.day_done(at(300.0 + i as f64)));
+        assert_eq!((progress.report_at(at(310.0)).waiting, left(310.0)), (false, Some(571.0)));
+    }
+
+    #[test]
+    fn a_new_file_begins_where_asked() {
+        let days = |from| missing_days(&[], from, day("2024-01-08"));
+        assert_eq!(days(None)[0], FIRST_DAY);
+        assert_eq!(days(Some(day("2024-01-05"))), [day("2024-01-05"), day("2024-01-07"), day("2024-01-08")]);
     }
 
     #[test]

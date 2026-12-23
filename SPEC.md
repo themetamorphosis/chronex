@@ -138,6 +138,19 @@ The history is wanted from May 2003, as far as the source goes: `download --from
 - At most 6 requests at once. Connections do get dropped: retry with growing waits, save finished days as you go, and continue where it stopped.
 - **Report failure as failure.** A download that stops early must not end with a success message.
 
+### 3.4 Getting prices inside the app (our choice)
+
+Nobody should need a command for prices. The button **Price data** in the right bar opens a window; without any prices it is open by itself in the middle.
+
+- Choices: 1, 3, 5 or 10 years, or everything since May 2003. Each tells how much room it takes, or that it is already here. Prices are always fetched up to yesterday.
+- Pairs: EURUSD, XAUUSD or both, at least one. Sizes and "already here" are for the chosen ones. The app and its daily download work with one pair alone.
+- **Fetch** shows one bar for all chosen pairs that never goes back and moves smoothly, the percentage and about how long it still takes. The time is worked
+  out from the last minute of this download. While it isn't known, the window says so and shows no guess.
+- The app stays usable meanwhile. The button in the right bar shows how far it is. Afterwards the new prices are there without a restart, and an open replay goes on.
+- **Stop** keeps the finished days, and so does a lost connection or closing the app. The next Fetch goes on from there.
+- When the source refuses (429 or 503), it waits, goes on by itself and asks more slowly from then on.
+- It only ever adds prices. A smaller choice removes nothing.
+
 ---
 
 ## 4. Replay
@@ -257,6 +270,7 @@ Show a dash when a number can't be worked out, never `NaN` or `Infinity`.
 | Call | Does |
 |---|---|
 | `GET /api/symbols` | Name, decimals, pip, first and last minute |
+| `GET/POST/DELETE /api/history` | How far the download is: `running`, `stage`, `share`, `left` in seconds, `waiting`, `result`, `problem`, `updates`. `POST {from:"2021-12-23", symbols:["EUR_USD"]}` starts it, for all symbols without `symbols`, `DELETE` stops it |
 | `GET /api/candles?symbol&tf&before&after&limit` | Candles oldest first, `[time,o,h,l,c,volume]`, plus `more_before`, `more_after`. At most 5000 |
 | `POST /api/sessions` | Name, symbol, start time, balance, commission, slippage |
 | `GET /api/sessions`, `GET/DELETE /api/sessions/{id}` | List, open, delete |

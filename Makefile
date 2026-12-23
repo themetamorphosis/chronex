@@ -131,3 +131,10 @@ verify replay-speed: startup
 startup: build
 	node web/tests/start.test.mjs
 	node web/tests/keys.test.mjs
+
+# Step 17: fetching prices inside the app.
+.PHONY: fetching
+verify replay-speed: fetching
+fetching: build
+	node web/tests/fetch.units.test.mjs
+	node web/tests/fetch.test.mjs

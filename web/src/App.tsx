@@ -13,6 +13,8 @@ import { IndicatorButton } from "./indicators/IndicatorButton";
 import { Indicators } from "./indicators/Indicators";
 import { FAVORITES } from "./intervals";
 import { recall, remember } from "./memory";
+import { PriceData } from "./prices/PriceData";
+import { useFetch } from "./prices/useFetch";
 import type { Range } from "./ranges";
 import { ReplayBar } from "./replay/ReplayBar";
 import type { Clock } from "./replay/Clock";
@@ -56,6 +58,9 @@ export function App() {
   const [labels, setLabels] = useState(() => recall().labels ?? true);
   const [settings, setSettings] = useState(false);
   const [listingSessions, setListingSessions] = useState(false);
+  const [gettingPrices, setGettingPrices] = useState(false);
+  /** There are no prices at all yet. */
+  const [empty, setEmpty] = useState(false);
   const [goingTo, setGoingTo] = useState(false);
   const [watching, setWatching] = useState(() => recall().watchlist ?? false);
   /** The open order window, of this clock's session. Every opening is a new object. */
@@ -67,6 +72,8 @@ export function App() {
   useDismiss(settingsBox, settings, () => setSettings(false));
   const sessionsBox = useRef<HTMLDivElement>(null);
   useDismiss(sessionsBox, listingSessions, () => setListingSessions(false));
+  const pricesBox = useRef<HTMLDivElement>(null);
+  useDismiss(pricesBox, gettingPrices, () => setGettingPrices(false));
   const chart = useRef<ChartHandle>(null);
   const look = useMemo(() => lookOf(theme, changes[theme]), [theme, changes]);
   const appearance = useMemo(
@@ -76,13 +83,15 @@ export function App() {
   const [problem, setProblem] = useState<string>();
   const replay = useReplay(view, setView, chart, zone, starts, symbols);
 
-  useEffect(() => {
+  const load = () => {
     const request = new AbortController();
     const { symbol, tf = "4h", replay: id } = recall();
     // An open replay goes on where it was, without showing anything newer first.
     const session = id === undefined ? undefined : getSessions(request.signal).then((all) => all.find((s) => s.id === id));
     Promise.all([getSymbols(request.signal), session])
       .then(async ([list, session]) => {
+        setEmpty(list.length === 0);
+        if (!list.length) return;
         const shown = list.find((s) => s.symbol === (session?.symbol ?? symbol)) ?? list[0];
         const clock = session && (await replay.resume(session, request.signal));
         setSymbols(list);
@@ -93,8 +102,21 @@ export function App() {
         if (!request.signal.aborted) setProblem(e.message);
       });
     return () => request.abort();
-    // Only once, when the page opens.
-  }, []);
+  };
+  // Only once, when the page opens.
+  useEffect(load, []);
+
+  const prices = useFetch(() => {
+    if (!view) return void load();
+    // The same place on the chart and the same replay, with the new prices around them.
+    getSymbols(new AbortController().signal)
+      .then((list) => {
+        setSymbols(list);
+        setView((old) => old && { symbol: list.find((s) => s.symbol === old.symbol.symbol) ?? old.symbol, tf: old.tf, clock: old.clock });
+      })
+      .catch((e: Error) => setProblem(e.message));
+  });
+  const share = prices.state?.running ? (prices.state.share ?? 0) : undefined;
 
   useLayoutEffect(() => void (document.documentElement.dataset.theme = theme), [theme]);
   useKeys({ "Shift+F": toggleFullScreen, "Alt+G": () => setGoingTo(true) });
@@ -242,7 +264,10 @@ export function App() {
           )}
         </Chart>
       ) : (
-        <main className="chart">{problem && <p className="problem">{problem}</p>}</main>
+        <main className="chart">
+          {problem && <p className="problem">{problem}</p>}
+          {empty && <PriceData symbols={symbols} prices={prices} />}
+        </main>
       )}
       {view && <IntervalBox onPick={pickInterval} />}
       <KeyList />
@@ -313,6 +338,23 @@ export function App() {
                   onClose={() => setListingSessions(false)}
                 />
               )}
+            </div>
+            <div ref={pricesBox} className="price-button">
+              <button
+                className="tool"
+                title={share === undefined ? "Price data" : `Price data, fetching ${Math.floor(share * 100)}%`}
+                aria-haspopup="dialog"
+                aria-expanded={gettingPrices}
+                onClick={() => setGettingPrices(!gettingPrices)}
+              >
+                <Icon path={icons.PRICE_DATA} />
+              </button>
+              {share !== undefined && (
+                <div className="track">
+                  <div style={{ width: `${share * 100}%` }} />
+                </div>
+              )}
+              {gettingPrices && <PriceData symbols={symbols} prices={prices} onClose={() => setGettingPrices(false)} />}
             </div>
           </>
         )}
