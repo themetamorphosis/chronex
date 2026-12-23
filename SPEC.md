@@ -57,13 +57,18 @@ Every chart color can be changed in Settings and is remembered.
 
 ### 1.4 What goes where
 
-**Top bar, left to right:** symbol button | favorite intervals **1m 3m 5m 15m 1h 4h D W** and a down arrow for all intervals | chart type |
+**Top bar, left to right:** the icon (28 x 28) in the corner above the left bar | symbol button | favorite intervals **1m 3m 5m 15m 1h 4h D W** and a down arrow for all intervals | chart type |
 Indicators | Replay | undo, redo | (far right) settings, full screen, save image.
 
 **Left bar, top to bottom:** cursor; trend lines; Fibonacci; positions and measuring; brush and shapes; text | measure, zoom in |
 magnet, keep drawing, lock all, hide all | delete. A small arrow on a tool opens its group.
 
 **Chart, top left:** `Euro / U.S. Dollar · 4h` then `O H L C` and change. Below it Sell, spread, Buy (only while replaying). Below that, one line per indicator.
+
+**Logos (the user's choice):** the logo is the fading name, `docs/logo/chronex-name.svg`, for the README and the window that asks
+for prices at the first start. The icon of the desktop and the
+browser tab is the nested C, `chronex.svg` and its copy `web/public/icon.svg`. The nested C is also in the bottom left corner of the chart,
+32 x 32 without its background, and never catches the mouse.
 
 **Floating favorites bar:** draggable, with six tools in this order: **rectangle, long position, horizontal ray, brush, trend line, short position.**
 The star button at the bottom of the left bar shows or hides it.

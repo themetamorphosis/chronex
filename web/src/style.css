@@ -83,9 +83,30 @@ button {
 
 .top {
   grid-area: top;
+  position: relative;
   display: flex;
   align-items: center;
   padding-left: 56px;
+}
+
+.corner-logo {
+  position: absolute;
+  top: 5px;
+  left: 12px;
+}
+
+/* Above the time axis. */
+.chart-logo {
+  position: absolute;
+  z-index: 3;
+  bottom: 38px;
+  left: 12px;
+  color: #222222;
+  pointer-events: none;
+}
+
+[data-theme="dark"] .chart-logo {
+  color: var(--text);
 }
 
 .left {
@@ -1492,6 +1513,11 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+.name-logo {
+  display: block;
+  margin: 12px auto 8px;
 }
 
 .price-data header {

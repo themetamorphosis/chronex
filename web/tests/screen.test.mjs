@@ -1,6 +1,8 @@
 // Checks the real screen in a real browser. Expected sizes and colors: SPEC.md 1.1 and 1.3.
 // Run with `make verify`. Prices are compared with the server's own answer, because new days get downloaded.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { start, until } from "./browser.mjs";
 
@@ -59,6 +61,23 @@ test("bars have the sizes of the real screen", async () => {
     ".right": [1875, 42, 45, 1038],
     ".symbol-button": [56, 5, 128, 28],
   });
+});
+
+test("the logos are in their corners and the icon is the app's own", async () => {
+  const places = await page.run(`[".top .corner-logo", ".chart .chart-logo"].map((s) => {
+    const { x, y, width, height } = document.querySelector(s).getBoundingClientRect();
+    return [x, y, width, height];
+  })`);
+  assert.deepEqual(places, [[12, 5, 28, 28], [68, 971, 32, 32]]);
+  const [across, down] = await page.run(`(({ x, y, width, height }) => [x + width / 2, y + height / 2])(document.querySelector(".corner-logo path").getBBox())`);
+  assert.ok(Math.abs(across - 32) < 0.2 && Math.abs(down - 32) < 0.2, `the C is in the middle: ${across}, ${down}`);
+  const { at } = await page.pixels();
+  assert.equal(at(70, 987), "#222222", "the chart doesn't cover it");
+  // The chart under it still gets the mouse.
+  assert.equal(await page.run(`document.elementFromPoint(84, 987).closest(".chart-logo")`), null);
+  const icon = await fetch(new URL(await page.run(`document.querySelector("link[rel=icon]").href`)));
+  assert.equal(icon.headers.get("content-type"), "image/svg+xml");
+  assert.equal(await icon.text(), readFileSync(join(import.meta.dirname, "../../chronex.svg"), "utf8"), "the same as on the desktop");
 });
 
 test("colors are those of My setup", async () => {

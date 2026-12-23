@@ -3,6 +3,7 @@ import type { SymbolInfo } from "../api";
 import * as format from "../format";
 import { Icon } from "../Icon";
 import * as icons from "../icons";
+import { NameLogo } from "../Logo";
 import { Uninstall } from "../settings/Uninstall";
 import { amounts, PAIRS, timeLeft } from "./amounts";
 import type { PriceFetch } from "./useFetch";
@@ -44,6 +45,7 @@ export function PriceData({ symbols, prices: { state, problem, start, stop }, on
 
   return (
     <div className="price-data" role="dialog" aria-label="Price data">
+      {!symbols.length && <NameLogo />}
       <header>
         <h2>{symbols.length ? "Price data" : "Get prices to start"}</h2>
         {onClose && (
