@@ -129,6 +129,9 @@ This copy keeps its prices and your work in its own folder `data`. `./chronex.sh
 To start only the server, for example on another port, use `target/release/chronex serve --port 8090`.
 Prices can also be fetched without the app: `target/release/chronex download --from 2015-01-01`. If the source refuses, add `--pause 2`.
 
+To check a change, run `make verify`. It runs every check: formatting, lint, the Rust tests, and tests that click through the app in a
+real browser. It needs the price history, and Brave, Chrome or Chromium.
+
 </details>
 
 ## Your first replay
@@ -181,17 +184,6 @@ Your sessions and drawings are in the file `app.db`, in the folder named under "
 yourself. Every day you use the app, it saves a copy in the folder `backups` next to it and keeps the newest 14.
 
 To go back to one, stop the app, delete `app.db` and `app.db-journal` if it is there, copy the day you want from `backups`, and rename the copy to `app.db`.
-
-## Working on it
-
-```bash
-make verify
-```
-
-This runs every check: formatting, lint, the Rust tests, and tests that click through the app in a real browser. It needs the
-price history, and Brave, Chrome or Chromium.
-
-[SPEC.md](SPEC.md) says how everything must behave and [PLAN.md](PLAN.md) lists the steps it was built in.
 
 ## Credits
 
