@@ -1,4 +1,4 @@
-//! `chronex` without a command: starts the app for someone who only downloaded this program, and opens the browser.
+//! `chronex` without a command: starts the app for someone who only downloaded this program, and opens it in a window of its own.
 
 use std::{
     io::{IsTerminal, Read, Write},
@@ -87,23 +87,72 @@ fn is_chronex(port: u16) -> bool {
 
 fn open(port: u16, browser: Option<String>) {
     let url = format!("http://127.0.0.1:{port}");
-    let mut command = match browser {
-        Some(program) => Command::new(program),
-        None if cfg!(windows) => {
-            let mut command = Command::new("rundll32");
-            command.arg("url.dll,FileProtocolHandler");
-            command
-        }
-        None => Command::new("xdg-open"),
-    };
-    command.arg(&url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut command = opener(&url, browser, installed());
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     // Closing this window must not close the browser too.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     match command.spawn() {
-        Ok(_) => println!("Opened {url} in your browser."),
+        Ok(_) => println!("Opened {url}."),
         Err(_) => println!("Open {url} in your browser."),
     }
+}
+
+/// These can show one page in a window without tabs and address bar. Other browsers open a tab.
+fn opener(url: &str, browser: Option<String>, own_window: Option<PathBuf>) -> Command {
+    if let Some(program) = browser {
+        let mut command = Command::new(program);
+        command.arg(url);
+        command
+    } else if let Some(program) = own_window {
+        let mut command = Command::new(program);
+        command.arg(format!("--app={url}"));
+        command
+    } else if cfg!(windows) {
+        let mut command = Command::new("rundll32");
+        command.args(["url.dll,FileProtocolHandler", url]);
+        command
+    } else {
+        let mut command = Command::new("xdg-open");
+        command.arg(url);
+        command
+    }
+}
+
+/// The first of Brave, Chrome, Chromium and Edge that is installed.
+fn installed() -> Option<PathBuf> {
+    let (folders, names): (Vec<PathBuf>, &[&str]) = if cfg!(windows) {
+        let folders = ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"];
+        (
+            folders.iter().filter_map(std::env::var_os).map(PathBuf::from).collect(),
+            &[
+                r"BraveSoftware\Brave-Browser\Application\brave.exe",
+                r"Google\Chrome\Application\chrome.exe",
+                r"Chromium\Application\chrome.exe",
+                r"Microsoft\Edge\Application\msedge.exe",
+            ],
+        )
+    } else {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        (
+            std::env::split_paths(&path).collect(),
+            &[
+                "brave-browser",
+                "brave",
+                "google-chrome",
+                "google-chrome-stable",
+                "chromium",
+                "chromium-browser",
+                "microsoft-edge",
+            ],
+        )
+    };
+    first(&folders, names)
+}
+
+/// The names come in the order of preference, so each is looked for in every folder before the next.
+fn first(folders: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
+    names.iter().flat_map(|name| folders.iter().map(move |folder| folder.join(name))).find(|file| file.is_file())
 }
 
 /// The window of a program that was double-clicked closes when it ends, before anyone can read why.
@@ -221,6 +270,31 @@ mod tests {
         }
         let Err(problem) = find_port(port..port + 1) else { panic!("there is no other port") };
         assert!(problem.contains(&format!("can't use port {port}")), "{problem}");
+    }
+
+    #[test]
+    fn it_opens_in_a_window_of_its_own() {
+        let args = |command: Command| command.get_args().map(|a| a.to_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let own = opener("http://x", None, Some("/a/brave".into()));
+        assert_eq!(own.get_program(), "/a/brave");
+        assert_eq!(args(own), ["--app=http://x"]);
+        let named = opener("http://x", Some("mine".into()), Some("/a/brave".into()));
+        assert_eq!(named.get_program(), "mine");
+        assert_eq!(args(named), ["http://x"]);
+        assert_eq!(args(opener("http://x", None, None)).last().unwrap(), "http://x");
+    }
+
+    #[test]
+    fn the_preferred_browser_wins_over_the_folder_order() {
+        let folder = std::env::temp_dir().join(format!("chronex-browsers-{}", std::process::id()));
+        let folders = [folder.join("a"), folder.join("b")];
+        for (at, name) in folders.iter().zip(["second", "first"]) {
+            std::fs::create_dir_all(at).unwrap();
+            std::fs::write(at.join(name), "").unwrap();
+        }
+        assert_eq!(first(&folders, &["first", "second"]), Some(folders[1].join("first")));
+        assert_eq!(first(&folders, &["none"]), None);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

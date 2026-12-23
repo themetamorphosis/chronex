@@ -42,6 +42,14 @@ const press = (name, inside = WINDOW) =>
 const state = async () => (await fetch(`${app.url}/api/history`)).json();
 const symbols = async () => (await fetch(`${app.url}/api/symbols`)).json();
 const savedDays = () => readdirSync(join(history, "partial/EUR_USD")).filter((f) => f.endsWith(".csv.gz")).length;
+/** The source has one minute a day. On weekends the market is closed then. */
+const minutes = async () => (await (await fetch(`${app.url}/api/candles?symbol=EUR_USD&tf=1m&before=${Math.floor(Date.now() / 1000)}&limit=5000`)).json()).candles;
+async function noGaps() {
+  const times = (await minutes()).map(([time]) => time);
+  assert.ok(times.length > 10, `${times.length} days`);
+  const days = (i) => (new Date(times[i] * 1000).getUTCDay() === 1 ? 3 : 1);
+  assert.ok(times.every((time, i) => !i || time - times[i - 1] === days(i) * 86400), "no day is missing in between");
+}
 const years = (first) => (Date.now() / 1000 - first) / 86400 / 365.25;
 
 test("without prices the window is there, and can't be closed", async () => {
@@ -52,7 +60,7 @@ test("without prices the window is there, and can't be closed", async () => {
   assert.equal(await page.run(`document.querySelector("${WINDOW} header button")`), null);
 });
 
-test("stopping keeps the finished days and doesn't look like success", async () => {
+test("stopping puts the finished days on the chart and doesn't look like success", async () => {
   source.delay = 20;
   await press("XAUUSD");
   // The last one can't be left out.
@@ -62,10 +70,16 @@ test("stopping keeps the finished days and doesn't look like success", async () 
   await press("Fetch");
   await until("some days", async () => (await state()).share > 0.1, 20_000);
   await press("Stop");
+  await until("the chart", () => page.run(`document.querySelector(".legend .title") !== null`), 20_000);
+  assert.equal(await page.run(`document.querySelector("${WINDOW}")`), null);
+  const list = await symbols();
+  assert.deepEqual(list.map((s) => s.symbol), ["EUR_USD"]);
+  assert.ok(years(list[0].last) < 0.02, "the newest ones");
+  assert.ok(years(list[0].first) > 0.03 && years(list[0].first) < 0.9, "and only a part");
+  await noGaps();
+  await press("Price data", ".right");
   await says("Stopped.");
   assert.doesNotMatch(await text(), /Done/);
-  assert.ok(savedDays() > 10);
-  assert.deepEqual(await symbols(), []);
 });
 
 test("a source that breaks is a problem, and the next try goes on from there", async () => {
@@ -78,17 +92,17 @@ test("a source that breaks is a problem, and the next try goes on from there", a
   source.broken = false;
 });
 
-test("the bar only goes forward, tells the time left, and ends in a chart", async () => {
+test("the bar only goes forward, tells the time left, and ends with all of it", async () => {
   source.delay = 40;
   source.asked = 0;
-  const saved = savedDays();
+  const saved = savedDays() + (await minutes()).length;
   await page.run(`window.seen = []; window.watch = setInterval(() => {
-    const bar = document.querySelector(".track div");
+    const bar = document.querySelector("${WINDOW} .track div");
     if (bar) seen.push([bar.getBoundingClientRect().width, document.querySelector("${WINDOW}").innerText]);
   }, 50)`);
   await press("Fetch");
   await says("left", 20_000);
-  await until("the chart", () => page.run(`document.querySelector(".legend .title") !== null`), 60_000);
+  await says("Done.", 60_000);
   const seen = await page.run(`clearInterval(watch); seen`);
   const widths = seen.map(([width]) => width);
   assert.ok(widths.every((w, i) => !i || w >= widths[i - 1] - 0.01), "never back");
@@ -99,6 +113,7 @@ test("the bar only goes forward, tells the time left, and ends in a chart", asyn
   assert.deepEqual(list.map((s) => s.symbol), ["EUR_USD"], "only the chosen pair");
   for (const { first, last } of list) assert.ok(years(first) > 0.97 && years(first) < 1.01 && years(last) < 0.02, `${first} ${last}`);
   assert.ok(source.asked <= (314 - saved) * 2 + 20, `${source.asked} requests: saved days are not asked for again`);
+  await page.key("Escape");
   assert.equal(await page.run(`document.querySelector("${WINDOW}")`), null);
 });
 
@@ -168,7 +183,13 @@ test("mistakes are explained", async () => {
   source.delay = 50;
   assert.equal((await send({ from: "2015-01-01" })).status, 200);
   assert.equal((await send({ from: "2015-01-01" })).status, 409);
+  const [{ first }] = await symbols();
+  source.delay = 10;
+  // The stand-in has nothing on Sundays, so those between the prices that are there are asked for before the older days.
+  await until("some days", async () => (await state()).share > 0.05, 30_000);
   await fetch(`${app.url}/api/history`, { method: "DELETE" });
   await until("the end", async () => (await state()).result === "stopped");
+  assert.ok((await symbols())[0].first < first, "the older days that were finished are here");
+  await noGaps();
   assert.deepEqual(page.errors, []);
 });

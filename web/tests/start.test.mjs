@@ -109,7 +109,8 @@ test("one start downloads, starts the app and opens it; the next start that day 
   const requests = asked.length;
   const again = run(data);
   assert.equal(await again.ended, 0, again.output);
-  assert.equal(openings().length, 2);
+  // The script doesn't wait for the browser.
+  await until("the second opening", async () => openings().length === 2);
   assert.ok(await answers());
   await stop(app);
 
@@ -193,6 +194,16 @@ test("other computers can't reach the app", async (t) => {
     });
     assert.ok(!reached, `it answers on ${address}`);
   }
+  await stop(app);
+});
+
+test("it opens in a window of its own", async () => {
+  const programs = join(folder, "programs");
+  mkdirSync(programs);
+  writeFileSync(join(programs, "brave-browser"), `#!/bin/sh\necho "$1" >> '${opened}'\n`);
+  chmodSync(join(programs, "brave-browser"), 0o755);
+  const app = await start(newData("window"), { CHRONEX_BROWSER: "", PATH: `${programs}:${process.env.PATH}` });
+  assert.equal(openings().at(-1), `--app=${url()}`);
   await stop(app);
 });
 

@@ -43,10 +43,7 @@ export function DrawingLayer({ drawings, prices, box, symbol, zone, resting, onZ
     holds.busyAt = (y) => prices.trades.near(y) !== undefined;
     painter.current = draws;
     hand.current = holds;
-    const stop = drawings.subscribe(() => {
-      if (!drawings.tool) draws.hover = undefined;
-      draws.repaint();
-    });
+    const stop = drawings.subscribe(() => draws.repaint());
     draws.repaint();
     return () => {
       stop();

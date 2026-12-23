@@ -28,12 +28,8 @@ export class Hand {
   /** Something else that can be dragged and lies above the drawings. */
   busyAt: (y: number) => boolean = () => false;
   private grip?: Grip;
-  /** Which point of the draft follows the mouse. */
-  private placing = 0;
   private at?: Pixel;
   private keys = { ctrlKey: false, shiftKey: false };
-  /** A press beside all drawings, which could become a click. */
-  private beside?: Pixel;
 
   constructor(
     private readonly box: HTMLElement,
@@ -61,6 +57,15 @@ export class Hand {
     this.drawings.onTravel = undefined;
   }
 
+  /** Which point of the draft follows the mouse. */
+  private get placing() {
+    return this.painter.placing;
+  }
+  private set placing(number: number) {
+    this.painter.placing = number;
+    this.painter.repaint();
+  }
+
   private where(e: MouseEvent): Pixel {
     const { left, top } = this.box.getBoundingClientRect();
     return { x: e.clientX - left, y: e.clientY - top };
@@ -79,7 +84,6 @@ export class Hand {
   }
 
   private press = (e: MouseEvent) => {
-    this.beside = undefined;
     if (e.button !== 0 || this.resting || this.grip) return;
     const at = this.where(e);
     if (!this.isInside(at)) return;
@@ -92,7 +96,8 @@ export class Hand {
     }
     const found = this.painter.hit(at);
     if (!found || (found.handle === undefined && this.busyAt(at.y))) {
-      this.beside = at;
+      // At once, also when the chart is moved with it.
+      drawings.select();
       return;
     }
     this.take(e);
@@ -228,9 +233,7 @@ export class Hand {
       grip.moved ||= Math.hypot(at.x - grip.from.x, at.y - grip.from.y) >= STILL;
       if (grip.moved) grip.move(at);
     } else if (drawings.tool && !this.resting) {
-      if (drawings.draft) return this.follow(at);
-      this.painter.hover = this.isInside(at) ? this.point(at) : undefined;
-      this.painter.repaint();
+      if (drawings.draft) this.follow(at);
     } else {
       this.painter.under(this.isInside(at) ? at : undefined);
     }
@@ -238,7 +241,7 @@ export class Hand {
 
   private release = (e: MouseEvent) => {
     if (e.button !== 0) return;
-    const { grip, beside } = this;
+    const { grip } = this;
     const at = this.where(e);
     if (grip) {
       this.keys = e;
@@ -246,10 +249,7 @@ export class Hand {
       this.grip = undefined;
       // A click without moving only selects.
       if (grip.moved || this.drawings.tool) grip.drop();
-    } else if (beside && Math.hypot(at.x - beside.x, at.y - beside.y) < STILL) {
-      this.drawings.select();
     }
-    this.beside = undefined;
   };
 
   /** Pressing or letting go of a key counts at once, not only when the mouse moves. */
@@ -273,7 +273,6 @@ export class Hand {
 
   private finish() {
     const { draft, symbol } = this.drawings;
-    this.painter.hover = undefined;
     this.drawings.finish();
     if (!draft || !symbol) return;
     for (const point of new Set(draft.points)) {

@@ -173,6 +173,38 @@ test("drawing and dragging, slowly or in one jump, never moves the chart", async
   assert.deepEqual(page.errors, []);
 });
 
+test("rings only on the points that are placed, and gone with the first press beside the line", async () => {
+  await begin();
+  const rings = () => find("#2962ff");
+  await trendLine();
+  await page.move(600, 850);
+  assert.equal(await rings(), undefined, "none before the first click");
+  await page.click(600, 850);
+  await page.move(900, 900);
+  const one = await until("the first ring", rings);
+  near(one.left, 595, 6, "at the first point");
+  near(one.right, 605, 6, "and not at the mouse");
+  await page.click(900, 900);
+  await page.move(900, 19);
+  await until("both rings", async () => (await rings())?.right > 890);
+  assert.ok(await has(".style-bar"));
+  // With the button still down, whether the chart moves with it or not.
+  for (const steps of [0, 10]) {
+    await page.click(750, 875);
+    await until("selected", () => has(".style-bar"));
+    await page.dragTo([1000, 750], [1100, 750], {
+      steps,
+      during: async () => {
+        await until("no style bar", async () => !(await has(".style-bar")));
+        assert.equal(await rings(), undefined, `gone at once, ${steps} steps`);
+      },
+    });
+    assert.equal(await rings(), undefined);
+  }
+  assert.equal((await saved()).length, 1);
+  assert.deepEqual(page.errors, []);
+});
+
 test("20 mixed actions, undone and redone one by one", async () => {
   await begin();
   const states = [[]];

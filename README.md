@@ -92,7 +92,7 @@ Then start it with the icon. Both downloads are for 64-bit Intel and AMD compute
 
 ### The first start
 
-chronex opens in your browser and asks which prices you want: choose EURUSD, XAUUSD or both,
+chronex opens in a window of its own (in Brave, Chrome, Chromium or Edge; without one of them, in your browser) and asks which prices you want: choose EURUSD, XAUUSD or both,
 and from 1 year to everything since May 2003, and click **Fetch**. A bar shows how far it is and how long it still takes. The prices come from Dukascopy, for free. You can stop
 at any time and go on later. For more history afterwards, click **Price data** in the right bar.
 

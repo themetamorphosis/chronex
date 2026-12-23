@@ -32,8 +32,8 @@ export interface Shown extends Loaded, Omit<Market, "placeOf"> {
 
 /** Draws the drawings on the chart, and knows what is where. */
 export class Painter implements ISeriesPrimitive<Time> {
-  /** With a tool, before the first click: where the first point would be. */
-  hover?: Point;
+  /** Which point of a new drawing follows the mouse. Those before it are placed. */
+  placing = 0;
   /** Only of points that lie exactly on a price of a candle. */
   readonly snaps = new WeakMap<Point, Snap>();
   readonly places: Places;
@@ -231,6 +231,13 @@ export class Painter implements ISeriesPrimitive<Time> {
     };
   }
 
+  /** While it's being drawn, only the points that are placed. */
+  private handlesOf({ id }: Drawing, { tool, pixels, handles }: { tool: Tool; pixels: Pixel[]; handles: Handle[] }): Handle[] {
+    if (id !== this.drawings.draft?.id || this.drawings.list.some((d) => d.id === id)) return handles;
+    // The first one is placed as soon as the button goes down, unless it's the only one.
+    return tool.freehand || tool.points === 1 ? [] : pixels.slice(0, Math.max(1, this.placing));
+  }
+
   /** What a click here takes hold of. The front one wins, and the handles of the selected one before all. */
   hit(at: Pixel): { drawing: Drawing; handle?: number } | undefined {
     if (!this.chart) return undefined;
@@ -306,13 +313,11 @@ export class Painter implements ISeriesPrimitive<Time> {
             if (found.pin) drawPin(context, found.pin.at, found.pin.color);
             found.texts.forEach((label) => drawLabel(context, label));
             const picked = id === this.drawings.selected || id === this.drawings.draft?.id;
-            if (picked) found.handles.forEach((p) => this.handle(context, p, background));
+            if (picked) this.handlesOf(drawing, found).forEach((p) => this.handle(context, p, background));
             if (!picked && !found.tool.always) continue;
             const market = { ...this.shown()!, placeOf: (time: number) => this.places.placeOf(time), since: (time: number) => this.finer.since(time) };
             found.tool.notes?.(found.pixels, { points: drawing.points, style }, market).forEach((note) => write(context, note));
           }
-          const hover = this.drawings.tool && !this.drawings.draft && this.hover && this.pixelOf(this.hover);
-          if (hover) this.handle(context, hover, background);
         }),
     }),
   };

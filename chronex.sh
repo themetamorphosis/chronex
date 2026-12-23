@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts chronex and opens it in the browser. Closing the window stops it.
+# Starts chronex and opens it in a window of its own. Closing the terminal window stops it.
 #   ./chronex.sh           download the newest prices (once a day), start, open
 #   ./chronex.sh install   put a chronex icon on the desktop and in the app menu
 set -u
@@ -9,7 +9,7 @@ cd "$here" || exit 1
 # The tests change these. Normally none of them is set.
 data=${CHRONEX_DATA:-data}
 port=${CHRONEX_PORT:-8080}
-browser=${CHRONEX_BROWSER:-xdg-open}
+browser=${CHRONEX_BROWSER:-}
 app=target/release/chronex
 url=http://127.0.0.1:$port
 
@@ -33,6 +33,23 @@ Categories=Office;Finance;"
         echo "If the desktop icon doesn't start: right-click it and choose Allow Launching."
     exit 0
 fi
+
+# Brave, Chrome, Chromium and Edge can show it without tabs and address bar. Others open a tab.
+# A session of its own, so that closing the terminal doesn't close the browser.
+open_app() {
+    local program
+    if [ -n "$browser" ]; then
+        setsid "$browser" "$url" >/dev/null 2>&1 &
+        return
+    fi
+    for program in brave-browser brave google-chrome google-chrome-stable chromium chromium-browser microsoft-edge; do
+        if command -v "$program" >/dev/null; then
+            setsid "$program" --app="$url" >/dev/null 2>&1 &
+            return
+        fi
+    done
+    setsid xdg-open "$url" >/dev/null 2>&1 &
+}
 
 # Keeps the window open, so that the message can be read.
 wait_for_enter() {
@@ -76,10 +93,10 @@ if running; then
     if due; then
         download
         echo "chronex is already running and shows new prices after a restart: close its window and start it again."
-        "$browser" "$url" >/dev/null 2>&1 &
+        open_app
         wait_for_enter
     else
-        "$browser" "$url" >/dev/null 2>&1 &
+        open_app
     fi
     exit 0
 fi
@@ -98,6 +115,6 @@ until running; do
     fi
     sleep 0.2
 done
-"$browser" "$url" >/dev/null 2>&1 &
+open_app
 echo "Close this window to stop chronex."
 wait "$server" || { echo "chronex stopped with a problem."; wait_for_enter; exit 1; }

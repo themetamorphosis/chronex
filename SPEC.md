@@ -105,9 +105,10 @@ The rule behind this layout: **the server decides, the browser only draws.** Rep
 
 ### 2.1 Ready-made downloads (our choice)
 
-- One file with the page inside, so it works from any folder. `chronex` without a command starts the app and opens the browser. Closing its window stops it.
+- One file with the page inside, so it works from any folder. `chronex` without a command starts the app and opens it. Closing its window stops it.
+- It opens in a window of its own, without tabs and address bar, in the first of Brave, Chrome, Chromium and Edge that is installed (the user's choice). Without any of them it is a tab in the usual browser.
 - Prices and saved work are kept away from the program, so that a newer version finds them: `%LOCALAPPDATA%\chronex` on Windows, `~/.local/share/chronex` on Linux.
-- Port 8080. If another program has it, the next free one up to 8089. If chronex already runs there, only the browser opens.
+- Port 8080. If another program has it, the next free one up to 8089. If chronex already runs there, it is only opened.
 - Once a day, after the start, the pairs that are there get their newest prices in the background, as with Fetch (3.4).
 - On Linux `chronex install` copies the program next to its data and puts an icon on the desktop and in the app menu, because most Linux desktops don't start a program with a double click.
 - **Uninstall chronex**, at the bottom of Settings, and in the first window while there are no prices, opens a box of its own that says what goes. Its button **Uninstall** deletes the folder above, the icons, the program itself and what the
@@ -167,7 +168,8 @@ Nobody should need a command for prices. The button **Price data** in the right 
 - **Fetch** shows one bar for all chosen pairs that never goes back and moves smoothly, the percentage and about how long it still takes. The time is worked
   out from the last minute of this download. While it isn't known, the window says so and shows no guess.
 - The app stays usable meanwhile. The button in the right bar shows how far it is. Afterwards the new prices are there without a restart, and an open replay goes on.
-- **Stop** keeps the finished days, and so does a lost connection or closing the app. The next Fetch goes on from there.
+- **Stop** puts the finished days on the chart. It fetches from the newest day back, so that there is no gap in them. A lost connection or closing the app
+  keeps the finished days too, but they are on the chart only after the next Fetch. That goes on from there.
 - When the source refuses (429 or 503), it waits, goes on by itself and asks more slowly from then on.
 - It only ever adds prices. A smaller choice removes nothing.
 
@@ -265,6 +267,8 @@ Show a dash when a number can't be worked out, never `NaN` or `Infinity`.
 - Every point is stored as **real time and price**, never pixels or candle numbers, and belongs to the symbol. A drawing shows on every timeframe.
 - A point can sit between candles, on a weekend, or to the right of the last candle, and must stay correct after a timeframe or timezone change.
 - **During replay** drawings stay visible and new ones are kept. A point to the right of `now` is allowed, but must not reveal where future candles are.
+- Handles: none before the first click of a new drawing, then only on the points that are already placed, and all of them when it is finished or selected.
+  Pressing the button beside all drawings deselects at once, also when it then moves the chart.
 - Click to select, drag the body to move, drag a handle to change. `Shift` holds 45 degrees. `Ctrl` turns the magnet on or off for a moment. `Esc` cancels.
 - Magnet: weak (only when close) and strong, snapping to open, high, low, close. **On by default.**
 - Selected drawing shows a floating bar: color, thickness, line style, settings, lock, delete. Right-click: copy, bring to front, save as default.

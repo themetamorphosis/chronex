@@ -59,6 +59,7 @@ test("every tool has an icon of its own from icons.ts", () => {
 
 test("no icon is drawn anywhere with the old thicker lines", () => {
   const folder = join(import.meta.dirname, "../src");
-  for (const file of readdirSync(folder, { recursive: true }).filter((f) => f.endsWith(".tsx")))
+  // The logo isn't an icon and has lines of its own thickness.
+  for (const file of readdirSync(folder, { recursive: true }).filter((f) => f.endsWith(".tsx") && f !== "Logo.tsx"))
     assert.doesNotMatch(readFileSync(join(folder, file), "utf8"), /width="28"[^>]*strokeWidth="/, file);
 });

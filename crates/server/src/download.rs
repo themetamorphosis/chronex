@@ -2,7 +2,8 @@
 //!
 //! Each finished day is saved in `data/history/partial/`, so a stopped download continues where it was.
 //! The history file itself is only replaced once every day is there and the new file has been read back.
-//! One exception: if only holiday-sized gaps are left among the old days, they don't hold back the newest ones.
+//! Two exceptions: if only holiday-sized gaps are left among the old days, they don't hold back the newest ones.
+//! And after a stop, the finished days that join on to the others are put in, so that they can be used.
 //! Old days without prices are noted in `{symbol}.empty-days`, and only asked for again with `from`.
 //! `Progress` is for who watches it from outside: how far it is, and a way to stop it.
 
@@ -222,19 +223,20 @@ pub fn run(history: &Path, symbols: &[Symbol], settings: &Settings, progress: &P
         job.remember_empty(history).map_err(named(job.symbol))?;
         let (older, newest) = job.missing.split_at(job.older);
         let days = if job.older_done && job.newest_done {
-            &job.missing[..]
-        } else if job.newest_done && !newest.is_empty() && !progress.stopped() && check_empty_days(older, older).is_ok()
-        {
+            job.missing.clone()
+        } else if progress.stopped() {
+            job.finished()
+        } else if job.newest_done && !newest.is_empty() && check_empty_days(older, older).is_ok() {
             if let Some((symbol, e)) = &mut problem
                 && symbol.id == job.symbol.id
             {
                 *e = e.replace("The price file was not changed.", "Only the newest days are in the price file.");
             }
-            newest
+            newest.to_vec()
         } else {
             continue;
         };
-        if job.save(history, days).map_err(named(job.symbol))? {
+        if job.save(history, &days).map_err(named(job.symbol))? {
             progress.changed.store(true, Ordering::Relaxed);
         }
     }
@@ -252,7 +254,8 @@ struct Job {
     missing: Vec<NaiveDate>,
     /// Those that aren't saved yet.
     todo: Vec<NaiveDate>,
-    /// How many of the missing days come before the last one in the file. The others are the newest.
+    /// How many of the missing days come before the last one in the file, or all if there is no file yet. The others
+    /// are the newest.
     older: usize,
     older_done: bool,
     newest_done: bool,
@@ -297,14 +300,28 @@ impl Job {
         (!minutes.is_empty() && minutes.iter().all(|m| date(m.time) == day)).then_some(minutes)
     }
 
-    /// Fetches the newest days, or the older ones.
+    /// The finished days that leave no gap to the prices in the file, or up to the last day if there is no file yet.
+    fn finished(&self) -> Vec<NaiveDate> {
+        let done = |day: &&NaiveDate| self.empty.contains(day) || self.saved(**day).is_some();
+        let (older, newest) = self.missing.split_at(self.older);
+        let before = &older[older.len() - older.iter().rev().take_while(done).count()..];
+        let after = &newest[..newest.iter().take_while(done).count()];
+        let days = [before, after].concat();
+        if check_empty_days(&self.empty, &days).is_ok() { days } else { vec![] }
+    }
+
+    /// Fetches the newest days, or the older ones. Always those next to the prices that are there first, so that
+    /// they join on when it is stopped.
     fn fetch(&mut self, newest: bool, settings: &Settings, progress: &Progress) -> Result<(), String> {
         if if newest { self.newest_done } else { self.older_done } {
             return Ok(());
         }
         let first = self.missing.get(self.older).copied();
-        let days: Vec<_> =
+        let mut days: Vec<_> =
             self.todo.iter().copied().filter(|&day| first.is_some_and(|first| day >= first) == newest).collect();
+        if !newest {
+            days.reverse();
+        }
         let (empty, fetched) = fetch_all(&days, self.symbol, settings, progress, |day, minutes| {
             write_safely(&self.day_file(day), || minutes.iter().map(|m| Ok(*m)), self.symbol).map(|_| ())
         });
@@ -798,6 +815,52 @@ mod tests {
         assert_eq!((progress.report_at(at(200.0)).waiting, left(200.0)), (true, None));
         (0..=10).for_each(|i| progress.day_done(at(300.0 + i as f64)));
         assert_eq!((progress.report_at(at(310.0)).waiting, left(310.0)), (false, Some(571.0)));
+    }
+
+    #[test]
+    fn after_a_stop_only_days_that_join_on_are_used() {
+        let history = std::env::temp_dir().join(format!("chronex-stopped-{}", std::process::id()));
+        let minute = |text: &str| Minute {
+            time: day(text).and_hms_opt(12, 0, 0).unwrap().and_utc().timestamp() as u32,
+            bid: [110000; 4],
+            ask: [110010; 4],
+            volume: 1,
+        };
+        let settings = Settings {
+            source: String::new(),
+            from: Some(day("2024-03-04")),
+            pause: None,
+            wait_out: true,
+            until: day("2024-03-15"),
+            retry_wait: Duration::ZERO,
+        };
+        let job = |saved: &[&str], empty: &[&str]| {
+            let mut job = Job::find(&history, tv_core::SYMBOLS[0], &settings).unwrap().unwrap();
+            for text in saved {
+                write_safely(&job.day_file(day(text)), || [Ok(minute(text))].into_iter(), job.symbol).unwrap();
+            }
+            job.empty = empty.iter().map(|text| day(text)).collect();
+            job
+        };
+        let days = |all: &[&str]| all.iter().map(|text| day(text)).collect::<Vec<_>>();
+        fs::create_dir_all(&history).unwrap();
+
+        // No file yet: back from the last day, up to the first one that is missing.
+        assert_eq!(job(&["2024-03-05", "2024-03-14"], &[]).finished(), []);
+        let joined = days(&["2024-03-13", "2024-03-14", "2024-03-15"]);
+        assert_eq!(job(&["2024-03-13"], &["2024-03-15"]).finished(), joined);
+
+        // On both sides of what is there.
+        let path = history.join(tv_core::SYMBOLS[0].file_name());
+        write_safely(
+            &path,
+            || ["2024-03-11", "2024-03-12"].map(|text| Ok(minute(text))).into_iter(),
+            tv_core::SYMBOLS[0],
+        )
+        .unwrap();
+        let both = days(&["2024-03-10", "2024-03-13", "2024-03-14"]);
+        assert_eq!(job(&["2024-03-10"], &[]).finished(), both);
+        fs::remove_dir_all(history).unwrap();
     }
 
     #[test]
