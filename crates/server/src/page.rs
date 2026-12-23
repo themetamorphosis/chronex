@@ -30,6 +30,10 @@ impl Page {
         }
     }
 
+    pub fn is_inside(&self) -> bool {
+        matches!(self, Page::Inside)
+    }
+
     pub fn check(&self) -> Result<(), String> {
         match self {
             Page::Folder(folder) if !folder.join("index.html").is_file() => Err(format!(

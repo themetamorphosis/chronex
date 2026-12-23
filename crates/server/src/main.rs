@@ -11,6 +11,7 @@ mod page;
 mod results;
 mod sessions;
 mod start;
+mod uninstall;
 
 use std::{
     collections::HashMap,
@@ -87,7 +88,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             let retry_wait = download::parse_wait(&option("retry-wait", "1"))?;
             let page = Page::find(options.remove("web"));
             no_more(&options)?;
-            let (app, _) = api::app(&here(), page, source, retry_wait)?;
+            let (app, _) = api::app(&here(), page, source, retry_wait, None)?;
             let listener = api::listen(port).map_err(|e| format!("can't use port {port}: {e}"))?;
             api::serve(app, listener)
         }

@@ -106,6 +106,9 @@ The rule behind this layout: **the server decides, the browser only draws.** Rep
 - Port 8080. If another program has it, the next free one up to 8089. If chronex already runs there, only the browser opens.
 - Once a day, after the start, the pairs that are there get their newest prices in the background, as with Fetch (3.4).
 - On Linux `chronex install` copies the program next to its data and puts an icon on the desktop and in the app menu, because most Linux desktops don't start a program with a double click.
+- **Uninstall chronex**, at the bottom of Settings, and in the first window while there are no prices, opens a box of its own that says what goes. Its button **Uninstall** deletes the folder above, the icons, the program itself and what the
+  browser remembers, and ends the app. It says what it couldn't delete. It is only there when the ready-made program uses its own folder: never with
+  `--data`, `serve` or the app built from the code. An icon that starts another copy stays.
 - A tag like `v0.1.0`, the same as in `crates/server/Cargo.toml`, makes GitHub build both, test them with a real browser and publish them. If anything fails, nothing is published.
 
 ---
@@ -284,6 +287,7 @@ Show a dash when a number can't be worked out, never `NaN` or `Infinity`.
 |---|---|
 | `GET /api/symbols` | Name, decimals, pip, first and last minute |
 | `GET/POST/DELETE /api/history` | How far the download is: `running`, `stage`, `share`, `left` in seconds, `waiting`, `result`, `problem`, `updates`. `POST {from:"2021-12-23", symbols:["EUR_USD"]}` starts it, for all symbols without `symbols`, `DELETE` stops it |
+| `GET/POST /api/uninstall` | `folder` is what would be deleted, null where that isn't offered. `POST {everything:true}` deletes it all, answers with what is `left` and ends the app |
 | `GET /api/candles?symbol&tf&before&after&limit` | Candles oldest first, `[time,o,h,l,c,volume]`, plus `more_before`, `more_after`. At most 5000 |
 | `POST /api/sessions` | Name, symbol, start time, balance, commission, slippage |
 | `GET /api/sessions`, `GET/DELETE /api/sessions/{id}` | List, open, delete |

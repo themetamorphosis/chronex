@@ -2,6 +2,7 @@ import { THEMES, type Look, type ThemeName } from "../chart/look";
 import { isStart, SESSIONS, type Starts } from "../sessions";
 import { Icon } from "../Icon";
 import * as icons from "../icons";
+import { Uninstall } from "./Uninstall";
 
 type Part<T> = { [K in keyof Look]: Look[K] extends T ? K : never }[keyof Look];
 
@@ -47,10 +48,12 @@ interface Props {
   onChange: (part: Partial<Look>) => void;
   onReset: () => void;
   onClose: () => void;
+  /** The app was uninstalled, except for these. */
+  onGone: (left: string[]) => void;
 }
 
 /** Everything changes at once, so the chart shows what a color does. Each theme keeps its own changes. */
-export function Settings({ theme, look, changed, starts, labels, onStarts, onLabels, onTheme, onChange, onReset, onClose }: Props) {
+export function Settings({ theme, look, changed, starts, labels, onStarts, onLabels, onTheme, onChange, onReset, onClose, onGone }: Props) {
   return (
     <div className="settings" role="dialog" aria-label="Settings">
       <header>
@@ -122,6 +125,7 @@ export function Settings({ theme, look, changed, starts, labels, onStarts, onLab
           </label>
         </div>
       </section>
+      <Uninstall onGone={onGone} />
       <p className="credit">Charts: Lightweight Charts™, Apache License 2.0</p>
     </div>
   );

@@ -4,7 +4,7 @@ use std::{
     io::{IsTerminal, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     ops::Range,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
 };
@@ -28,7 +28,10 @@ pub fn run(
     source: String,
     retry_wait: Duration,
 ) -> Result<(), String> {
+    // Only the ready-made program with its own folder can be uninstalled.
+    let named = data.is_some();
     let data = data.map_or_else(own_folder, Ok)?;
+    let own = (!named && page.is_inside()).then(|| data.clone());
     // Before the prices are loaded, so that a second start meanwhile finds this one.
     let listener = match find_port(port.map_or(PORTS, |port| port..port.saturating_add(1)))? {
         Found::Free(listener) => listener,
@@ -39,7 +42,7 @@ pub fn run(
         }
     };
     println!("Starting chronex. Prices and saved work are in {}", data.display());
-    let (app, fetch) = api::app(&data, page, source, retry_wait)?;
+    let (app, fetch) = api::app(&data, page, source, retry_wait, own)?;
     fetch.daily()?;
     open(listener.local_addr().map_err(|e| e.to_string())?.port(), browser);
     println!("Close this window to stop chronex.");
@@ -111,10 +114,51 @@ pub fn wait_for_enter() {
     }
 }
 
+/// Where `install` puts the program.
+#[cfg(target_os = "linux")]
+pub fn program(folder: &Path) -> PathBuf {
+    folder.join("chronex")
+}
+
+/// In the app menu and on the desktop.
+#[cfg(target_os = "linux")]
+pub fn icons(folder: &Path) -> [PathBuf; 2] {
+    let asked = Command::new("xdg-user-dir").arg("DESKTOP").output().ok();
+    let desktop = asked.and_then(|out| Some(PathBuf::from(String::from_utf8(out.stdout).ok()?.trim())));
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let desktop = desktop.filter(|folder| folder.is_absolute()).unwrap_or(home.join("Desktop"));
+    [folder.with_file_name("applications"), desktop].map(|folder| folder.join("chronex.desktop"))
+}
+
+#[cfg(not(windows))]
+pub fn remove_program(program: &Path) -> std::io::Result<()> {
+    std::fs::remove_file(program)
+}
+
+/// Windows doesn't delete a program that runs. A hidden command does it as soon as this one has ended.
+#[cfg(windows)]
+pub fn remove_program(program: &Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // The name goes around the command line, where some of its characters would mean something.
+    Command::new("cmd")
+        .raw_arg(
+            r#"/D /V:OFF /S /C "for /L %i in (1,1,60) do @if exist "%CHRONEX_PROGRAM%" (ping -n 2 127.0.0.1 >nul & del /F /Q "%CHRONEX_PROGRAM%")""#,
+        )
+        .env("CHRONEX_PROGRAM", program)
+        .current_dir(std::env::temp_dir())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map(|_| ())
+}
+
 /// Copies the program next to its data, so that the downloaded one can be deleted, and makes the icons.
 #[cfg(target_os = "linux")]
 pub fn install() -> Result<(), String> {
-    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+    use std::{fs, os::unix::fs::PermissionsExt};
 
     fn write(file: &Path, content: &[u8], mode: u32) -> Result<(), String> {
         // Under another name first: a program that runs can't be written to, but it can be replaced.
@@ -127,7 +171,7 @@ pub fn install() -> Result<(), String> {
     }
 
     let folder = own_folder()?;
-    let (program, icon) = (folder.join("chronex"), folder.join("chronex.svg"));
+    let (program, icon) = (program(&folder), folder.join("chronex.svg"));
     let this = std::env::current_exe().and_then(fs::read).map_err(|e| e.to_string())?;
     write(&program, &this, 0o755)?;
     write(&icon, include_bytes!("../../../chronex.svg"), 0o644)?;
@@ -137,13 +181,9 @@ pub fn install() -> Result<(), String> {
         program.display(),
         icon.display()
     );
-    let asked = Command::new("xdg-user-dir").arg("DESKTOP").output().ok();
-    let desktop = asked.and_then(|out| Some(PathBuf::from(String::from_utf8(out.stdout).ok()?.trim())));
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let desktop = desktop.filter(|folder| folder.is_absolute()).unwrap_or(home.join("Desktop"));
-    let on_desktop = desktop.join("chronex.desktop");
-    for file in [folder.with_file_name("applications").join("chronex.desktop"), on_desktop.clone()] {
-        write(&file, entry.as_bytes(), 0o755)?;
+    let [in_menu, on_desktop] = icons(&folder);
+    for file in [&in_menu, &on_desktop] {
+        write(file, entry.as_bytes(), 0o755)?;
         println!("Made {}", file.display());
     }
     // GNOME starts an icon on the desktop only if it is marked as trusted.

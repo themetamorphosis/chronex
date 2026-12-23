@@ -62,6 +62,11 @@ export const getFetch = () => get<Fetching>("/api/history");
 export const startFetch = (from: string, symbols: string[]) => post<Fetching>("/api/history", { from, symbols });
 export const stopFetch = () => send<Fetching>("DELETE", "/api/history", {});
 
+/** The folder that uninstalling deletes, or null where the app can't be uninstalled. */
+export const getOwnFolder = () => get<{ folder: string | null }>("/api/uninstall");
+/** The server ends afterwards. `left` is what it couldn't delete, and why. */
+export const uninstall = () => post<{ left: string[] }>("/api/uninstall", { everything: true });
+
 export interface CandlePage {
   /** Oldest first. */
   candles: Candle[];

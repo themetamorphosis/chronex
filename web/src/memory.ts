@@ -125,7 +125,19 @@ export function recall(): Memory {
   };
 }
 
+let forgotten = false;
+/** Removes it all, and remembers nothing from now on. */
+export function forget() {
+  forgotten = true;
+  try {
+    for (const key of [KEY, OLD_KEY]) localStorage.removeItem(key);
+  } catch {
+    // Storage is switched off, so there is nothing in it.
+  }
+}
+
 export function remember(part: Memory) {
+  if (forgotten) return;
   try {
     localStorage.setItem(KEY, JSON.stringify({ ...recall(), ...part }));
   } catch {

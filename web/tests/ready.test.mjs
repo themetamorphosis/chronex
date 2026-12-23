@@ -3,13 +3,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer as httpServer } from "node:http";
+import { createServer as httpServer, request } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { until } from "./browser.mjs";
+import { browse, until } from "./browser.mjs";
 import { ONE_MINUTE } from "./minute.mjs";
 
 const WINDOWS = process.platform === "win32";
@@ -21,7 +21,7 @@ const own = join(home, "chronex");
 const opened = join(folder, "opened");
 const browser = join(folder, WINDOWS ? "browser.cmd" : "browser");
 const running = new Set();
-let source, port, asked = 0;
+let source, port, asked = 0, slow = 0;
 
 const url = () => `http://127.0.0.1:${port}`;
 const get = async (path) => (await fetch(url() + path)).json();
@@ -57,7 +57,7 @@ before(async () => {
   mkdirSync(home);
   writeFileSync(browser, WINDOWS ? `@echo %1>> "${opened}"\r\n` : `#!/bin/sh\necho "$1" >> '${opened}'\n`);
   chmodSync(browser, 0o755);
-  source = httpServer((_, reply) => (asked++, reply.end(ONE_MINUTE)));
+  source = httpServer((_, reply) => (asked++, setTimeout(() => reply.end(ONE_MINUTE), slow)));
   await new Promise((done) => source.listen(0, "127.0.0.1", done));
   port = await new Promise((done) => {
     const probe = createServer().listen(0, "127.0.0.1", () => {
@@ -163,4 +163,97 @@ test("the icon starts a copy, so the download can be deleted", { skip: WINDOWS &
   rmSync(downloaded);
   await stop(app);
   await stop(await start(program));
+});
+
+const erase = (headers = {}, body = '{"everything":true}') =>
+  fetch(`${url()}/api/uninstall`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
+
+test("only the program with its own folder can be uninstalled, and only by the app itself", async () => {
+  const other = join(folder, "someone's folder");
+  mkdirSync(other);
+  writeFileSync(join(other, "mine.txt"), "mine");
+  copyFileSync(built, downloaded);
+  for (const words of [["serve", "--port", port, "--data", other], ["--port", port, "--browser", browser, "--data", other]]) {
+    const app = run(downloaded, words);
+    await until("the server", () => fetch(`${url()}/api/symbols`).then((r) => r.ok, () => false), 20_000);
+    assert.deepEqual(await get("/api/uninstall"), { folder: null });
+    assert.equal((await erase()).status, 409);
+    await stop(app);
+    assert.ok(existsSync(join(other, "mine.txt")) && existsSync(join(other, "app.db")) && existsSync(downloaded));
+  }
+
+  const app = await start();
+  assert.deepEqual(await get("/api/uninstall"), { folder: own });
+  // What a page of another website could send without being asked first.
+  assert.equal((await erase({ "content-type": "text/plain" })).status, 400);
+  assert.equal((await erase({}, "{}")).status, 400);
+  const status = await new Promise((done) =>
+    request({ port, host: "127.0.0.1", path: "/api/uninstall", method: "POST", headers: { host: "example.com", "content-type": "application/json" } }, (reply) => {
+      reply.resume();
+      done(reply.statusCode);
+    }).end('{"everything":true}'),
+  );
+  assert.equal(status, 403);
+  assert.ok(existsSync(join(own, "app.db")) && existsSync(downloaded));
+  await stop(app);
+});
+
+test("uninstalling in the app asks once, then nothing is left, also while prices are fetched", async () => {
+  copyFileSync(built, downloaded);
+  const icons = [join(home, "applications/chronex.desktop"), join(home, "Desktop/chronex.desktop")];
+  if (!WINDOWS) {
+    assert.equal(await run(downloaded, ["install"]).ended, 0);
+    // This one starts the app from the code, so it isn't ours.
+    writeFileSync(icons[1], '[Desktop Entry]\nExec="/somewhere/chronex.sh"\n');
+  }
+  const app = await start();
+  const { page, close } = await browse();
+  try {
+    await page.fresh(url(), { theme: "dark" });
+    const press = (name, inside = ".settings") => page.run(`[...document.querySelectorAll("${inside} button")].find((b) => b.innerText === ${JSON.stringify(name)} || b.title.startsWith(${JSON.stringify(name)})).click()`);
+    const says = (words) => until(words, () => page.run(`document.body.innerText.includes(${JSON.stringify(words)})`), 20_000);
+    await until("the chart", () => page.run(`document.querySelector(".legend .title") !== null`), 20_000);
+    await press("Price data", ".right");
+    assert.ok(!(await page.text(".price-data")).includes("Uninstall"));
+    await page.key("Escape");
+    await press("Settings", ".far-right");
+    await says("Uninstall chronex");
+    await press("Uninstall chronex");
+    await says("can't be undone");
+    await says(own);
+    await page.key("Escape");
+    assert.deepEqual(await page.run(`["dialog", ".settings"].map((s) => document.querySelector(s) !== null)`), [false, true], "only the box closes");
+    await press("Uninstall chronex");
+    await press("Cancel");
+    assert.equal(await page.run(`document.querySelector("dialog")`), null);
+    assert.ok(existsSync(join(own, "app.db")) && existsSync(downloaded), "nothing yet");
+
+    slow = 100;
+    await fetch(`${url()}/api/history`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"from":"2015-01-01"}' });
+    await until("the download", async () => (await get("/api/history")).stage === "fetching", 20_000);
+    await press("Uninstall chronex");
+    await press("Uninstall");
+    await says("chronex is uninstalled");
+    assert.equal(await page.run("localStorage.length"), 0);
+    assert.equal(await app.ended, 0, app.output);
+    assert.ok(!existsSync(own), "prices and saved work");
+    // On Windows a moment after it has ended.
+    await until("the program to be deleted", () => !existsSync(downloaded), 20_000);
+    // Before there are any prices, there are no Settings.
+    copyFileSync(built, downloaded);
+    const empty = await start();
+    await page.fresh(url());
+    await says("Uninstall chronex");
+    await press("Uninstall chronex", ".price-data");
+    await press("Uninstall", ".price-data");
+    await says("chronex is uninstalled");
+    assert.equal(await empty.ended, 0, empty.output);
+    await until("the program to be deleted", () => !existsSync(downloaded), 20_000);
+    assert.ok(!existsSync(own));
+    if (!WINDOWS) assert.deepEqual(icons.map((icon) => existsSync(icon)), [false, true]);
+    assert.deepEqual(page.errors, []);
+  } finally {
+    slow = 0;
+    await close();
+  }
 });

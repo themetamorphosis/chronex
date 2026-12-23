@@ -51,11 +51,33 @@ async function stop(program) {
 export async function start(history = join(ROOT, "data/history"), more = []) {
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
-  const profile = mkdtempSync(join(tmpdir(), "chronex-test-"));
   // The real prices, but sessions of its own: a test must never touch the saved ones.
   const data = mkdtempSync(join(tmpdir(), "chronex-data-"));
   symlinkSync(history, join(data, "history"), "junction");
   const server = spawn(APP, ["serve", "--port", port, "--data", data, ...more], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
+  process.once("exit", () => server.kill());
+  let window;
+  const close = async () => {
+    await window?.close();
+    await stop(server);
+    rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  };
+  try {
+    await until("the server", () => {
+      if (server.exitCode !== null) throw new Error("The server stopped while starting");
+      return fetch(`${url}/api/symbols`).then((r) => r.ok, () => false);
+    }, 20000);
+    window = await browse();
+    return { url, page: window.page, stopServer: () => stop(server), close };
+  } catch (problem) {
+    await close();
+    throw problem;
+  }
+}
+
+/** Only the browser, for a server that runs already. */
+export async function browse() {
+  const profile = mkdtempSync(join(tmpdir(), "chronex-test-"));
   const browser = spawn(
     findBrowser(),
     [
@@ -71,7 +93,7 @@ export async function start(history = join(ROOT, "data/history"), more = []) {
     { stdio: "ignore" },
   );
   // Whatever ends the tests, nothing is left running.
-  process.once("exit", () => [server, browser].forEach((program) => program.kill()));
+  process.once("exit", () => browser.kill());
   let page;
   const close = async () => {
     // Brave starts through a script, so stopping that program alone would leave the browser itself running.
@@ -80,22 +102,18 @@ export async function start(history = join(ROOT, "data/history"), more = []) {
       page.quit();
       await Promise.race([ended, sleep(5000)]);
     }
-    await Promise.all([stop(server), stop(browser)]);
-    for (const folder of [profile, data]) rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await stop(browser);
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   };
 
   try {
-    await until("the server", () => {
-      if (server.exitCode !== null) throw new Error("The server stopped while starting");
-      return fetch(`${url}/api/symbols`).then((r) => r.ok, () => false);
-    }, 20000);
     const portFile = join(profile, "DevToolsActivePort");
     const debugPort = await until("the browser", () => existsSync(portFile) && readFileSync(portFile, "utf8").split("\n")[0], 20000);
     const tab = await until("a tab", async () =>
       (await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json()).find((t) => t.type === "page"),
     );
     page = await connect(tab.webSocketDebuggerUrl);
-    return { url, page, stopServer: () => stop(server), close };
+    return { page, close };
   } catch (problem) {
     await close();
     throw problem;

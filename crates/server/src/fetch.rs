@@ -4,7 +4,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -24,6 +24,9 @@ use crate::download::{self, Progress, Settings, Stage};
 
 /// The day of the last daily download that worked, in UTC. `chronex.sh` uses the same file.
 const DOWNLOADED: &str = ".downloaded";
+
+/// A request that is under way can take a minute.
+const PATIENCE: Duration = Duration::from_secs(90);
 
 type Build = Box<dyn Fn() -> Result<Router, String> + Send + Sync>;
 
@@ -45,6 +48,8 @@ struct Now {
     problem: Option<String>,
     /// How many times the prices have changed, so the page knows when to ask for them again.
     updates: u32,
+    /// The app is being deleted.
+    closed: bool,
 }
 
 /// The whole app: what `build` makes, and the calls for fetching.
@@ -121,7 +126,7 @@ impl Fetch {
         let source = self.source.clone();
         let settings = Settings { source, from, pause: None, wait_out: true, until, retry_wait: self.retry_wait };
         let mut now = self.now();
-        if now.running.is_some() {
+        if now.running.is_some() || now.closed {
             return false;
         }
         let progress = Arc::new(Progress::default());
@@ -129,6 +134,28 @@ impl Fetch {
         let fetch = self.clone();
         std::thread::spawn(move || after(fetch.run(&symbols, &settings, &progress)));
         true
+    }
+
+    /// Stops fetching and lets go of all files, for good.
+    pub fn close(&self) -> Result<(), String> {
+        let started = Instant::now();
+        loop {
+            let mut now = self.now();
+            match &now.running {
+                Some(progress) => progress.stop(),
+                None => {
+                    now.closed = true;
+                    break;
+                }
+            }
+            drop(now);
+            if started.elapsed() > PATIENCE {
+                return Err("Fetching prices didn't stop. Nothing was deleted. Try again in a minute.".into());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        *self.app.write().unwrap_or_else(PoisonError::into_inner) = Router::new();
+        Ok(())
     }
 
     /// Gets the newest prices of the symbols that are there, once a day.

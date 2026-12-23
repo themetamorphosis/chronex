@@ -45,7 +45,8 @@ import * as icons from "./icons";
 const toggleFullScreen = () =>
   void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
 
-export function App() {
+/** `onGone` is called when the app was uninstalled, with what is left of it. */
+export function App({ onGone }: { onGone: (left: string[]) => void }) {
   const [symbols, setSymbols] = useState<SymbolInfo[]>([]);
   // A new object for every choice, so choosing the same one again tries again after a problem.
   const [view, setView] = useState<View>();
@@ -215,6 +216,7 @@ export function App() {
                     onChange={(part) => changeLook({ ...changes[theme], ...part })}
                     onReset={() => changeLook({})}
                     onClose={() => setSettings(false)}
+                    onGone={onGone}
                   />
                 )}
               </div>
@@ -266,7 +268,7 @@ export function App() {
       ) : (
         <main className="chart">
           {problem && <p className="problem">{problem}</p>}
-          {empty && <PriceData symbols={symbols} prices={prices} />}
+          {empty && <PriceData symbols={symbols} prices={prices} onGone={onGone} />}
         </main>
       )}
       {view && <IntervalBox onPick={pickInterval} />}

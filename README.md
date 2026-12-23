@@ -101,6 +101,15 @@ After that, it downloads the newest prices by itself, once a day. To stop chrone
 **A newer version:** stop chronex and do the same again. Your prices and your work stay, because they are in a folder of their own:
 `%LOCALAPPDATA%\chronex` on Windows, `~/.local/share/chronex` on Linux.
 
+### Uninstall
+
+Open **Settings** at the top right, click **Uninstall chronex** at the bottom, and confirm in the box that opens. Before you have any prices, the button is in the
+first window instead.
+
+This deletes the program, its icons, all prices, and all your sessions, trades and drawings. **It can't be undone.** Only the zip file
+that you downloaded on Windows stays, so delete that yourself. The button is in the ready-made downloads newer than version 0.1.0. If you
+built chronex from the code, delete its folder instead.
+
 <details>
 <summary><b>Build it from the code instead</b></summary>
 <br>

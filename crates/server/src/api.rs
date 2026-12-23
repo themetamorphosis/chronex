@@ -22,6 +22,7 @@ use crate::drawings::{self, Drawings};
 use crate::fetch::{self, Fetch};
 use crate::page::Page;
 use crate::sessions::{self, Sessions};
+use crate::uninstall;
 
 pub const MOST: usize = 5000;
 /// Year 2100. Later times are treated as this one.
@@ -30,18 +31,24 @@ pub const FAR_FUTURE: i64 = 4_102_444_800;
 pub type Prices = Arc<Vec<(Symbol, Vec<Minute>)>>;
 pub type Reply = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
-/// The whole app, with the prices loaded.
-pub fn app(data: &Path, page: Page, source: String, retry_wait: Duration) -> Result<(Router, Arc<Fetch>), String> {
+/// The whole app, with the prices loaded. `own` is the folder that uninstalling deletes, if that is offered.
+pub fn app(
+    data: &Path,
+    page: Page,
+    source: String,
+    retry_wait: Duration,
+    own: Option<PathBuf>,
+) -> Result<(Router, Arc<Fetch>), String> {
     let history = data.join("history");
     std::fs::create_dir_all(&history).map_err(|e| format!("{}: {e}", history.display()))?;
     page.check()?;
     let data = data.to_path_buf();
-    let app = fetch::router(history, source, retry_wait, {
+    let (app, fetch) = fetch::router(history, source, retry_wait, {
         let data = data.clone();
         move || everything(&data, &page)
     })?;
     keep_backups(data);
-    Ok(app)
+    Ok((app.merge(uninstall::router(fetch.clone(), own)), fetch))
 }
 
 pub fn listen(port: u16) -> std::io::Result<TcpListener> {

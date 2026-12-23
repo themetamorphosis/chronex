@@ -3,6 +3,7 @@ import type { SymbolInfo } from "../api";
 import * as format from "../format";
 import { Icon } from "../Icon";
 import * as icons from "../icons";
+import { Uninstall } from "../settings/Uninstall";
 import { amounts, PAIRS, timeLeft } from "./amounts";
 import type { PriceFetch } from "./useFetch";
 
@@ -11,10 +12,12 @@ interface Props {
   prices: PriceFetch;
   /** Without it the window stays: there is nothing else to see yet. */
   onClose?: () => void;
+  /** Offers to uninstall the app, for as long as there are no Settings to do it in. Gets what is left of it. */
+  onGone?: (left: string[]) => void;
 }
 
 /** How much history to have, and how far fetching it is. */
-export function PriceData({ symbols, prices: { state, problem, start, stop }, onClose }: Props) {
+export function PriceData({ symbols, prices: { state, problem, start, stop }, onClose, onGone }: Props) {
   const [pairs, setPairs] = useState(() => (symbols.length ? symbols : PAIRS).map((s) => s.symbol));
   const choices = amounts(Date.now() / 1000, pairs, Object.fromEntries(symbols.map((s) => [s.symbol, s.first])));
   // The first that brings something new. A new copy begins with three years.
@@ -107,6 +110,7 @@ export function PriceData({ symbols, prices: { state, problem, start, stop }, on
           </button>
         )}
       </footer>
+      {onGone && <Uninstall onGone={onGone} />}
     </div>
   );
 }
