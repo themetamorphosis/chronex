@@ -1,12 +1,12 @@
-// The ready-made price file in the first window: a dropped line, stopping, damage, and then the chart with the newest
-// days. GitHub and Dukascopy are stand-ins. Run with `make verify`.
+// The ready-made price file in the first window: a dropped line, stopping, damage, the chart, and later a newer
+// file. GitHub and Dukascopy are stand-ins. Run with `make verify`.
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { start, until } from "./browser.mjs";
 import { ONE_MINUTE } from "./minute.mjs";
 
@@ -14,9 +14,9 @@ const DAY = 86400;
 const history = mkdtempSync(join(tmpdir(), "chronex-readymade-"));
 const today = Math.floor(Date.now() / 1000 / DAY) * DAY;
 /** Weekdays from about a year ago until ten days ago, each from 00:00 to 15:59. */
-function makeFile() {
+function makeFile(from = 360, to = 10) {
   const lines = ["time,bid_o,bid_h,bid_l,bid_c,ask_o,ask_h,ask_l,ask_c,volume"];
-  for (let day = today - 360 * DAY; day <= today - 10 * DAY; day += DAY) {
+  for (let day = today - from * DAY; day <= today - to * DAY; day += DAY) {
     if ([0, 6].includes(new Date(day * 1000).getUTCDay())) continue;
     for (let m = 0; m < 960; m++) lines.push(`${day + m * 60},1.10000,1.10009,1.09992,1.10003,1.10005,1.10015,1.09998,1.10008,1000`);
   }
@@ -25,11 +25,11 @@ function makeFile() {
 const good = makeFile();
 /** How GitHub behaves now. `dropAt` is used once. */
 const github = { file: good, status: 0, dropAt: 0, slow: false, ranges: [] };
-let server, app, page;
+let server, app, page, dukascopy = 0;
 
 before(async () => {
   server = createServer((request, reply) => {
-    if (request.url !== "/ready") return reply.end(ONE_MINUTE);
+    if (request.url !== "/ready") return dukascopy++, reply.end(ONE_MINUTE);
     github.ranges.push(request.headers.range);
     if (github.status) return reply.writeHead(github.status).end();
     const from = Number(/^bytes=(\d+)-$/.exec(request.headers.range)[1]);
@@ -115,7 +115,7 @@ test("stopping keeps nothing and doesn't look like success", async () => {
   github.slow = false;
 });
 
-test("a dropped line goes on from there, and the chart opens with the newest days", async () => {
+test("a dropped line goes on from there, and the chart opens without asking Dukascopy", async () => {
   github.ranges = [];
   github.dropAt = 3_000_000;
   await press("Download");
@@ -125,20 +125,52 @@ test("a dropped line goes on from there, and the chart opens with the newest day
   const [first, second] = github.ranges.map((range) => Number(range.match(/\d+/)[0]));
   assert.equal(first, 0);
   assert.ok(second > 0 && second <= 3_000_000, `went on from ${second}`);
-  await until("the newest days", async () => (await state()).result === "done", 30_000);
+  await until("the end", async () => (await state()).result === "done", 30_000);
   const list = await symbols();
   assert.deepEqual(list.map((s) => s.symbol), ["EUR_USD"]);
   assert.ok(list[0].first <= today - 357 * DAY && list[0].first >= today - 360 * DAY, "all of the file");
-  assert.ok(list[0].last >= today - 4 * DAY, "and the days since");
+  assert.ok(list[0].last < today - 9 * DAY, "and nothing else");
+  assert.equal(dukascopy, 0);
   assert.deepEqual(readdirSync(history).filter((name) => name.endsWith(".ready")), []);
 });
 
-test("with prices it isn't offered any more", async () => {
+const file = (name) => readFileSync(join(history, name));
+const NAME = "EUR_USD_M1.csv.gz";
+
+test("the same file again changes nothing", async () => {
+  const { updates } = await state();
   await press("Price data", ".right");
-  await says("Done.");
-  assert.doesNotMatch(await text(), /Ready-made/);
-  const reply = await send({ ready: true });
-  assert.equal(reply.status, 409);
-  assert.match((await reply.json()).error, /already here/);
+  await press("Ready-made file");
+  await press("Download");
+  await until("the end", async () => { const s = await state(); return !s.running && github.ranges.length === 3; }, 20_000);
+  await says("Done. You have all prices of the file.");
+  assert.equal((await state()).updates, updates);
+  assert.ok(file(NAME).equals(good));
+});
+
+test("a newer upload brings its days to the open chart, and older days that only this copy has stay", async () => {
+  const [{ first, last }] = await symbols();
+  github.file = makeFile(200, 3);
+  await press("Download");
+  await until("the new days", async () => (await symbols())[0].last > last, 20_000);
+  const [now] = await symbols();
+  assert.equal(now.first, first);
+  assert.ok(now.last > today - 6 * DAY && now.last < today - 2 * DAY);
+  assert.ok(file("EUR_USD_M1.previous.csv.gz").equals(good), "the file from before is kept");
+  const times = gunzipSync(file(NAME)).toString().trim().split("\n").slice(1).map((line) => Number(line.split(",")[0]));
+  assert.ok(times.every((time, i) => !i || time > times[i - 1]), "in order, none twice");
+  const whole = gunzipSync(makeFile(360, 3)).toString().trim().split("\n").length - 1;
+  assert.equal(times.length, whole, "none missing");
+  assert.equal(dukascopy, 0);
+});
+
+test("a failed update leaves the prices as they were", async () => {
+  await until("the end", async () => !(await state()).running);
+  const before = file(NAME);
+  github.file = Buffer.from(good).fill(0, 5_000_000, 5_001_000);
+  await press("Download");
+  await says("The file is damaged.", 20_000);
+  assert.ok(file(NAME).equals(before));
+  assert.deepEqual(readdirSync(history).filter((name) => name.endsWith(".ready")), []);
   assert.deepEqual(page.errors, []);
 });

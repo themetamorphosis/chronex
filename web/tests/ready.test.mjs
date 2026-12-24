@@ -97,7 +97,7 @@ test("the first start opens the page that is inside the program, and downloads n
   await stop(app);
 });
 
-test("fetched prices and saved work are there after a restart, and the newest prices come once a day", async () => {
+test("fetched prices and saved work are there after a restart, and nothing is downloaded by itself", async () => {
   let app = await start();
   const post = async (path, body) => {
     const reply = await fetch(url() + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -111,30 +111,20 @@ test("fetched prices and saved work are there after a restart, and the newest pr
   const { id } = await post("/api/sessions", { name: "Kept", symbol: "EUR_USD", start: symbol.first + 7 * 86_400 });
   await stop(app);
 
-  // The first start with prices. There are no new ones.
-  app = await start();
-  await until("the daily download", () => existsSync(join(own, ".downloaded")), 20_000);
-  const symbols = await get("/api/symbols");
-  assert.deepEqual(symbols.map((s) => s.symbol), ["EUR_USD"], "the other pair wasn't wanted");
-  assert.equal((await get(`/api/sessions/${id}`)).name, "Kept");
-  await stop(app);
-
-  // An old file: the days after it are asked for, and appear without a restart.
+  // An old file: the days after it aren't asked for.
   const file = join(own, "history/EUR_USD_M1.csv.gz");
   const lines = gunzipSync(readFileSync(file)).toString().trim().split("\n");
   writeFileSync(file, gzipSync(`${lines.slice(0, -3).join("\n")}\n`));
-  writeFileSync(join(own, ".downloaded"), "2020-01-01");
-  let before = asked;
+  const before = asked;
   app = await start();
-  await until("the missing days", async () => (await get("/api/symbols"))[0].last === symbol.last, 20_000);
-  assert.ok(asked > before);
-  await until("the end", async () => !(await get("/api/history")).running);
-  await stop(app);
-
-  before = asked;
-  app = await start();
+  const symbols = await get("/api/symbols");
+  assert.deepEqual(symbols.map((s) => s.symbol), ["EUR_USD"], "the other pair wasn't wanted");
+  assert.ok(symbols[0].last < symbol.last);
+  assert.equal((await get(`/api/sessions/${id}`)).name, "Kept");
+  // Long enough for a download to have begun.
+  await new Promise((done) => setTimeout(done, 1500));
   assert.equal((await get("/api/history")).running, false);
-  assert.equal(asked, before, "nothing more that day");
+  assert.equal(asked, before);
   await stop(app);
 });
 

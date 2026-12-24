@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts chronex and opens it in a window of its own. Closing the terminal window stops it.
-#   ./chronex.sh           download the newest prices (once a day), start, open
+#   ./chronex.sh           start and open; it downloads nothing by itself
 #   ./chronex.sh install   put a chronex icon on the desktop and in the app menu
 set -u
 here=$(dirname "$(readlink -f "$0")")
@@ -60,48 +60,15 @@ running() {
     curl --silent --fail --noproxy '*' --max-time 2 "$url/api/symbols" 2>/dev/null | grep -q '^\['  # Empty without prices.
 }
 
-# Once a day, after it worked. The day is counted like the download counts it, in UTC.
-downloaded=$data/.downloaded
-# Those that have prices. The others weren't wanted.
-pairs() {
-    (cd "$data/history" 2>/dev/null && ls ./*_M1.csv.gz 2>/dev/null) | sed 's|^\./||; s|_M1\.csv\.gz$||'
-}
-due() {
-    # Without any prices the app itself asks how much to fetch.
-    [ -n "$(pairs)" ] && [ "$(cat "$downloaded" 2>/dev/null)" != "$(date -u +%F)" ]
-}
-download() {
-    echo "Downloading the newest prices. To skip this, press Ctrl+C."
-    local day stopped=
-    day=$(date -u +%F)
-    # Ctrl+C ends only the download.
-    trap 'stopped=yes' INT
-    if "$app" download $(pairs) --data "$data" ${CHRONEX_SOURCE:+--source "$CHRONEX_SOURCE" --retry-wait 0}; then
-        echo "$day" >"$downloaded"
-    else
-        echo "The download didn't finish${stopped:+, because you stopped it}. It is tried again at the next start."
-    fi
-    trap - INT
-}
-
 if [ ! -x "$app" ] || [ ! -f web/dist/index.html ]; then
     echo "Building the app. This happens only the first time."
     make build || { wait_for_enter; exit 1; }
 fi
 
 if running; then
-    if due; then
-        download
-        echo "chronex is already running and shows new prices after a restart: close its window and start it again."
-        open_app
-        wait_for_enter
-    else
-        open_app
-    fi
+    open_app
     exit 0
 fi
-
-due && download
 
 "$app" serve --data "$data" --port "$port" ${CHRONEX_SOURCE:+--source "$CHRONEX_SOURCE"} &
 server=$!

@@ -356,7 +356,7 @@ Turn each one on, take a screenshot, note its settings, and paste them into the 
 
 ## Step 16: Start and backup
 
-**Build:** one script and a desktop icon that start the app and open it; a daily copy of `data/app.db`, keeping 14; `download` run once a day; a list of keys (`Ctrl+/`); a short README.
+**Build:** one script and a desktop icon that start the app and open it; a daily copy of `data/app.db`, keeping 14; a list of keys (`Ctrl+/`); a short README.
 
 **Must pass:** restore a backup into a temporary folder and open a session from it. The app can't be reached from other computers.
 

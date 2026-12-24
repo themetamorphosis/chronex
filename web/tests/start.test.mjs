@@ -1,4 +1,4 @@
-// Starting the app with `chronex.sh`, the daily download and the daily copy. Only on folders made for this test.
+// Starting the app with `chronex.sh`, which downloads nothing by itself, and the daily copy. Only on folders made for this test.
 // Run with `make verify`.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -30,7 +30,7 @@ const lastDay = () => {
 };
 const lastMinute = (data, symbol) => Number(gunzipSync(readFileSync(join(data, `history/${symbol}_M1.csv.gz`))).toString().trim().split("\n").at(-1).split(",")[0]);
 
-/** A data folder whose prices end some days ago. */
+/** A data folder with prices of two minutes some days ago: at 12:00 and at 14:00. */
 function newData(name) {
   const data = join(folder, name);
   mkdirSync(join(data, "history"), { recursive: true });
@@ -38,7 +38,7 @@ function newData(name) {
   for (const symbol of ["EUR_USD", "XAU_USD"]) {
     // Each symbol with its own number of decimals.
     const price = Array(4).fill(symbol === "EUR_USD" ? "1.10000" : "1100.000").join(",");
-    writeFileSync(join(data, `history/${symbol}_M1.csv.gz`), gzipSync(`time,bid_o,bid_h,bid_l,bid_c,ask_o,ask_h,ask_l,ask_c,volume\n${time},${price},${price},1\n`));
+    writeFileSync(join(data, `history/${symbol}_M1.csv.gz`), gzipSync(`time,bid_o,bid_h,bid_l,bid_c,ask_o,ask_h,ask_l,ask_c,volume\n${time},${price},${price},1\n${time + 7200},${price},${price},1\n`));
   }
   return data;
 }
@@ -96,17 +96,16 @@ after(() => {
   rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
-test("one start downloads, starts the app and opens it; the next start that day downloads nothing", async () => {
+test("one start starts the app and opens it, and downloads nothing", async () => {
   const data = newData("first");
   const end = lastMinute(data, "EUR_USD");
   let app = await start(data);
   assert.equal(openings().at(-1), url());
-  assert.ok(lastMinute(data, "EUR_USD") > end, app.output);
+  assert.equal(lastMinute(data, "EUR_USD"), end);
   const [symbol] = await (await fetch(`${url()}/api/symbols`)).json();
   assert.equal(symbol.last, lastMinute(data, "EUR_USD"));
 
   // A second click while it runs only opens it.
-  const requests = asked.length;
   const again = run(data);
   assert.equal(await again.ended, 0, again.output);
   // The script doesn't wait for the browser.
@@ -115,15 +114,15 @@ test("one start downloads, starts the app and opens it; the next start that day 
   await stop(app);
 
   app = await start(data);
-  assert.equal(asked.length, requests);
+  assert.deepEqual(asked, [], "the source is never asked");
   await stop(app, "SIGINT");
 });
 
-test("without a download the app still starts, and tries again the next time", async () => {
+test("without a connection the app starts all the same", async () => {
   const data = newData("offline");
   const app = await start(data, { CHRONEX_SOURCE: "http://127.0.0.1:9" });
-  assert.match(app.output, /tried again/);
-  assert.ok(!existsSync(join(data, ".downloaded")));
+  assert.equal((await (await fetch(`${url()}/api/symbols`)).json()).length, 2);
+  assert.doesNotMatch(app.output, /download/i);
   await stop(app);
 });
 
@@ -138,12 +137,12 @@ test("without any prices the app starts at once and asks how much to fetch", asy
   await stop(app);
 });
 
-test("the daily download leaves out a pair that isn't there", async () => {
+test("one pair alone is enough", async () => {
   const data = newData("one");
   rmSync(join(data, "history/XAU_USD_M1.csv.gz"));
   const end = lastMinute(data, "EUR_USD");
   const app = await start(data);
-  assert.ok(lastMinute(data, "EUR_USD") > end, app.output);
+  assert.equal(lastMinute(data, "EUR_USD"), end);
   assert.deepEqual((await (await fetch(`${url()}/api/symbols`)).json()).map((s) => s.symbol), ["EUR_USD"]);
   await stop(app);
 });

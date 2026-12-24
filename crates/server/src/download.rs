@@ -704,7 +704,7 @@ fn combine(symbol: Symbol, day: NaiveDate, bid: &[Record], ask: &[Record]) -> Re
 
 /// Writes next to the target, reads it back, and only then puts it in place in one move. Tells how many minutes it has.
 /// `minutes` is asked twice, so that they never have to be in memory all at once.
-fn write_safely<I>(path: &Path, minutes: impl Fn() -> I, symbol: Symbol) -> Result<usize, String>
+pub fn write_safely<I>(path: &Path, minutes: impl Fn() -> I, symbol: Symbol) -> Result<usize, String>
 where
     I: Iterator<Item = Result<Minute, String>>,
 {

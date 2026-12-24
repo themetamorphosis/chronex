@@ -62,7 +62,7 @@ export interface Fetching {
 export const getFetch = () => get<Fetching>("/api/history");
 /** `from` is a day like 2021-12-23. */
 export const startFetch = (from: string, symbols: string[]) => post<Fetching>("/api/history", { from, symbols });
-/** The ready-made file, for a copy without prices. */
+/** Gets the ready-made file. */
 export const startReady = () => post<Fetching>("/api/history", { ready: true });
 export const stopFetch = () => send<Fetching>("DELETE", "/api/history", {});
 

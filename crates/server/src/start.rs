@@ -41,8 +41,7 @@ pub fn run(
         }
     };
     println!("Starting chronex. Prices and saved work are in {}", data.display());
-    let (app, fetch) = api::app(&data, page, sources, own)?;
-    fetch.daily()?;
+    let (app, _) = api::app(&data, page, sources, own)?;
     open(listener.local_addr().map_err(|e| e.to_string())?.port(), browser);
     println!("Close this window to stop chronex.");
     api::serve(app, listener)

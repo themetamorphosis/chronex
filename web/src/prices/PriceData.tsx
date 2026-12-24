@@ -27,8 +27,8 @@ export function PriceData({ symbols, prices: { state, problem, start, startReady
   const running = state?.running ?? false;
   const share = state?.share ?? 0;
   const [pickedReady, setPickedReady] = useState<boolean>();
-  /** Only a copy without prices can have the ready-made file. After a reload, what the server does counts. */
-  const ready = !symbols.length && (running ? state!.ready : (pickedReady ?? state?.ready ?? false));
+  /** After a reload, what the server does counts. */
+  const ready = running ? state!.ready : (pickedReady ?? state?.ready ?? false);
 
   const toggle = (symbol: string) => setPairs(pairs.includes(symbol) ? pairs.filter((s) => s !== symbol) : [...pairs, symbol]);
 
@@ -41,7 +41,8 @@ export function PriceData({ symbols, prices: { state, problem, start, startReady
   };
   const ended = () => {
     if (problem) return problem;
-    if (!symbols.length && state?.ready) {
+    if (state?.ready) {
+      if (state.result === "done") return "Done. You have all prices of the file.";
       if (state.result === "failed") return `It didn't finish. ${state.problem} Press Download to try again.`;
       if (state.result === "stopped") return "Stopped. Press Download to start again.";
     }
@@ -73,17 +74,15 @@ export function PriceData({ symbols, prices: { state, problem, start, startReady
           ))}
         </dl>
       )}
-      {!symbols.length && (
-        <div className="sources" role="group" aria-label="Where from">
-          {[false, true].map((it) => (
-            <button key={String(it)} className={it === ready ? "pick active" : "pick"} aria-pressed={it === ready} disabled={running} onClick={() => setPickedReady(it)}>
-              {it ? "Ready-made file" : "Dukascopy"}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="sources" role="group" aria-label="Where from">
+        {[false, true].map((it) => (
+          <button key={String(it)} className={it === ready ? "pick active" : "pick"} aria-pressed={it === ready} disabled={running} onClick={() => setPickedReady(it)}>
+            {it ? "Ready-made file" : "Dukascopy"}
+          </button>
+        ))}
+      </div>
       {ready ? (
-        <p className="ready">EURUSD, everything since May 2003, in one file of about 161 MB. Much faster than Dukascopy. The newest days are added afterwards.</p>
+        <p className="ready">EURUSD, everything since May 2003, in one file of about 161 MB. Much faster than Dukascopy. Download it again to get the days that were added to it.</p>
       ) : (
         <>
           <div className="pairs" role="group" aria-label="Pairs">
