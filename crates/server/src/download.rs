@@ -132,6 +132,10 @@ impl Progress {
         self.changed.load(Ordering::Relaxed)
     }
 
+    pub fn saving(&self) {
+        self.seen().stage = Stage::Saving;
+    }
+
     pub fn report(&self) -> Report {
         self.report_at(Instant::now())
     }
@@ -160,12 +164,12 @@ impl Progress {
         self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn begin(&self, total: usize, done: usize) {
+    pub fn begin(&self, total: usize, done: usize) {
         *self.seen() =
             Seen { stage: Stage::Fetching, total, done, marks: [(Instant::now(), done)].into(), ..Seen::default() };
     }
 
-    fn day_done(&self, now: Instant) {
+    pub fn day_done(&self, now: Instant) {
         let mut seen = self.seen();
         // The time of a break says nothing about the days that follow.
         if std::mem::take(&mut seen.waiting) {
@@ -194,11 +198,17 @@ impl Progress {
     }
 }
 
-pub fn run(history: &Path, symbols: &[Symbol], settings: &Settings, progress: &Progress) -> Result<(), String> {
+/// Nobody else changes the price files for as long as this is kept.
+pub fn lock(history: &Path) -> Result<File, String> {
     fs::create_dir_all(history).map_err(|e| format!("{}: {e}", history.display()))?;
-    let lock_path = history.join(".download.lock");
-    let lock = File::create(&lock_path).map_err(|e| format!("{}: {e}", lock_path.display()))?;
+    let path = history.join(".download.lock");
+    let lock = File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     lock.try_lock().map_err(|_| "another download is already running")?;
+    Ok(lock)
+}
+
+pub fn run(history: &Path, symbols: &[Symbol], settings: &Settings, progress: &Progress) -> Result<(), String> {
+    let _lock = lock(history)?;
     let named = |symbol: Symbol| move |e: String| format!("{}: {e}", symbol.name);
 
     let mut jobs = Vec::new();
@@ -217,7 +227,7 @@ pub fn run(history: &Path, symbols: &[Symbol], settings: &Settings, progress: &P
             }
         }
     }
-    progress.seen().stage = Stage::Saving;
+    progress.saving();
     // What is complete is saved, even if something else failed.
     for job in jobs {
         job.remember_empty(history).map_err(named(job.symbol))?;
@@ -605,7 +615,7 @@ fn with_retries<T>(
 }
 
 /// Sleeps, but not on after a stop.
-fn rest(time: Duration, stop: &impl Fn() -> bool) {
+pub fn rest(time: Duration, stop: &impl Fn() -> bool) {
     let end = Instant::now() + time;
     while !stop() {
         let left = end.saturating_duration_since(Instant::now());

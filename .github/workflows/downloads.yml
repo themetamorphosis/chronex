@@ -44,6 +44,7 @@ jobs:
           export CHRONEX_APP="$PWD/target/release/${{ matrix.program }}"
           node web/tests/ready.test.mjs
           node web/tests/fetch.test.mjs
+          node web/tests/readymade.test.mjs
       - name: Pack
         run: |
           mkdir pack

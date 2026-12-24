@@ -19,7 +19,7 @@ use tv_core::{Candle, Minute, SYMBOLS, Symbol, Timeframe};
 
 use crate::backup;
 use crate::drawings::{self, Drawings};
-use crate::fetch::{self, Fetch};
+use crate::fetch::{self, Fetch, Sources};
 use crate::page::Page;
 use crate::sessions::{self, Sessions};
 use crate::uninstall;
@@ -32,18 +32,12 @@ pub type Prices = Arc<Vec<(Symbol, Vec<Minute>)>>;
 pub type Reply = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
 /// The whole app, with the prices loaded. `own` is the folder that uninstalling deletes, if that is offered.
-pub fn app(
-    data: &Path,
-    page: Page,
-    source: String,
-    retry_wait: Duration,
-    own: Option<PathBuf>,
-) -> Result<(Router, Arc<Fetch>), String> {
+pub fn app(data: &Path, page: Page, sources: Sources, own: Option<PathBuf>) -> Result<(Router, Arc<Fetch>), String> {
     let history = data.join("history");
     std::fs::create_dir_all(&history).map_err(|e| format!("{}: {e}", history.display()))?;
     page.check()?;
     let data = data.to_path_buf();
-    let (app, fetch) = fetch::router(history, source, retry_wait, {
+    let (app, fetch) = fetch::router(history, sources, {
         let data = data.clone();
         move || everything(&data, &page)
     })?;

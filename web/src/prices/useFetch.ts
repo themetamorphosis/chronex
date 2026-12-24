@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getFetch, startFetch, stopFetch, type Fetching } from "../api";
+import { getFetch, startFetch, startReady, stopFetch, type Fetching } from "../api";
 
 const POLL_MS = 500;
 
@@ -8,6 +8,7 @@ export interface PriceFetch {
   state?: Fetching;
   problem?: string;
   start: (from: string, symbols: string[]) => void;
+  startReady: () => void;
   stop: () => void;
 }
 
@@ -42,5 +43,11 @@ export function useFetch(onNew: () => void): PriceFetch {
     return () => clearInterval(timer);
   }, [state?.running, ask]);
 
-  return { state, problem, start: (from, symbols) => void ask(() => startFetch(from, symbols)), stop: () => void ask(stopFetch) };
+  return {
+    state,
+    problem,
+    start: (from, symbols) => void ask(() => startFetch(from, symbols)),
+    startReady: () => void ask(startReady),
+    stop: () => void ask(stopFetch),
+  };
 }

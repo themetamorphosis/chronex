@@ -21,6 +21,7 @@ use tv_core::{SYMBOLS, Symbol};
 
 use crate::api::Reply;
 use crate::download::{self, Progress, Settings, Stage};
+use crate::ready;
 
 /// The day of the last daily download that worked, in UTC. `chronex.sh` uses the same file.
 const DOWNLOADED: &str = ".downloaded";
@@ -30,10 +31,18 @@ const PATIENCE: Duration = Duration::from_secs(90);
 
 type Build = Box<dyn Fn() -> Result<Router, String> + Send + Sync>;
 
+/// Where prices come from.
+pub struct Sources {
+    /// Day by day.
+    pub days: String,
+    /// The ready-made file.
+    pub ready: String,
+    pub retry_wait: Duration,
+}
+
 pub struct Fetch {
     history: PathBuf,
-    source: String,
-    retry_wait: Duration,
+    sources: Sources,
     /// Makes the app from the files as they are.
     build: Build,
     app: RwLock<Router>,
@@ -43,6 +52,8 @@ pub struct Fetch {
 #[derive(Default)]
 struct Now {
     running: Option<Arc<Progress>>,
+    /// Whether it is, or the last one was, the ready-made file.
+    ready: bool,
     /// How the last one ended: "done", "stopped" or "failed", and why.
     result: Option<&'static str>,
     problem: Option<String>,
@@ -55,12 +66,11 @@ struct Now {
 /// The whole app: what `build` makes, and the calls for fetching.
 pub fn router(
     history: PathBuf,
-    source: String,
-    retry_wait: Duration,
+    sources: Sources,
     build: impl Fn() -> Result<Router, String> + Send + Sync + 'static,
 ) -> Result<(Router, Arc<Fetch>), String> {
     let app = RwLock::new(build()?);
-    let fetch = Arc::new(Fetch { history, source, retry_wait, build: Box::new(build), app, now: Mutex::default() });
+    let fetch = Arc::new(Fetch { history, sources, build: Box::new(build), app, now: Mutex::default() });
     let router = Router::new()
         .route("/api/history", get(tell).post(start).delete(stop))
         .fallback(async |State(fetch): State<Arc<Fetch>>, request: Request| {
@@ -79,6 +89,16 @@ async fn start(State(fetch): State<Arc<Fetch>>, body: Result<Json<Value>, JsonRe
     let wrong = |status, text: String| (status, Json(json!({ "error": text })));
     let bad = |text| wrong(StatusCode::BAD_REQUEST, text);
     let Json(body) = body.map_err(|e| bad(e.body_text()))?;
+    if body.get("ready") == Some(&Value::Bool(true)) {
+        let symbol = Symbol::find(ready::SYMBOL).expect("the app has it");
+        if fetch.history.join(symbol.file_name()).exists() {
+            return Err(wrong(StatusCode::CONFLICT, format!("{} prices are already here.", symbol.name)));
+        }
+        if !fetch.begin(true, vec![symbol], None, download::parse_until(None).map_err(bad)?, |_| ()) {
+            return Err(wrong(StatusCode::CONFLICT, "Prices are already being fetched.".into()));
+        }
+        return Ok(Json(fetch.tell()));
+    }
     let from = body.get("from").and_then(Value::as_str).ok_or_else(|| bad("\"from\" is missing.".into()))?;
     let until = download::parse_until(None).map_err(bad)?;
     let from = download::parse_from(Some(from.into()), until)
@@ -96,7 +116,7 @@ async fn start(State(fetch): State<Arc<Fetch>>, body: Result<Json<Value>, JsonRe
             }
         }
     };
-    if !fetch.begin(symbols, from, until, |_| ()) {
+    if !fetch.begin(false, symbols, from, until, |_| ()) {
         return Err(wrong(StatusCode::CONFLICT, "Prices are already being fetched.".into()));
     }
     Ok(Json(fetch.tell()))
@@ -115,24 +135,27 @@ impl Fetch {
         self.now.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Starts it, unless one is running. `after` is told whether it all worked.
+    /// Starts it, unless one is running. `ready` gets the ready-made file first, and then the days since it was made.
+    /// `after` is told whether it all worked.
     fn begin(
         self: &Arc<Self>,
+        ready: bool,
         symbols: Vec<Symbol>,
         from: Option<NaiveDate>,
         until: NaiveDate,
         after: impl FnOnce(bool) + Send + 'static,
     ) -> bool {
-        let source = self.source.clone();
-        let settings = Settings { source, from, pause: None, wait_out: true, until, retry_wait: self.retry_wait };
+        let source = self.sources.days.clone();
+        let settings =
+            Settings { source, from, pause: None, wait_out: true, until, retry_wait: self.sources.retry_wait };
         let mut now = self.now();
         if now.running.is_some() || now.closed {
             return false;
         }
         let progress = Arc::new(Progress::default());
-        *now = Now { running: Some(progress.clone()), updates: now.updates, ..Now::default() };
+        *now = Now { running: Some(progress.clone()), ready, updates: now.updates, ..Now::default() };
         let fetch = self.clone();
-        std::thread::spawn(move || after(fetch.run(&symbols, &settings, &progress)));
+        std::thread::spawn(move || after(fetch.run(ready, &symbols, &settings, &progress)));
         true
     }
 
@@ -167,7 +190,7 @@ impl Fetch {
         if symbols.is_empty() || std::fs::read_to_string(&file).is_ok_and(|day| day.trim() == today) {
             return Ok(());
         }
-        self.begin(symbols, None, until, move |worked| {
+        self.begin(false, symbols, None, until, move |worked| {
             if worked && let Err(e) = std::fs::write(&file, today) {
                 eprintln!("{}: {e}", file.display());
             }
@@ -185,6 +208,7 @@ impl Fetch {
         });
         json!({
             "running": report.is_some(),
+            "ready": now.ready,
             "stage": stage,
             "share": report.as_ref().map(|r| r.share),
             "left": report.as_ref().and_then(|r| r.left).map(|left| left.as_secs_f64().ceil()),
@@ -196,14 +220,25 @@ impl Fetch {
         })
     }
 
-    fn run(&self, symbols: &[Symbol], settings: &Settings, progress: &Progress) -> bool {
+    /// Puts the app with the prices that the files have now in place.
+    fn renew(&self) -> Result<(), String> {
+        let app = (self.build)()?;
+        *self.app.write().unwrap_or_else(PoisonError::into_inner) = app;
+        self.now().updates += 1;
+        Ok(())
+    }
+
+    fn run(&self, ready: bool, symbols: &[Symbol], settings: &Settings, progress: &Progress) -> bool {
         let work = || {
+            if ready {
+                let Sources { ready: url, retry_wait, .. } = &self.sources;
+                ready::run(&self.history, symbols[0], url, *retry_wait, progress)?;
+                self.renew()?;
+            }
             let fetched = download::run(&self.history, symbols, settings, progress);
             // Even after a problem one of the symbols can be complete.
             if progress.changed() {
-                let app = (self.build)()?;
-                *self.app.write().unwrap_or_else(PoisonError::into_inner) = app;
-                self.now().updates += 1;
+                self.renew()?;
             }
             fetched
         };

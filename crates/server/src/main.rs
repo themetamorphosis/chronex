@@ -8,6 +8,7 @@ mod indicators;
 mod memory;
 mod orders;
 mod page;
+mod ready;
 mod results;
 mod sessions;
 mod start;
@@ -20,13 +21,15 @@ use std::{
     process::ExitCode,
 };
 
+use fetch::Sources;
 use page::Page;
 use tv_core::{Minute, SYMBOLS, Symbol};
 
 const USAGE: &str = "Usage:
-  chronex [--port 8080] [--data FOLDER] [--web web/dist] [--browser PROGRAM] [--source URL] [--retry-wait 1]
+  chronex [--port 8080] [--data FOLDER] [--web web/dist] [--browser PROGRAM] [--source URL] [--ready URL]
+          [--retry-wait 1]
   chronex install
-  chronex serve [--port 8080] [--data data] [--web web/dist] [--source URL] [--retry-wait 1]
+  chronex serve [--port 8080] [--data data] [--web web/dist] [--source URL] [--ready URL] [--retry-wait 1]
   chronex download [EUR_USD] [XAU_USD] [--data data] [--from 2003-05-05] [--until 2026-12-21] [--pause 2]
                    [--source URL] [--retry-wait 1]
 
@@ -69,13 +72,16 @@ fn run(args: Vec<String>) -> Result<(), String> {
 
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => {
-            let source = option("source", download::DUKASCOPY);
-            let retry_wait = download::parse_wait(&option("retry-wait", "1"))?;
+            let sources = Sources {
+                days: option("source", download::DUKASCOPY),
+                ready: option("ready", ready::URL),
+                retry_wait: download::parse_wait(&option("retry-wait", "1"))?,
+            };
             let port = options.remove("port").map(|port| parse_port(&port)).transpose()?;
             let page = Page::find(options.remove("web"));
             let browser = options.remove("browser");
             no_more(&options)?;
-            start::run(data, page, port, browser, source, retry_wait)
+            start::run(data, page, port, browser, sources)
         }
         #[cfg(target_os = "linux")]
         ["install"] => {
@@ -84,11 +90,14 @@ fn run(args: Vec<String>) -> Result<(), String> {
         }
         ["serve"] => {
             let port = parse_port(&option("port", "8080"))?;
-            let source = option("source", download::DUKASCOPY);
-            let retry_wait = download::parse_wait(&option("retry-wait", "1"))?;
+            let sources = Sources {
+                days: option("source", download::DUKASCOPY),
+                ready: option("ready", ready::URL),
+                retry_wait: download::parse_wait(&option("retry-wait", "1"))?,
+            };
             let page = Page::find(options.remove("web"));
             no_more(&options)?;
-            let (app, _) = api::app(&here(), page, source, retry_wait, None)?;
+            let (app, _) = api::app(&here(), page, sources, None)?;
             let listener = api::listen(port).map_err(|e| format!("can't use port {port}: {e}"))?;
             api::serve(app, listener)
         }

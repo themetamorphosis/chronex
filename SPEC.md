@@ -164,6 +164,9 @@ The history is wanted from May 2003, as far as the source goes: `download --from
 Nobody should need a command for prices. The button **Price data** in the right bar opens a window; without any prices it is open by itself in the middle.
 
 - Choices: 1, 3, 5 or 10 years, or everything since May 2003. Each tells how much room it takes, or that it is already here. Prices are always fetched up to yesterday.
+- Without any prices the window first asks where from: **Dukascopy**, with the choices here, or the **Ready-made file**. That is EURUSD since May 2003 in one
+  file from this project's GitHub release `eurusd-ready`. **Download** gets it, checks it and opens the chart, and then adds the days since it was made from
+  Dukascopy. A dropped line goes on from the last byte. After Stop or a failure nothing of it is kept.
 - Pairs: EURUSD, XAUUSD or both, at least one. Sizes and "already here" are for the chosen ones. The app and its daily download work with one pair alone.
 - **Fetch** shows one bar for all chosen pairs that never goes back and moves smoothly, the percentage and about how long it still takes. The time is worked
   out from the last minute of this download. While it isn't known, the window says so and shows no guess.
@@ -294,7 +297,7 @@ Show a dash when a number can't be worked out, never `NaN` or `Infinity`.
 | Call | Does |
 |---|---|
 | `GET /api/symbols` | Name, decimals, pip, first and last minute |
-| `GET/POST/DELETE /api/history` | How far the download is: `running`, `stage`, `share`, `left` in seconds, `waiting`, `result`, `problem`, `updates`. `POST {from:"2021-12-23", symbols:["EUR_USD"]}` starts it, for all symbols without `symbols`, `DELETE` stops it |
+| `GET/POST/DELETE /api/history` | How far the download is: `running`, `stage`, `share`, `left` in seconds, `waiting`, `result`, `problem`, `updates`. `POST {from:"2021-12-23", symbols:["EUR_USD"]}` starts it, for all symbols without `symbols`, `POST {ready:true}` gets the ready-made EURUSD file, only while there are no EURUSD prices. `ready` tells whether that is the one. `DELETE` stops it |
 | `GET/POST /api/uninstall` | `folder` is what would be deleted, null where that isn't offered. `POST {everything:true}` deletes it all, answers with what is `left` and ends the app |
 | `GET /api/candles?symbol&tf&before&after&limit` | Candles oldest first, `[time,o,h,l,c,volume]`, plus `more_before`, `more_after`. At most 5000 |
 | `POST /api/sessions` | Name, symbol, start time, balance, commission, slippage |

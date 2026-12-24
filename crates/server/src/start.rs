@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use crate::{api, page::Page};
+use crate::{api, fetch::Sources, page::Page};
 
 const PORTS: Range<u16> = 8080..8090;
 /// Another chronex can be loading its prices, and answers when it is done.
@@ -25,8 +25,7 @@ pub fn run(
     page: Page,
     port: Option<u16>,
     browser: Option<String>,
-    source: String,
-    retry_wait: Duration,
+    sources: Sources,
 ) -> Result<(), String> {
     // Only the ready-made program with its own folder can be uninstalled.
     let named = data.is_some();
@@ -42,7 +41,7 @@ pub fn run(
         }
     };
     println!("Starting chronex. Prices and saved work are in {}", data.display());
-    let (app, fetch) = api::app(&data, page, source, retry_wait, own)?;
+    let (app, fetch) = api::app(&data, page, sources, own)?;
     fetch.daily()?;
     open(listener.local_addr().map_err(|e| e.to_string())?.port(), browser);
     println!("Close this window to stop chronex.");

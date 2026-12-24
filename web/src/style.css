@@ -1557,13 +1557,14 @@ button {
   font-size: 13px;
 }
 
-.pairs {
+.pairs,
+.sources {
   display: flex;
   gap: 8px;
   margin-bottom: 10px;
 }
 
-.price-data .pairs .pick {
+.price-data :is(.pairs, .sources) .pick {
   flex: 1;
 }
 

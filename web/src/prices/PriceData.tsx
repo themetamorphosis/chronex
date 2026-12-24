@@ -18,7 +18,7 @@ interface Props {
 }
 
 /** How much history to have, and how far fetching it is. */
-export function PriceData({ symbols, prices: { state, problem, start, stop }, onClose, onGone }: Props) {
+export function PriceData({ symbols, prices: { state, problem, start, startReady, stop }, onClose, onGone }: Props) {
   const [pairs, setPairs] = useState(() => (symbols.length ? symbols : PAIRS).map((s) => s.symbol));
   const choices = amounts(Date.now() / 1000, pairs, Object.fromEntries(symbols.map((s) => [s.symbol, s.first])));
   // The first that brings something new. A new copy begins with three years.
@@ -26,18 +26,25 @@ export function PriceData({ symbols, prices: { state, problem, start, stop }, on
   const { from } = choices.find((c) => c.name === picked)!;
   const running = state?.running ?? false;
   const share = state?.share ?? 0;
+  const [pickedReady, setPickedReady] = useState<boolean>();
+  /** Only a copy without prices can have the ready-made file. After a reload, what the server does counts. */
+  const ready = !symbols.length && (running ? state!.ready : (pickedReady ?? state?.ready ?? false));
 
   const toggle = (symbol: string) => setPairs(pairs.includes(symbol) ? pairs.filter((s) => s !== symbol) : [...pairs, symbol]);
 
   const doing = () => {
     if (state?.stopping) return "Stopping…";
-    if (state?.stage === "looking") return "Looking at what is missing…";
+    if (state?.stage === "looking") return ready ? "Connecting…" : "Looking at what is missing…";
     if (state?.stage === "saving") return "Saving the prices…";
     if (state?.waiting) return "The source is busy. It goes on by itself.";
     return state?.left == null ? "Working out the time…" : timeLeft(state.left);
   };
   const ended = () => {
     if (problem) return problem;
+    if (!symbols.length && state?.ready) {
+      if (state.result === "failed") return `It didn't finish. ${state.problem} Press Download to try again.`;
+      if (state.result === "stopped") return "Stopped. Press Download to start again.";
+    }
     if (state?.result === "failed") return `It didn't finish. ${state.problem} The finished days are kept: press Fetch to go on.`;
     if (state?.result === "stopped") return "Stopped. The finished days are kept: press Fetch to go on.";
     if (state?.result === "done") return "Done. The prices up to yesterday are here.";
@@ -66,28 +73,43 @@ export function PriceData({ symbols, prices: { state, problem, start, stop }, on
           ))}
         </dl>
       )}
-      <div className="pairs" role="group" aria-label="Pairs">
-        {PAIRS.map(({ symbol }) => (
-          <button
-            key={symbol}
-            className={pairs.includes(symbol) ? "pick active" : "pick"}
-            aria-pressed={pairs.includes(symbol)}
-            // One always stays.
-            disabled={running || (pairs.length === 1 && pairs[0] === symbol)}
-            onClick={() => toggle(symbol)}
-          >
-            {format.ticker(symbol)}
-          </button>
-        ))}
-      </div>
-      <div className="amounts" role="radiogroup" aria-label="How much history">
-        {choices.map(({ name, size, here }) => (
-          <button key={name} role="radio" aria-checked={name === picked} disabled={running} onClick={() => setPicked(name)}>
-            <span>{name}</span>
-            <span>{here ? "Already here" : `About ${size} MB`}</span>
-          </button>
-        ))}
-      </div>
+      {!symbols.length && (
+        <div className="sources" role="group" aria-label="Where from">
+          {[false, true].map((it) => (
+            <button key={String(it)} className={it === ready ? "pick active" : "pick"} aria-pressed={it === ready} disabled={running} onClick={() => setPickedReady(it)}>
+              {it ? "Ready-made file" : "Dukascopy"}
+            </button>
+          ))}
+        </div>
+      )}
+      {ready ? (
+        <p className="ready">EURUSD, everything since May 2003, in one file of about 161 MB. Much faster than Dukascopy. The newest days are added afterwards.</p>
+      ) : (
+        <>
+          <div className="pairs" role="group" aria-label="Pairs">
+            {PAIRS.map(({ symbol }) => (
+              <button
+                key={symbol}
+                className={pairs.includes(symbol) ? "pick active" : "pick"}
+                aria-pressed={pairs.includes(symbol)}
+                // One always stays.
+                disabled={running || (pairs.length === 1 && pairs[0] === symbol)}
+                onClick={() => toggle(symbol)}
+              >
+                {format.ticker(symbol)}
+              </button>
+            ))}
+          </div>
+          <div className="amounts" role="radiogroup" aria-label="How much history">
+            {choices.map(({ name, size, here }) => (
+              <button key={name} role="radio" aria-checked={name === picked} disabled={running} onClick={() => setPicked(name)}>
+                <span>{name}</span>
+                <span>{here ? "Already here" : `About ${size} MB`}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       {running && (
         <div className="fetching">
           <div className="track" role="progressbar" aria-label="Fetching prices" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(share * 100)}>
@@ -101,14 +123,14 @@ export function PriceData({ symbols, prices: { state, problem, start, stop }, on
       )}
       {!running && ended() && <p className={problem || state?.result === "failed" ? "refused" : undefined}>{ended()}</p>}
       <footer>
-        <span>From Dukascopy, free</span>
+        <span>{ready ? "Dukascopy prices, from GitHub, free" : "From Dukascopy, free"}</span>
         {running ? (
           <button className="pick" disabled={state?.stopping || state?.stage === "saving"} onClick={stop}>
             Stop
           </button>
         ) : (
-          <button className="pick active" onClick={() => start(from, pairs)}>
-            Fetch
+          <button className="pick active" onClick={() => (ready ? startReady() : start(from, pairs))}>
+            {ready ? "Download" : "Fetch"}
           </button>
         )}
       </footer>
