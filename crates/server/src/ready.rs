@@ -1,50 +1,78 @@
-//! Gets the ready-made price file in one piece, for a new copy of the app or for the days that were added to it.
+//! The ready-made EUR/USD prices: one file for every year, and a list of them.
 //!
-//! A line that drops or is slow goes on from the last byte. The file is read as a whole before it is put in place.
+//! `share` makes them from the price file, for uploading. `run` gets those years that are missing here and puts them into
+//! the price file. A line that drops or is slow goes on from the last byte. Every file is read as a whole before
+//! anything is changed.
 
 use std::{
     fs::{self, File},
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
+use chrono::{DateTime, Datelike, NaiveDate};
 use tv_core::{Minute, Symbol};
 
 use crate::download::{self, Progress};
 
-pub const URL: &str = "https://github.com/themetamorphosis/chronex/releases/download/eurusd-ready/EUR_USD_M1.csv.gz";
-/// The pair that there is a file for.
+/// The folder that the files are in.
+pub const URL: &str = "https://github.com/themetamorphosis/chronex/releases/download/eurusd-ready";
+/// The pair that there are files for.
 pub const SYMBOL: &str = "EUR_USD";
 /// The bar moves on by this many bytes.
-const PIECE: u64 = 1 << 18;
+const PIECE: u64 = 1 << 16;
 /// One request. A slow line needs several, so that a dead one is noticed.
 const LONGEST: Duration = Duration::from_secs(60);
 /// This many in a row that bring nothing.
 const ATTEMPTS: u32 = 6;
+/// So many parts are compressed at once.
+const AT_ONCE: usize = 4;
+/// The first day asked for can be a weekend or a holiday.
+const CLOSED: u32 = 7 * 86400;
 
-/// Tells whether there are new prices. What is there already and not in the file stays.
-pub fn run(
-    history: &Path,
-    symbol: Symbol,
-    url: &str,
-    retry_wait: Duration,
-    progress: &Progress,
-) -> Result<bool, String> {
-    let _lock = download::lock(history)?;
-    let part = history.join(format!("{}.ready", symbol.file_name()));
-    let work = || {
-        let mut file = File::create(&part).map_err(|e| at(&part, e))?;
-        fetch(&mut file, url, retry_wait, progress)?;
-        progress.saving();
-        file.sync_all().map_err(|e| at(&part, e))?;
-        drop(file);
-        put_in_place(history, &part, symbol, progress)
-    };
-    let ended = work();
-    // After it was moved there is nothing left to remove.
-    let _ = fs::remove_file(&part);
-    ended
+/// One line of the list.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Year {
+    year: i32,
+    bytes: u64,
+    /// How many minutes.
+    count: usize,
+    first: u32,
+    last: u32,
+}
+
+impl Year {
+    fn file_name(&self, symbol: Symbol) -> String {
+        format!("{}_{}.csv.gz", symbol.id, self.year)
+    }
+
+    fn line(&self) -> String {
+        format!("{} {} {} {} {}\n", self.year, self.bytes, self.count, self.first, self.last)
+    }
+
+    fn parse(line: &str) -> Option<Year> {
+        let mut words = line.split(' ');
+        let mut next = || words.next();
+        let year = Year {
+            year: next()?.parse().ok()?,
+            bytes: next()?.parse().ok()?,
+            count: next()?.parse().ok()?,
+            first: next()?.parse().ok()?,
+            last: next()?.parse().ok()?,
+        };
+        (next().is_none() && year.first <= year.last).then_some(year)
+    }
+}
+
+fn list_name(symbol: Symbol) -> String {
+    format!("{}_years.txt", symbol.id)
+}
+
+fn parse_list(text: &str) -> Option<Vec<Year>> {
+    let years = text.lines().map(Year::parse).collect::<Option<Vec<_>>>()?;
+    (!years.is_empty() && years.windows(2).all(|two| two[0].last < two[1].first)).then_some(years)
 }
 
 fn at(path: &Path, e: std::io::Error) -> String {
@@ -60,58 +88,262 @@ fn minutes(path: &Path, symbol: Symbol) -> Box<dyn Iterator<Item = Result<Minute
     }
 }
 
-fn put_in_place(history: &Path, part: &Path, symbol: Symbol, progress: &Progress) -> Result<bool, String> {
-    let mut ends = None;
-    for minute in minutes(part, symbol) {
-        // What is wrong can be a whole line of rubbish, which nobody wants to read in the window.
-        let minute = minute.map_err(|e| {
-            eprintln!("{}", e.chars().take(300).collect::<String>());
-            "The file is damaged."
-        })?;
-        ends = Some((ends.map_or(minute.time, |(first, _)| first), minute.time));
+/// Makes the files to upload. Those of years that are still the same are left as they are.
+pub fn share(history: &Path, folder: &Path, symbol: Symbol) -> Result<(), String> {
+    let _lock = download::lock(history)?;
+    fs::create_dir_all(folder).map_err(|e| at(folder, e))?;
+    let list = folder.join(list_name(symbol));
+    let before = fs::read_to_string(&list).ok().and_then(|text| parse_list(&text)).unwrap_or_default();
+    let mut years = Vec::new();
+    let mut finish = |all: &[Minute]| -> Result<(), String> {
+        let (Some(first), Some(last)) = (all.first(), all.last()) else { return Ok(()) };
+        let year = date(first.time).year();
+        let mut this = Year { year, bytes: 0, count: all.len(), first: first.time, last: last.time };
+        let path = folder.join(this.file_name(symbol));
+        let size = || fs::metadata(&path).map_or(0, |file| file.len());
+        let same = before.iter().find(|old| Year { bytes: 0, ..**old } == this).is_some_and(|old| old.bytes == size());
+        if !same {
+            download::write_safely(&path, || all.iter().map(|m| Ok(*m)), symbol)?;
+            println!("{year}: {} minutes", all.len());
+        }
+        this.bytes = size();
+        years.push(this);
+        Ok(())
+    };
+    let mut all: Vec<Minute> = Vec::new();
+    for minute in minutes(&history.join(symbol.file_name()), symbol) {
+        let minute = minute?;
+        if all.last().is_some_and(|last| date(last.time).year() != date(minute.time).year()) {
+            finish(&all)?;
+            all.clear();
+        }
+        all.push(minute);
     }
-    let (first, last) = ends.ok_or("The file has no prices in it.")?;
+    finish(&all)?;
+    if years.is_empty() {
+        return Err("the price file has no prices in it".into());
+    }
+    if years != before {
+        fs::write(&list, years.iter().map(Year::line).collect::<String>()).map_err(|e| at(&list, e))?;
+    }
+    println!("Done. The files are in {}, up to {}.", folder.display(), date(years.last().unwrap().last));
+    Ok(())
+}
+
+fn date(time: u32) -> NaiveDate {
+    DateTime::from_timestamp(time as i64, 0).unwrap().date_naive()
+}
+
+/// Gets the prices from this day on, as far as they aren't here. Tells whether there are new ones. What is here already
+/// stays.
+pub fn run(
+    history: &Path,
+    symbol: Symbol,
+    url: &str,
+    from: NaiveDate,
+    retry_wait: Duration,
+    progress: &Progress,
+) -> Result<bool, String> {
+    let _lock = download::lock(history)?;
+    let mut parts = Vec::new();
+    let ended = get_and_merge(history, symbol, url, from, retry_wait, progress, &mut parts);
+    for part in parts {
+        let _ = fs::remove_file(part);
+    }
+    ended
+}
+
+fn get_and_merge(
+    history: &Path,
+    symbol: Symbol,
+    url: &str,
+    from: NaiveDate,
+    retry_wait: Duration,
+    progress: &Progress,
+    parts: &mut Vec<PathBuf>,
+) -> Result<bool, String> {
+    let agent: ureq::Agent =
+        ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(LONGEST)).build().into();
+    let mut list = Vec::new();
+    fetch(&agent, &mut list, &format!("{url}/{}", list_name(symbol)), None, retry_wait, progress, |_| ())?;
+    let list =
+        String::from_utf8(list).ok().and_then(|text| parse_list(&text)).ok_or("The list of files is damaged.")?;
+
     let path = history.join(symbol.file_name());
-    let (mut before, mut after, mut own) = (vec![], vec![], None);
-    if path.exists() {
-        for minute in minutes(&path, symbol) {
-            let minute = minute.map_err(|e| format!("{}: {e}", path.display()))?;
-            own = Some((own.map_or(minute.time, |(first, _)| first), minute.time));
-            if minute.time < first {
-                before.push(minute);
-            } else if minute.time > last {
-                after.push(minute);
+    let own = if path.exists() { ends(&path, symbol)? } else { None };
+    let from = from.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp().max(0) as u32;
+    let (from, missing) = missing(&list, own, from);
+    if missing.is_empty() {
+        return Ok(false);
+    }
+
+    let (mut done, total) = (0, missing.iter().map(|year| year.bytes).sum::<u64>());
+    progress.begin(total.div_ceil(PIECE) as usize, 0);
+    for year in &missing {
+        let name = year.file_name(symbol);
+        let part = history.join(format!("{name}.ready"));
+        parts.push(part.clone());
+        let mut file = File::create(&part).map_err(|e| at(&part, e))?;
+        fetch(&agent, &mut file, &format!("{url}/{name}"), Some(year.bytes), retry_wait, progress, |bytes| {
+            let pieces = u64::div_ceil(done, PIECE);
+            done += bytes;
+            for _ in pieces..done.div_ceil(PIECE) {
+                progress.day_done(Instant::now());
             }
+        })?;
+    }
+    progress.saving();
+    for (year, part) in missing.iter().zip(parts.iter()) {
+        let found = ends(part, symbol).map_err(|e| {
+            // What is wrong can be a whole line of rubbish, which nobody wants to read in the window.
+            eprintln!("{}", e.chars().take(300).collect::<String>());
+            format!("The file of {} is damaged.", year.year)
+        })?;
+        if found != Some((year.first, year.last)) {
+            return Err(format!("The file of {} is damaged.", year.year));
+        }
+        if progress.stopped() {
+            return Err("stopped".into());
         }
     }
-    if progress.stopped() {
-        return Err("stopped".into());
-    }
-    if let Some((own_first, own_last)) = own {
-        if own_first <= first && own_last >= last {
-            return Ok(false);
-        }
+    if own.is_some() {
         // As with every other download, the file from before is kept.
         let previous = history.join(format!("{}_M1.previous.csv.gz", symbol.id));
         fs::copy(&path, &previous).map_err(|e| at(&previous, e))?;
     }
-    if before.is_empty() && after.is_empty() {
-        fs::rename(part, &path).map_err(|e| at(&path, e))?;
-    } else {
-        let all = || before.iter().map(|m| Ok(*m)).chain(minutes(part, symbol)).chain(after.iter().map(|m| Ok(*m)));
-        download::write_safely(&path, all, symbol)?;
+    // Mostly the new ones only follow after those that are here, or there are none here.
+    let last = own.map(|(_, last)| last);
+    if own.is_none_or(|(first, _)| first <= from.saturating_add(CLOSED)) {
+        append(&path, last, parts, from, symbol)?;
+        return Ok(true);
     }
+    let all = || {
+        let here = own.map(|_| minutes(&path, symbol)).into_iter().flatten();
+        let new = parts.clone().into_iter().flat_map(move |part| minutes(&part, symbol));
+        both(here, new.filter(move |minute| minute.as_ref().map_or(true, |minute| minute.time >= from)))
+    };
+    download::write_safely(&path, all, symbol)?;
     Ok(true)
 }
 
-fn fetch(file: &mut File, url: &str, retry_wait: Duration, progress: &Progress) -> Result<(), String> {
-    let agent: ureq::Agent =
-        ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(LONGEST)).build().into();
-    let (mut have, mut total) = (0, None);
+/// How many minutes it has, and them compressed.
+type Piece = Result<(usize, Vec<u8>), String>;
+
+/// Puts the minutes of the parts after the last one that is here. Compressing is what takes long, so what is here isn't
+/// compressed again, and several parts are at once.
+fn append(path: &Path, last: Option<u32>, parts: &[PathBuf], from: u32, symbol: Symbol) -> Result<(), String> {
+    let next = Mutex::new(0..parts.len());
+    let pieces: Vec<Mutex<Option<Piece>>> = parts.iter().map(|_| Mutex::new(None)).collect();
+    let wanted = |time: u32| last.map_or(time >= from, |last| time > last);
+    std::thread::scope(|scope| {
+        for _ in 0..std::thread::available_parallelism().map_or(1, |cores| cores.get().min(AT_ONCE)) {
+            scope.spawn(|| {
+                loop {
+                    let Some(i) = next.lock().unwrap().next() else { break };
+                    let mut count = 0;
+                    let minutes = minutes(&parts[i], symbol).filter(|m| m.as_ref().map_or(true, |m| wanted(m.time)));
+                    let minutes = minutes.inspect(|_| count += 1);
+                    let piece = tv_core::write_part(Vec::new(), last.is_none() && i == 0, minutes, symbol.decimals);
+                    *pieces[i].lock().unwrap() = Some(piece.map(|piece| (count, piece)).map_err(|e| e.to_string()));
+                }
+            });
+        }
+    });
+
+    let new = path.with_extension("gz.ready");
+    let write = || {
+        let mut file = File::create(&new).map_err(|e| at(&new, e))?;
+        if last.is_some() {
+            let mut here = File::open(path).map_err(|e| at(path, e))?;
+            std::io::copy(&mut here, &mut file).map_err(|e| at(&new, e))?;
+        }
+        let mut expected = if last.is_some() { count(path, symbol)? } else { 0 };
+        for piece in &pieces {
+            let (count, piece) = piece.lock().unwrap().take().expect("every part was compressed")?;
+            expected += count;
+            file.write_all(&piece).map_err(|e| at(&new, e))?;
+        }
+        file.sync_all().map_err(|e| at(&new, e))?;
+        // Reading it back also checks the order.
+        if count(&new, symbol)? != expected {
+            return Err(format!("{} doesn't read back the same, so it isn't used", new.display()));
+        }
+        fs::rename(&new, path).map_err(|e| at(path, e))
+    };
+    let ended = write();
+    if ended.is_err() {
+        let _ = fs::remove_file(&new);
+    }
+    ended
+}
+
+/// How many minutes there are.
+fn count(path: &Path, symbol: Symbol) -> Result<usize, String> {
+    let mut count = 0;
+    for minute in minutes(path, symbol) {
+        minute.map_err(|e| format!("{}: {e}", path.display()))?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+/// The first and the last minute.
+fn ends(path: &Path, symbol: Symbol) -> Result<Option<(u32, u32)>, String> {
+    let mut ends = None;
+    for minute in minutes(path, symbol) {
+        let time = minute.map_err(|e| format!("{}: {e}", path.display()))?.time;
+        ends = Some((ends.map_or(time, |(first, _)| first), time));
+    }
+    Ok(ends)
+}
+
+/// Where to begin, and the years to get from there on. If the prices here end before `from`, it begins where they end, so
+/// that there is no gap.
+fn missing(list: &[Year], own: Option<(u32, u32)>, from: u32) -> (u32, Vec<Year>) {
+    let from = own.map_or(from, |(_, last)| from.min(last));
+    let here = |year: &Year| {
+        own.is_some_and(|(first, last)| first <= year.first.max(from.saturating_add(CLOSED)) && last >= year.last)
+    };
+    (from, list.iter().copied().filter(|year| year.last >= from && !here(year)).collect())
+}
+
+/// Two rows of minutes as one, in order. Of those that both have, it takes the new one.
+fn both(
+    here: impl Iterator<Item = Result<Minute, String>>,
+    new: impl Iterator<Item = Result<Minute, String>>,
+) -> impl Iterator<Item = Result<Minute, String>> {
+    let (mut here, mut new) = (here.peekable(), new.peekable());
+    std::iter::from_fn(move || {
+        let (Some(Ok(a)), Some(Ok(b))) = (here.peek(), new.peek()) else {
+            // One of them is at its end, or has a problem, which ends it all.
+            return if matches!(here.peek(), Some(Err(_))) || new.peek().is_none() { here.next() } else { new.next() };
+        };
+        match a.time.cmp(&b.time) {
+            std::cmp::Ordering::Less => here.next(),
+            std::cmp::Ordering::Equal => {
+                here.next();
+                new.next()
+            }
+            std::cmp::Ordering::Greater => new.next(),
+        }
+    })
+}
+
+/// Gets one file. `size` is what the list says about it. `moved` is told how many bytes came.
+fn fetch(
+    agent: &ureq::Agent,
+    file: &mut impl Write,
+    url: &str,
+    size: Option<u64>,
+    retry_wait: Duration,
+    progress: &Progress,
+    mut moved: impl FnMut(u64),
+) -> Result<(), String> {
+    let (mut have, mut total) = (0, size);
     let (mut useless, mut wait) = (0, retry_wait);
     loop {
         let before = have;
-        let problem = match go_on(&agent, file, url, &mut have, &mut total, progress) {
+        let problem = match go_on(agent, file, url, &mut have, &mut total, progress, &mut moved) {
             Ok(()) if progress.stopped() => return Err("stopped".into()),
             Ok(()) if total == Some(have) => return Ok(()),
             Ok(()) => "The connection ended early.".to_string(),
@@ -143,11 +375,12 @@ enum Problem {
 /// Asks for everything after the first `have` bytes, and writes what comes.
 fn go_on(
     agent: &ureq::Agent,
-    file: &mut File,
+    file: &mut impl Write,
     url: &str,
     have: &mut u64,
     total: &mut Option<u64>,
     progress: &Progress,
+    moved: &mut impl FnMut(u64),
 ) -> Result<(), Problem> {
     let lost = |e: String| Problem::Passing(format!("Connection problem: {e}."));
     let request = agent.get(url).header("range", format!("bytes={have}-")).header("accept-encoding", "identity");
@@ -162,12 +395,9 @@ fn go_on(
     let size = range.and_then(|range| range.strip_prefix(&format!("{have}-"))?.split_once('/')?.1.parse::<u64>().ok());
     let size = size.ok_or_else(|| Problem::Final("GitHub sent another part than the one asked for.".into()))?;
     match *total {
-        None => {
-            *total = Some(size);
-            progress.begin(size.div_ceil(PIECE) as usize, 0);
-        }
+        None => *total = Some(size),
         Some(total) if total != size => {
-            return Err(Problem::Final("The file was replaced meanwhile. Try again.".into()));
+            return Err(Problem::Final("A newer file is just being uploaded. Try again in a few minutes.".into()));
         }
         Some(_) => {}
     }
@@ -179,11 +409,63 @@ fn go_on(
             break;
         }
         file.write_all(&buffer[..count]).map_err(|e| Problem::Final(format!("Can't save the file: {e}.")))?;
-        let pieces = have.div_ceil(PIECE);
         *have += count as u64;
-        for _ in pieces..have.div_ceil(PIECE) {
-            progress.day_done(Instant::now());
-        }
+        moved(count as u64);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: u32 = 86400;
+
+    fn list() -> Vec<Year> {
+        let year = |year, first, last| Year { year, bytes: 1, count: 1, first: first * DAY, last: last * DAY };
+        vec![year(2020, 1, 360), year(2021, 366, 725), year(2022, 731, 1000)]
+    }
+
+    fn years(own: Option<(u32, u32)>, from: u32) -> (u32, Vec<i32>) {
+        let (from, years) = missing(&list(), own.map(|(a, b)| (a * DAY, b * DAY)), from * DAY);
+        (from / DAY, years.iter().map(|year| year.year).collect())
+    }
+
+    #[test]
+    fn only_missing_years_are_fetched() {
+        assert_eq!(years(None, 0), (0, vec![2020, 2021, 2022]));
+        assert_eq!(years(None, 700), (700, vec![2021, 2022]));
+        assert_eq!(years(None, 728), (728, vec![2022]), "a year that ended before isn't needed");
+        assert_eq!(years(Some((1, 1000)), 0), (0, vec![]));
+        assert_eq!(years(Some((1, 990)), 0), (0, vec![2022]), "only the newest one for an update");
+        assert_eq!(years(Some((703, 1000)), 700), (700, vec![]), "it began on a holiday");
+        assert_eq!(years(Some((800, 1010)), 700), (700, vec![2021, 2022]));
+        assert_eq!(years(Some((1, 1010)), 700), (700, vec![]), "newer than the files");
+    }
+
+    #[test]
+    fn old_prices_leave_no_gap() {
+        assert_eq!(years(Some((1, 300)), 900), (300, vec![2020, 2021, 2022]));
+    }
+
+    #[test]
+    fn a_damaged_list_is_noticed() {
+        let text: String = list().iter().map(Year::line).collect();
+        assert_eq!(parse_list(&text), Some(list()));
+        for wrong in ["", "<html>", "2020 1 1 5 4\n", "2020 1 1 5 6 7\n", "2020 1 1 5 9\n2021 1 1 9 12\n"] {
+            assert_eq!(parse_list(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn two_rows_become_one() {
+        let minute = |time, volume| Ok(Minute { time, bid: [1; 4], ask: [1; 4], volume });
+        let here = [1, 2, 3, 7].map(|time| minute(time, 0));
+        let new = [2, 4, 5].map(|time| minute(time, 9));
+        let all: Vec<_> = both(here.into_iter(), new.into_iter()).map(|m| m.map(|m| (m.time, m.volume))).collect();
+        assert_eq!(all, [(1, 0), (2, 9), (3, 0), (4, 9), (5, 9), (7, 0)].map(Ok));
+        let broken = [minute(1, 0), Err("broken".to_string())];
+        let mut all = both([minute(0, 0)].into_iter(), broken.into_iter());
+        assert!(all.any(|m| m.is_err()));
+    }
 }

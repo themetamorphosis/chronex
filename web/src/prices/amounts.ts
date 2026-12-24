@@ -18,8 +18,12 @@ export interface Amount {
   here: boolean;
 }
 
+/** The years to choose from. */
+export const YEARS = [1, 3, 5, 10];
+export const READY_YEARS = [1, 2, 5, 10];
+
 /** What can be chosen for these pairs. `firsts` has the oldest minute of every symbol that is here. */
-export function amounts(now: number, pairs: string[], firsts: Record<string, number>): Amount[] {
+export function amounts(now: number, pairs: string[], firsts: Record<string, number>, choices = YEARS): Amount[] {
   const yearly = PAIRS.filter((p) => pairs.includes(p.symbol)).reduce((sum, p) => sum + p.size, 0);
   const first = Math.max(...pairs.map((symbol) => firsts[symbol] ?? Infinity));
   const choice = (name: string, from: string): Amount => {
@@ -31,7 +35,7 @@ export function amounts(now: number, pairs: string[], firsts: Record<string, num
     day.setUTCFullYear(day.getUTCFullYear() - years);
     return day.toISOString().slice(0, 10);
   };
-  return [...[1, 3, 5, 10].map((years) => choice(years === 1 ? "1 year" : `${years} years`, ago(years))), choice("Everything since May 2003", FIRST)];
+  return [...choices.map((years) => choice(years === 1 ? "1 year" : `${years} years`, ago(years))), choice("Everything since May 2003", FIRST)];
 }
 
 /** "About 2 h 10 min left". Only as exact as it can be known. */

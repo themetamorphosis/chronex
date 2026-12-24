@@ -92,8 +92,8 @@ Then start it with the icon. Both downloads are for 64-bit Intel and AMD compute
 
 ### The first start
 
-chronex opens in a window of its own (in Brave, Chrome, Chromium or Edge; without one of them, in your browser) and asks which prices you want: choose EURUSD, XAUUSD or both,
-and from 1 year to everything since May 2003, and click **Fetch**. A bar shows how far it is and how long it still takes. The prices come from Dukascopy, for free. All of EURUSD day by day can take hours: choose **Ready-made file** instead to get it as one download of about 161 MB. You can stop
+chronex opens in a window of its own (in Brave, Chrome, Chromium or Edge; without one of them, in your browser) and asks where to get prices. Choose **Dukascopy**, then EURUSD, XAUUSD or both,
+and from 1 year to everything since May 2003, and click **Fetch**. A bar shows how far it is and how long it still takes. The prices come from Dukascopy, for free. All of EURUSD day by day can take hours: choose **Ready-made file** instead, and how many years, to get it in seconds or minutes. You can stop
 at any time and go on later. For more history afterwards, click **Price data** in the right bar.
 
 chronex downloads nothing by itself. For newer prices, click **Price data** in the right bar: **Ready-made file** gets the newest upload of EURUSD, and **Dukascopy** gets the days up to yesterday. To stop chronex, close the small text window that opened with it.
@@ -124,7 +124,8 @@ make build
 ./chronex.sh
 ```
 
-This copy keeps its prices and your work in its own folder `data`. `./chronex.sh install` makes the icons.
+This copy keeps its prices and your work in its own folder `data`. `./chronex.sh install` makes the icons. `./upload.sh` is for the owner of the project: it adds the
+newest EURUSD days and uploads them as the ready-made files.
 
 To start only the server, for example on another port, use `target/release/chronex serve --port 8090`.
 Prices can also be fetched without the app: `target/release/chronex download --from 2015-01-01`. If the source refuses, add `--pause 2`.

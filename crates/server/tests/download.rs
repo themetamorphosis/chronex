@@ -324,3 +324,38 @@ fn a_pause_means_one_at_a_time_and_waiting_out_refusals() {
     assert_eq!(source.most_at_once.load(SeqCst), 1);
     assert!(text.contains("Waiting"), "{text}");
 }
+
+#[test]
+fn sharing_makes_a_file_for_every_year_and_later_only_the_new_one() {
+    let folder = Folder::new("sharing");
+    let path = folder.0.join("history/EUR_USD_M1.csv.gz");
+    // Two minutes in 2023, three in 2024: the last one of a year and the first one of the next belong to different files.
+    let minute = |time| Minute { time, bid: [108000; 4], ask: [108005; 4], volume: 1 };
+    let new_year = 1_704_067_200;
+    let mut minutes: Vec<_> =
+        [new_year - 120, new_year - 60, new_year, new_year + 60, new_year + 120].map(minute).into();
+    let share = |minutes: &[Minute]| {
+        tv_core::write(File::create(&path).unwrap(), minutes, 5).unwrap();
+        let program =
+            Command::new(env!("CARGO_BIN_EXE_chronex")).args(["share", "--data"]).arg(&folder.0).output().unwrap();
+        assert!(program.status.success(), "{program:?}");
+    };
+    let shared = |name: &str| fs::read(folder.0.join("share").join(name)).unwrap();
+    share(&minutes);
+    let old = shared("EUR_USD_2023.csv.gz");
+    assert_eq!(tv_core::read(&old[..], 5).unwrap(), minutes[..2]);
+    assert_eq!(tv_core::read(&shared("EUR_USD_2024.csv.gz")[..], 5).unwrap(), minutes[2..]);
+    let time = || fs::metadata(folder.0.join("share/EUR_USD_2023.csv.gz")).unwrap().modified().unwrap();
+    let before = time();
+
+    minutes.push(minute(new_year + 180));
+    share(&minutes);
+    assert_eq!(time(), before, "the old year is left as it is");
+    let new = shared("EUR_USD_2024.csv.gz");
+    assert_eq!(tv_core::read(&new[..], 5).unwrap(), minutes[2..]);
+    let list = String::from_utf8(shared("EUR_USD_years.txt")).unwrap();
+    let line = |year, bytes: usize, m: &[Minute]| {
+        format!("{year} {bytes} {} {} {}\n", m.len(), m[0].time, m[m.len() - 1].time)
+    };
+    assert_eq!(list, line(2023, old.len(), &minutes[..2]) + &line(2024, new.len(), &minutes[2..]));
+}

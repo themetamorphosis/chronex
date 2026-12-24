@@ -32,13 +32,15 @@ const USAGE: &str = "Usage:
   chronex serve [--port 8080] [--data data] [--web web/dist] [--source URL] [--ready URL] [--retry-wait 1]
   chronex download [EUR_USD] [XAU_USD] [--data data] [--from 2003-05-05] [--until 2026-12-21] [--pause 2]
                    [--source URL] [--retry-wait 1]
+  chronex share [--data data]
 
            without a command: starts the app with your own data folder and opens it in the browser
 install    Linux only: puts a chronex icon on the desktop and in the app menu
 serve      starts only the server, on this computer only; without prices it offers to fetch them
 download   fills missing days up to yesterday; run it again to continue after a stop
            --from goes further back than the file does
-           --pause asks one file at a time, that many seconds apart, and waits out refusals";
+           --pause asks one file at a time, that many seconds apart, and waits out refusals
+share      makes the ready-made EUR_USD files in the folder share, one for every year. See upload.sh";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -119,6 +121,11 @@ fn run(args: Vec<String>) -> Result<(), String> {
             };
             no_more(&options)?;
             download::run(&here().join("history"), &symbols, &settings, &download::Progress::default())
+        }
+        ["share"] => {
+            no_more(&options)?;
+            let symbol = Symbol::find(ready::SYMBOL).expect("the app has it");
+            ready::share(&here().join("history"), &here().join("share"), symbol)
         }
         _ => Err(format!("I don't know that command.\n\n{USAGE}")),
     }

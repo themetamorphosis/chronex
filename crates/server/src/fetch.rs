@@ -32,7 +32,7 @@ type Build = Box<dyn Fn() -> Result<Router, String> + Send + Sync>;
 pub struct Sources {
     /// Day by day.
     pub days: String,
-    /// The ready-made file.
+    /// The folder with the ready-made files.
     pub ready: String,
     pub retry_wait: Duration,
 }
@@ -49,7 +49,7 @@ pub struct Fetch {
 #[derive(Default)]
 struct Now {
     running: Option<Arc<Progress>>,
-    /// Whether it is, or the last one was, the ready-made file.
+    /// Whether it is, or the last one was, the ready-made files.
     ready: bool,
     /// How the last one ended: "done", "stopped" or "failed", and why.
     result: Option<&'static str>,
@@ -86,17 +86,17 @@ async fn start(State(fetch): State<Arc<Fetch>>, body: Result<Json<Value>, JsonRe
     let wrong = |status, text: String| (status, Json(json!({ "error": text })));
     let bad = |text| wrong(StatusCode::BAD_REQUEST, text);
     let Json(body) = body.map_err(|e| bad(e.body_text()))?;
-    if body.get("ready") == Some(&Value::Bool(true)) {
-        let symbol = Symbol::find(ready::SYMBOL).expect("the app has it");
-        if !fetch.begin(true, vec![symbol], None, download::parse_until(None).map_err(bad)?) {
-            return Err(wrong(StatusCode::CONFLICT, "Prices are already being fetched.".into()));
-        }
-        return Ok(Json(fetch.tell()));
-    }
     let from = body.get("from").and_then(Value::as_str).ok_or_else(|| bad("\"from\" is missing.".into()))?;
     let until = download::parse_until(None).map_err(bad)?;
     let from = download::parse_from(Some(from.into()), until)
         .map_err(|_| bad(format!("\"from\" must look like 2003-05-05 and not be later than {until}.")))?;
+    if body.get("ready") == Some(&Value::Bool(true)) {
+        let symbol = Symbol::find(ready::SYMBOL).expect("the app has it");
+        if !fetch.begin(true, vec![symbol], from, until) {
+            return Err(wrong(StatusCode::CONFLICT, "Prices are already being fetched.".into()));
+        }
+        return Ok(Json(fetch.tell()));
+    }
     let symbols = match body.get("symbols") {
         None => SYMBOLS.to_vec(),
         Some(list) => {
@@ -129,7 +129,7 @@ impl Fetch {
         self.now.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Starts it, unless one is running. `ready` gets the ready-made file, and nothing from the other source.
+    /// Starts it, unless one is running. `ready` gets the ready-made files, and nothing from the other source.
     fn begin(self: &Arc<Self>, ready: bool, symbols: Vec<Symbol>, from: Option<NaiveDate>, until: NaiveDate) -> bool {
         let source = self.sources.days.clone();
         let settings =
@@ -200,8 +200,9 @@ impl Fetch {
     fn run(&self, ready: bool, symbols: &[Symbol], settings: &Settings, progress: &Progress) {
         let work = || {
             if ready {
+                let from = settings.from.ok_or("no first day")?;
                 let Sources { ready: url, retry_wait, .. } = &self.sources;
-                if ready::run(&self.history, symbols[0], url, *retry_wait, progress)? {
+                if ready::run(&self.history, symbols[0], url, from, *retry_wait, progress)? {
                     self.renew()?;
                 }
                 return Ok(());

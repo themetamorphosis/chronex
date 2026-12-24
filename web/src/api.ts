@@ -43,7 +43,7 @@ export const getSymbols = (signal: AbortSignal) => get<SymbolInfo[]>("/api/symbo
 /** The download of prices that the server does by itself. */
 export interface Fetching {
   running: boolean;
-  /** Whether it is, or the last one was, the ready-made file. */
+  /** Whether it is, or the last one was, the ready-made files. */
   ready: boolean;
   stage: "looking" | "fetching" | "saving" | null;
   /** From 0 to 1. */
@@ -62,8 +62,8 @@ export interface Fetching {
 export const getFetch = () => get<Fetching>("/api/history");
 /** `from` is a day like 2021-12-23. */
 export const startFetch = (from: string, symbols: string[]) => post<Fetching>("/api/history", { from, symbols });
-/** Gets the ready-made file. */
-export const startReady = () => post<Fetching>("/api/history", { ready: true });
+/** Gets the ready-made files from that day on. */
+export const startReady = (from: string) => post<Fetching>("/api/history", { ready: true, from });
 export const stopFetch = () => send<Fetching>("DELETE", "/api/history", {});
 
 /** The folder that uninstalling deletes, or null where the app can't be uninstalled. */

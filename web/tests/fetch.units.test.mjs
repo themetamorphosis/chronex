@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { source } from "./source.mjs";
 
-const { amounts, timeLeft } = await source("prices/amounts.ts");
+const { amounts, READY_YEARS, timeLeft } = await source("prices/amounts.ts");
 const BOTH = ["EUR_USD", "XAU_USD"];
 const at = (day) => Date.parse(`${day}T12:00Z`) / 1000;
 
@@ -12,6 +12,11 @@ test("choices begin that many years ago", () => {
   assert.deepEqual(list.map((a) => a.from), ["2025-12-23", "2023-12-23", "2021-12-23", "2016-12-23", "2003-05-04"]);
   assert.deepEqual(list.map((a) => a.size), [14, 42, 71, 141, 333]);
   assert.ok(list.every((a) => !a.here));
+});
+
+test("the ready-made files have years of their own", () => {
+  const list = amounts(at("2026-12-23"), ["EUR_USD"], {}, READY_YEARS);
+  assert.deepEqual(list.map((a) => [a.name, a.from]), [["1 year", "2025-12-23"], ["2 years", "2024-12-23"], ["5 years", "2021-12-23"], ["10 years", "2016-12-23"], ["Everything since May 2003", "2003-05-04"]]);
 });
 
 test("what is already here is told, also if it began on a weekend", () => {

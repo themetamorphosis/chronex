@@ -54,6 +54,8 @@ const years = (first) => (Date.now() / 1000 - first) / 86400 / 365.25;
 
 test("without prices the window is there, and can't be closed", async () => {
   await says("Get prices to start");
+  await press("Dukascopy");
+  await says("Fetch");
   assert.equal(await page.run(`document.querySelector('[aria-checked="true"]').innerText.includes("3 years")`), true);
   await page.key("Escape");
   assert.match(await text(), /Get prices to start/);

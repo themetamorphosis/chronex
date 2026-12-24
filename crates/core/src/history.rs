@@ -63,8 +63,21 @@ pub fn write_each<W: Write>(
     minutes: impl Iterator<Item = Result<Minute, String>>,
     decimals: u32,
 ) -> std::io::Result<W> {
+    write_part(file, true, minutes, decimals)
+}
+
+/// A piece of a history file, compressed by itself. Written one after the other they are a whole file, if only the first
+/// one begins with the line of names.
+pub fn write_part<W: Write>(
+    file: W,
+    names: bool,
+    minutes: impl Iterator<Item = Result<Minute, String>>,
+    decimals: u32,
+) -> std::io::Result<W> {
     let mut out = std::io::BufWriter::new(GzEncoder::new(file, Compression::default()));
-    writeln!(out, "{HEADER}")?;
+    if names {
+        writeln!(out, "{HEADER}")?;
+    }
     for m in minutes {
         let m = m.map_err(std::io::Error::other)?;
         write!(out, "{}", m.time)?;

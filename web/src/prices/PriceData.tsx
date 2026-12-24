@@ -5,8 +5,11 @@ import { Icon } from "../Icon";
 import * as icons from "../icons";
 import { NameLogo } from "../Logo";
 import { Uninstall } from "../settings/Uninstall";
-import { amounts, PAIRS, timeLeft } from "./amounts";
+import { amounts, PAIRS, READY_YEARS, timeLeft } from "./amounts";
 import type { PriceFetch } from "./useFetch";
+
+/** The pair that has ready-made files. */
+const READY = "EUR_USD";
 
 interface Props {
   symbols: SymbolInfo[];
@@ -19,16 +22,20 @@ interface Props {
 
 /** How much history to have, and how far fetching it is. */
 export function PriceData({ symbols, prices: { state, problem, start, startReady, stop }, onClose, onGone }: Props) {
-  const [pairs, setPairs] = useState(() => (symbols.length ? symbols : PAIRS).map((s) => s.symbol));
-  const choices = amounts(Date.now() / 1000, pairs, Object.fromEntries(symbols.map((s) => [s.symbol, s.first])));
-  // The first that brings something new. A new copy begins with three years.
-  const [picked, setPicked] = useState(() => (symbols.length ? (choices.find((c) => !c.here) ?? choices.at(-1)!) : choices[1]).name);
-  const { from } = choices.find((c) => c.name === picked)!;
+  const [pickedReady, setPickedReady] = useState<boolean>();
   const running = state?.running ?? false;
   const share = state?.share ?? 0;
-  const [pickedReady, setPickedReady] = useState<boolean>();
-  /** After a reload, what the server does counts. */
-  const ready = running ? state!.ready : (pickedReady ?? state?.ready ?? false);
+  const own = symbols.some((s) => s.symbol === READY);
+  /** After a reload, what the server does counts. A new copy begins without a choice. */
+  const ready = running ? state!.ready : (pickedReady ?? (state?.result ? state.ready : own || undefined));
+
+  const [pairs, setPairs] = useState(() => (symbols.length ? symbols : PAIRS).map((s) => s.symbol));
+  const firsts = Object.fromEntries(symbols.map((s) => [s.symbol, s.first]));
+  const choices = ready ? amounts(Date.now() / 1000, [READY], firsts, READY_YEARS) : amounts(Date.now() / 1000, pairs, firsts);
+  const [picked, setPicked] = useState<string>();
+  // Else the first that brings something new. A new copy begins with three years of Dukascopy.
+  const first = () => (symbols.length || ready ? (choices.find((c) => !c.here) ?? choices.at(-1)!) : choices[1]);
+  const { name: chosen, from } = choices.find((c) => c.name === picked) ?? first();
 
   const toggle = (symbol: string) => setPairs(pairs.includes(symbol) ? pairs.filter((s) => s !== symbol) : [...pairs, symbol]);
 
@@ -42,7 +49,7 @@ export function PriceData({ symbols, prices: { state, problem, start, startReady
   const ended = () => {
     if (problem) return problem;
     if (state?.ready) {
-      if (state.result === "done") return "Done. You have all prices of the file.";
+      if (state.result === "done") return "Done. You have the newest upload.";
       if (state.result === "failed") return `It didn't finish. ${state.problem} Press Download to try again.`;
       if (state.result === "stopped") return "Stopped. Press Download to start again.";
     }
@@ -81,33 +88,32 @@ export function PriceData({ symbols, prices: { state, problem, start, startReady
           </button>
         ))}
       </div>
-      {ready ? (
-        <p className="ready">EURUSD, everything since May 2003, in one file of about 161 MB. Much faster than Dukascopy. Download it again to get the days that were added to it.</p>
-      ) : (
-        <>
-          <div className="pairs" role="group" aria-label="Pairs">
-            {PAIRS.map(({ symbol }) => (
-              <button
-                key={symbol}
-                className={pairs.includes(symbol) ? "pick active" : "pick"}
-                aria-pressed={pairs.includes(symbol)}
-                // One always stays.
-                disabled={running || (pairs.length === 1 && pairs[0] === symbol)}
-                onClick={() => toggle(symbol)}
-              >
-                {format.ticker(symbol)}
-              </button>
-            ))}
-          </div>
-          <div className="amounts" role="radiogroup" aria-label="How much history">
-            {choices.map(({ name, size, here }) => (
-              <button key={name} role="radio" aria-checked={name === picked} disabled={running} onClick={() => setPicked(name)}>
-                <span>{name}</span>
-                <span>{here ? "Already here" : `About ${size} MB`}</span>
-              </button>
-            ))}
-          </div>
-        </>
+      {ready === false && (
+        <div className="pairs" role="group" aria-label="Pairs">
+          {PAIRS.map(({ symbol }) => (
+            <button
+              key={symbol}
+              className={pairs.includes(symbol) ? "pick active" : "pick"}
+              aria-pressed={pairs.includes(symbol)}
+              // One always stays.
+              disabled={running || (pairs.length === 1 && pairs[0] === symbol)}
+              onClick={() => toggle(symbol)}
+            >
+              {format.ticker(symbol)}
+            </button>
+          ))}
+        </div>
+      )}
+      {ready && <p className="ready">EURUSD up to the newest upload. Much faster than Dukascopy. Download again later to get the days that were added.</p>}
+      {ready !== undefined && (
+        <div className="amounts" role="radiogroup" aria-label="How much history">
+          {choices.map(({ name, size, here }) => (
+            <button key={name} role="radio" aria-checked={name === chosen} disabled={running} onClick={() => setPicked(name)}>
+              <span>{name}</span>
+              <span>{here ? "Already here" : `About ${size} MB`}</span>
+            </button>
+          ))}
+        </div>
       )}
       {running && (
         <div className="fetching">
@@ -121,18 +127,20 @@ export function PriceData({ symbols, prices: { state, problem, start, startReady
         </div>
       )}
       {!running && ended() && <p className={problem || state?.result === "failed" ? "refused" : undefined}>{ended()}</p>}
-      <footer>
-        <span>{ready ? "Dukascopy prices, from GitHub, free" : "From Dukascopy, free"}</span>
-        {running ? (
-          <button className="pick" disabled={state?.stopping || state?.stage === "saving"} onClick={stop}>
-            Stop
-          </button>
-        ) : (
-          <button className="pick active" onClick={() => (ready ? startReady() : start(from, pairs))}>
-            {ready ? "Download" : "Fetch"}
-          </button>
-        )}
-      </footer>
+      {ready !== undefined && (
+        <footer>
+          <span>{ready ? "Dukascopy prices, from GitHub, free" : "From Dukascopy, free"}</span>
+          {running ? (
+            <button className="pick" disabled={state?.stopping || state?.stage === "saving"} onClick={stop}>
+              Stop
+            </button>
+          ) : (
+            <button className="pick active" onClick={() => (ready ? startReady(from) : start(from, pairs))}>
+              {ready ? "Download" : "Fetch"}
+            </button>
+          )}
+        </footer>
+      )}
       {onGone && <Uninstall onGone={onGone} />}
     </div>
   );
