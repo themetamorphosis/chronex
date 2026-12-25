@@ -52,6 +52,9 @@ jobs:
       - name: The icon starts it on a Mac
         if: matrix.name == 'mac'
         run: |
+          # Chrome's welcome would cover the window of chronex.
+          mkdir -p ~/Library/"Application Support"/Google/Chrome
+          touch ~/Library/"Application Support"/Google/Chrome/"First Run"
           target/release/chronex install
           open ~/Desktop/chronex.app
           for _ in $(seq 60); do
