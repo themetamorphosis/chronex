@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { csvAddress, getFile, Refusal, type ClosedTrade } from "../api";
+import { csvAddress, getFile, getSession, Refusal, type ClosedTrade, type Session } from "../api";
+import type { Look, ThemeName } from "../chart/look";
 import { download } from "../chart/saveImage";
 import type { Trading } from "../replay/useReplay";
+import { SessionReport } from "../report/SessionReport";
 import type { Starts } from "../sessions";
 import { TradePanel } from "../trading/TradePanel";
 import { Summary } from "./Summary";
@@ -14,15 +16,18 @@ interface Props {
   decimals: number;
   zone: string;
   starts: Starts;
+  theme: ThemeName;
+  look: Look;
   onShow: (trade: ClosedTrade) => void;
 }
 
 const TABS = ["Positions", "Trades", "Results"] as const;
 
 /** Under the chart: what is open, what is closed, and how it went. */
-export function BottomPanel({ session, trading, decimals, zone, starts, onShow }: Props) {
+export function BottomPanel({ session, trading, decimals, zone, starts, theme, look, onShow }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Positions");
   const { results, problem, setFailed, refresh } = useResults(session, trading, zone, starts, tab === "Results");
+  const [report, setReport] = useState<Session>();
   const address = csvAddress(session, trading.revision, zone);
   const explain = async (e: Error) => {
     setFailed(e.message);
@@ -33,6 +38,15 @@ export function BottomPanel({ session, trading, decimals, zone, starts, onShow }
     try {
       const { name, file } = await getFile(address);
       download(file, name);
+      setFailed(undefined);
+    } catch (e) {
+      await explain(e as Error);
+    }
+  };
+  const openReport = async () => {
+    trading.pause();
+    try {
+      setReport(await getSession(session));
       setFailed(undefined);
     } catch (e) {
       await explain(e as Error);
@@ -50,6 +64,11 @@ export function BottomPanel({ session, trading, decimals, zone, starts, onShow }
           ))}
         </div>
         {problem && <span className="refused">{problem}</span>}
+        {results && results.trades.length > 0 && tab === "Results" && (
+          <button className="pick open-report" onClick={() => void openReport()}>
+            Report
+          </button>
+        )}
         {results && results.trades.length > 0 && (
           <a
             className="pick"
@@ -64,6 +83,9 @@ export function BottomPanel({ session, trading, decimals, zone, starts, onShow }
           </a>
         )}
       </header>
+      {report && results && results.trades.length > 0 && (
+        <SessionReport session={report} results={results} decimals={decimals} zone={zone} theme={theme} look={look} csv={() => getFile(address)} onClose={() => setReport(undefined)} />
+      )}
       {tab === "Positions" && <TradePanel trading={trading} decimals={decimals} />}
       {tab !== "Positions" && (
         <div className="trade-panel" role="tabpanel" aria-label={tab}>

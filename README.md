@@ -30,7 +30,7 @@ candle, and trade as if it were live. It runs on your own computer, with no acco
     <td><img src="docs/readme/icons/trade.svg" width="56" alt=""></td>
     <td><b>Trading</b><br>Market, limit and stop orders, sized in lots, units or risk. Drag the stop loss and target on the chart.</td>
     <td><img src="docs/readme/icons/results.svg" width="56" alt=""></td>
-    <td><b>Results</b><br>Win rate, profit factor, average R, drawdown and an equity curve, split by weekday, hour, session and tag. Exports to CSV.</td>
+    <td><b>Results</b><br>Win rate, profit factor, average R, drawdown and an equity curve, split by weekday, hour, session and tag. A full report to save as PDF or web page, or to share as a picture. Exports to CSV.</td>
   </tr>
   <tr>
     <td><img src="docs/readme/icons/draw.svg" width="56" alt=""></td>

@@ -299,7 +299,7 @@ export function App({ onGone }: { onGone: (left: string[]) => void }) {
       {view && replay.asking === "price" && <PriceJump decimals={view.symbol.decimals} onJump={replay.jumpToPrice} onClose={replay.stopAsking} />}
       {replay.undoing && <Undo text={replay.undoing} onYes={replay.undo} onClose={replay.keepTrades} />}
       {view?.clock && trading && listing && (
-        <BottomPanel key={view.clock.id} session={view.clock.id} trading={trading} decimals={view.symbol.decimals} zone={zone} starts={starts} onShow={showTrade} />
+        <BottomPanel key={view.clock.id} session={view.clock.id} trading={trading} decimals={view.symbol.decimals} zone={zone} starts={starts} theme={theme} look={look} onShow={showTrade} />
       )}
       <footer className="bottom bar">
         {view && <Ranges onPick={pickRange} onGoTo={() => setGoingTo(true)} />}

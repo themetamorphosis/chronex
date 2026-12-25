@@ -132,6 +132,8 @@ pub struct Position {
     pub target: Option<i64>,
     /// The first stop loss it had on its losing side: 1R is the distance from the entry to here.
     pub first_stop: Option<i64>,
+    /// The best and the worst price it could have closed at since the minute after its entry.
+    pub reached: [i64; 2],
 }
 
 /// A closed position, or the closed part of one.
@@ -146,6 +148,11 @@ pub struct Trade {
     pub exit: i64,
     pub why: What,
     pub first_stop: Option<i64>,
+    /// The target it had when this part closed.
+    pub target: Option<i64>,
+    /// As in `Position`, up to and with its exit. What else the minute of a stop loss or target reached isn't in it:
+    /// nobody knows whether that was before or after.
+    pub reached: [i64; 2],
     /// Entry and exit together, already taken off `profit`.
     pub commission: f64,
     pub profit: f64,
@@ -410,7 +417,11 @@ impl Account {
                     self.exit(&p, p.units, time, self.slipped(out, price), What::StopLoss, target.is_some());
                 }
                 (None, Some(price)) => self.exit(&p, p.units, time, price, What::Target, false),
-                (None, None) => self.positions.push(p),
+                (None, None) => {
+                    let [_, high, low, _] = quotes(minute, out);
+                    let reached = further(p.side, further(p.side, p.reached, high), low);
+                    self.positions.push(Position { reached, ..p });
+                }
             }
         }
         for order in std::mem::take(&mut self.orders) {
@@ -446,7 +457,17 @@ impl Account {
         what: What,
     ) -> Position {
         self.fills.push(Fill { time, id, what, side, units, price: entry, profit: None, unclear: false });
-        Position { id, side, units, opened: time, entry, stop, target, first_stop: losing(side, entry, stop) }
+        Position {
+            id,
+            side,
+            units,
+            opened: time,
+            entry,
+            stop,
+            target,
+            first_stop: losing(side, entry, stop),
+            reached: [entry; 2],
+        }
     }
 
     /// Closes `units` of the position and books the trade. Removing them from the position is up to the caller.
@@ -466,6 +487,8 @@ impl Account {
             exit,
             why,
             first_stop: p.first_stop,
+            target: p.target,
+            reached: further(p.side, p.reached, exit),
             commission,
             profit,
             unclear,
@@ -598,6 +621,14 @@ impl Account {
         let place = if towards == Side::Buy { "above" } else { "below" };
         let (price, from) = (self.terms.show(price), self.terms.show(from));
         Err(format!("The {which} of a {} must be {place} {what}, {from}. {price} isn't.", name(side)))
+    }
+}
+
+/// The best and worst price so far, and now also this one.
+fn further(side: Side, [best, worst]: [i64; 2], price: i64) -> [i64; 2] {
+    match side {
+        Side::Buy => [best.max(price), worst.min(price)],
+        Side::Sell => [best.min(price), worst.max(price)],
     }
 }
 

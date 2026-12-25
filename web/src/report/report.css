@@ -1,0 +1,1063 @@
+/* The final report, SPEC.md 5.5. A saved report has only this style, so it needs nothing from style.css. */
+.report {
+  --panel: #f4f4f4;
+  --bar: #ffffff;
+  --gap: #ebebeb;
+  --ink: #0f0f0f;
+  --faint: #636363;
+  --line: #d9d9d9;
+  --win: #5f5f5f;
+  --win-fill: #f4f4f4;
+  --lose: #e6474e;
+  --lose-text: #c9303a;
+  /* The strongest color of a square that won. */
+  --heat: #222222;
+  --go: #222222;
+  --go-text: #ffffff;
+  --float: 0 0 0 1px rgb(0 0 0 / 6%), 0 4px 16px rgb(0 0 0 / 12%);
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  overflow: hidden auto;
+  background: var(--gap);
+  color: var(--ink);
+  outline: none;
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif;
+}
+
+[data-theme="light"] .report {
+  --panel: #ffffff;
+  --ink: #000000;
+  --win: #089981;
+  --win-fill: #089981;
+  --lose: #f23645;
+  --lose-text: #cf2233;
+  --heat: #089981;
+}
+
+[data-theme="dark"] .report {
+  color-scheme: dark;
+  --panel: #000000;
+  --bar: #000000;
+  --gap: #222222;
+  --ink: #dbdbdb;
+  --faint: #9a9a9a;
+  --line: #303030;
+  --win: #089981;
+  --win-fill: #089981;
+  --lose: #f23645;
+  --lose-text: #ff5f6b;
+  --heat: #089981;
+  --go: #dbdbdb;
+  --go-text: #000000;
+  --float: 0 0 0 1px #303030;
+}
+
+.report .hero {
+  --panel: #222222;
+  --ink: #f4f4f4;
+  --faint: #a6a6a6;
+  --line: #3d3d3d;
+  --win: #f4f4f4;
+  --win-fill: #222222;
+}
+
+[data-theme="light"] .report .hero {
+  --win: #22ab94;
+  --win-fill: #22ab94;
+}
+
+[data-theme="dark"] .report .hero {
+  --panel: #000000;
+  --win: #089981;
+  --win-fill: #089981;
+}
+
+body:has(> .report, > #root > .report) {
+  margin: 0;
+}
+
+.report {
+  * {
+    box-sizing: border-box;
+    min-width: 0;
+  }
+
+  button {
+    border: 0;
+    padding: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: default;
+  }
+
+  :focus-visible {
+    outline: 2px solid #2962ff;
+    outline-offset: 1px;
+  }
+
+  :is(h1, h2, p, dl, dd) {
+    margin: 0;
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+
+  svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+  }
+
+  svg text {
+    fill: var(--faint);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  svg text.ink {
+    fill: var(--ink);
+  }
+
+  .space {
+    flex: 1;
+  }
+
+  .mini-icon {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.2;
+  }
+
+  .mini-icon.cross {
+    width: 12px;
+    height: 12px;
+  }
+
+  .report-problem {
+    color: var(--lose-text);
+  }
+
+  /* The bar at the top */
+
+  .report-bar {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 38px;
+    padding: 0 8px;
+    border-bottom: 1px solid var(--gap);
+    background: var(--bar);
+  }
+
+  .report-bar button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 6px;
+  }
+
+  .report-bar button:hover,
+  .report-bar [aria-expanded="true"] {
+    background: var(--gap);
+  }
+
+  .report-bar .share {
+    padding: 0 14px;
+    background: var(--go);
+    color: var(--go-text);
+  }
+
+  .report-bar .share:hover {
+    background: color-mix(in srgb, var(--go) 80%, var(--ink));
+  }
+
+  .report-bar .chip {
+    height: 28px;
+    border-radius: 14px;
+    background: var(--gap);
+  }
+
+  .save {
+    position: relative;
+  }
+
+  .save-menu {
+    position: absolute;
+    top: 34px;
+    right: 0;
+    width: max-content;
+    padding: 6px;
+    border-radius: 10px;
+    background: var(--bar);
+    box-shadow: var(--float);
+  }
+
+  .report-bar .save-menu button {
+    display: block;
+    width: 100%;
+    height: auto;
+    padding: 8px 12px;
+    text-align: left;
+  }
+
+  .save-menu small {
+    display: block;
+    color: var(--faint);
+    font-size: 12px;
+  }
+
+  /* What came out of it */
+
+  .hero {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    align-items: center;
+    gap: 56px 72px;
+    padding: 64px 44px 68px;
+    background: var(--panel);
+    color: var(--ink);
+  }
+
+  h1 {
+    overflow-wrap: anywhere;
+    font-size: 16px;
+    font-weight: 400;
+  }
+
+  .net {
+    height: 112px;
+    margin: 26px 0 24px;
+  }
+
+  .net svg {
+    width: auto;
+    max-width: 100%;
+    height: 100%;
+  }
+
+  .return {
+    font-size: 30px;
+    line-height: 1.2;
+  }
+
+  .story {
+    max-width: 60ch;
+    margin-top: 6px;
+    color: var(--faint);
+    font-size: 16px;
+  }
+
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 52px 56px;
+  }
+
+  .fact dt {
+    color: var(--faint);
+    font-size: 15px;
+  }
+
+  .fact .big {
+    margin: 4px 0 18px;
+    font-size: 36px;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+
+  .fact small {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 1.4em;
+    margin-top: 10px;
+    color: var(--faint);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .meter {
+    display: flex;
+    gap: 3px;
+    height: 10px;
+  }
+
+  .meter i {
+    flex: none;
+    height: 10px;
+    border: 1px solid var(--win);
+    border-radius: 2px;
+    background: var(--win-fill);
+    transition: width 0.7s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  .meter i.lost {
+    border-color: var(--lose);
+    background: var(--lose);
+  }
+
+  .meter.rest {
+    border-radius: 2px;
+    background: var(--line);
+  }
+
+  .meter.run > i {
+    flex: 0 1 10px;
+    animation: report-pop 0.35s cubic-bezier(0.2, 0.8, 0.3, 1) backwards;
+    animation-delay: calc(var(--i) * 60ms);
+  }
+
+  .meter.run > .meter {
+    flex: 1;
+  }
+
+  /* The parts below it */
+
+  .report-grid {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 4px;
+    margin-top: 4px;
+  }
+
+  .report-panel {
+    padding: 26px 44px 28px;
+    background: var(--panel);
+  }
+
+  .w4 {
+    grid-column: span 4;
+  }
+  .w5 {
+    grid-column: span 5;
+  }
+  .w7 {
+    grid-column: span 7;
+  }
+  .w12 {
+    grid-column: span 12;
+  }
+
+  h2 {
+    font-size: 20px;
+    font-weight: 500;
+    line-height: 1.25;
+  }
+
+  .whole {
+    white-space: nowrap;
+  }
+
+  .sub {
+    margin: 4px 0 22px;
+    color: var(--faint);
+  }
+
+  .faded {
+    opacity: 0.16;
+  }
+
+  .mark:hover {
+    filter: brightness(0.72);
+  }
+
+  .bricks .won {
+    fill: var(--win-fill);
+    stroke: var(--win);
+  }
+
+  /* Too small for an outline, so it needs the color itself. */
+  .bricks .won[stroke-width="0"] {
+    fill: var(--win);
+  }
+
+  .bricks .lost {
+    fill: var(--lose);
+    stroke: var(--lose);
+  }
+
+  .bricks .even {
+    fill: var(--line);
+    stroke: var(--faint);
+  }
+
+  .rule {
+    stroke: var(--line);
+  }
+
+  .dot {
+    fill: var(--line);
+  }
+
+  .sea {
+    fill: var(--lose);
+    fill-opacity: 0.16;
+  }
+
+  .shore {
+    fill: none;
+    stroke: var(--lose);
+    stroke-width: 2;
+    stroke-linejoin: round;
+  }
+
+  .pointer {
+    stroke: var(--faint);
+    stroke-dasharray: 3 3;
+  }
+
+  .ring {
+    fill: var(--lose);
+    stroke: var(--panel);
+    stroke-width: 2;
+  }
+
+  .scale {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 16px;
+    color: var(--faint);
+    font-size: 12px;
+  }
+
+  .scale i {
+    width: 18px;
+    height: 12px;
+    border-radius: 2px;
+  }
+
+  .step-1 {
+    background: var(--lose);
+  }
+  .step-2 {
+    background: color-mix(in srgb, var(--lose) 40%, var(--panel));
+  }
+  .step-3 {
+    background: var(--gap);
+  }
+  .step-4 {
+    background: color-mix(in srgb, var(--heat) 40%, var(--panel));
+  }
+  .step-5 {
+    background: var(--heat);
+  }
+
+  .months {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 22px 28px;
+  }
+
+  .month button {
+    display: flex;
+    justify-content: space-between;
+    width: 100%;
+    margin-bottom: 5px;
+    padding: 3px 0;
+    border-radius: 4px;
+  }
+
+  .month button:hover b {
+    text-decoration: underline;
+  }
+
+  .report-panel b {
+    font-weight: 500;
+  }
+
+  .days {
+    display: grid;
+    gap: 3px;
+  }
+
+  .days span {
+    display: grid;
+    place-items: center;
+    height: 26px;
+    border-radius: 3px;
+    color: var(--faint);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .years {
+    display: grid;
+    grid-template-columns: 46px repeat(12, minmax(0, 1fr));
+    align-items: center;
+    gap: 3px;
+    color: var(--faint);
+    font-size: 12px;
+    text-align: center;
+  }
+
+  .years b {
+    font-weight: 400;
+    text-align: left;
+  }
+
+  .years :is(button, .none) {
+    height: 40px;
+    border-radius: 3px;
+  }
+
+  .years .none::after {
+    display: block;
+    width: 3px;
+    height: 3px;
+    margin: 18.5px auto;
+    border-radius: 2px;
+    background: var(--line);
+    content: "";
+  }
+
+  .groups {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .groups th {
+    padding: 0 0 8px 12px;
+    color: var(--faint);
+    font-size: 12px;
+    font-weight: 400;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .groups td {
+    height: 38px;
+    padding: 0 0 0 12px;
+    border-top: 1px solid var(--line);
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .groups :is(th, td):first-child {
+    max-width: 130px;
+    padding-left: 0;
+    overflow: hidden;
+    text-align: left;
+    text-overflow: ellipsis;
+  }
+
+  .groups tbody tr:hover td {
+    background: color-mix(in srgb, var(--ink) 5%, transparent);
+  }
+
+  .groups .diverging {
+    width: 34%;
+    min-width: 90px;
+  }
+
+  .diverging div {
+    position: relative;
+    height: 14px;
+  }
+
+  .diverging i {
+    position: absolute;
+    top: 0;
+    height: 14px;
+    border: 1px solid var(--win);
+    border-radius: 2px;
+    background: var(--win-fill);
+  }
+
+  .diverging i.lost {
+    border-color: var(--lose);
+    background: var(--lose);
+  }
+
+  .diverging u {
+    position: absolute;
+    top: -4px;
+    bottom: -4px;
+    width: 1px;
+    background: var(--faint);
+  }
+
+  .lost-text {
+    color: var(--lose-text);
+  }
+
+  /* Every trade */
+
+  .viewer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 420px;
+    gap: 0 44px;
+  }
+
+  .viewer-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  .viewer-head div {
+    flex: 1;
+  }
+
+  .viewer-head button {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 6px;
+  }
+
+  .viewer-head button:hover {
+    background: var(--gap);
+  }
+
+  .lens .gain {
+    fill: var(--ink);
+    fill-opacity: 0.06;
+  }
+
+  .lens .risk {
+    fill: var(--lose);
+    fill-opacity: 0.13;
+  }
+
+  .level {
+    stroke: var(--ink);
+  }
+
+  .level.stop {
+    stroke: var(--lose);
+  }
+
+  .lens :is(.bought, .sold) {
+    stroke: var(--panel);
+    stroke-width: 1.5;
+  }
+
+  .bought {
+    fill: #2962ff;
+  }
+
+  .sold {
+    fill: #f23645;
+  }
+
+  .trade-note {
+    min-height: 24px;
+    max-width: 70ch;
+    margin-top: 14px;
+    overflow-wrap: anywhere;
+    font-size: 16px;
+  }
+
+  .trade-list {
+    height: 560px;
+    overflow-y: auto;
+    border-top: 1px solid var(--line);
+  }
+
+  .trade-list button {
+    display: grid;
+    grid-template-columns: 36px 44px 1fr 70px 96px;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    height: 32px;
+    padding: 0 10px 0 6px;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .trade-list span:nth-child(-n + 3) {
+    text-align: left;
+  }
+
+  .trade-list span:first-child {
+    color: var(--faint);
+  }
+
+  .trade-list button:hover {
+    background: color-mix(in srgb, var(--ink) 5%, transparent);
+  }
+
+  .trade-list [aria-current="true"],
+  .trade-list [aria-current="true"]:hover {
+    background: #222222;
+  }
+
+  .trade-list [aria-current="true"] span {
+    color: #ffffff;
+  }
+
+  .report-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 40px;
+    margin-top: 4px;
+    padding: 26px 44px;
+    background: var(--panel);
+    color: var(--faint);
+    font-size: 13px;
+  }
+
+  .report-foot p {
+    max-width: 100ch;
+  }
+
+  .foot-logo {
+    flex: none;
+    width: 124px;
+    color: var(--ink);
+  }
+
+  .report-tip {
+    position: fixed;
+    z-index: 9;
+    padding: 8px 12px;
+    border-radius: 6px;
+    background: #000000;
+    box-shadow: 0 0 0 1px #ffffff26;
+    color: #ffffff;
+    font-size: 13px;
+    pointer-events: none;
+    white-space: pre-line;
+  }
+
+  .report-tip b {
+    display: block;
+    font-size: 15px;
+    font-weight: 500;
+  }
+
+  /* Sharing */
+
+  .share-card {
+    width: min(1040px, 94vw);
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: var(--bar);
+    box-shadow: 0 12px 60px #0006;
+    color: var(--ink);
+  }
+
+  .share-card::backdrop {
+    background: #0008;
+  }
+
+  .sheet {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 270px;
+  }
+
+  .stage {
+    display: grid;
+    align-items: center;
+    padding: 28px;
+    background: var(--gap);
+  }
+
+  .stage canvas {
+    display: block;
+    width: 100%;
+    border-radius: 6px;
+    box-shadow: var(--float);
+  }
+
+  .share-options {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 24px;
+  }
+
+  .share-options label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 24px;
+  }
+
+  .share-options input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--go);
+  }
+
+  .share-options .go {
+    height: 38px;
+    border-radius: 6px;
+    background: var(--go);
+    color: var(--go-text);
+  }
+
+  .share-options .go.second {
+    background: var(--gap);
+    color: var(--ink);
+  }
+
+  .share-options p {
+    color: var(--faint);
+    font-size: 13px;
+  }
+
+  .share-options .report-problem {
+    color: var(--lose-text);
+  }
+
+  .share-options hr {
+    width: 100%;
+    margin: 4px 0;
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  /* Hidden until you reach them, then each draws itself once. */
+
+  .waiting .drawn {
+    opacity: 0;
+  }
+
+  .entering :is(.under, .lens) {
+    animation: report-wipe 1.3s cubic-bezier(0.45, 0.05, 0.25, 1);
+  }
+
+  .entering .bricks .mark {
+    animation: report-drop 0.45s cubic-bezier(0.2, 0.8, 0.3, 1) backwards;
+    animation-delay: calc(var(--i) * 14ms);
+  }
+
+  .entering .cell {
+    animation: report-pop 0.4s cubic-bezier(0.2, 0.8, 0.3, 1) backwards;
+    animation-delay: calc(var(--i) * 11ms);
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  .entering .diverging i {
+    animation: report-grow 0.8s cubic-bezier(0.2, 0.7, 0.2, 1);
+    transform-origin: left;
+  }
+
+  .entering .diverging i.lost {
+    transform-origin: right;
+  }
+
+  .entering :is(.trade-note, .trade-list) {
+    animation: report-fade 0.7s;
+  }
+}
+
+@keyframes report-pop {
+  from {
+    transform: scale(0);
+  }
+}
+@keyframes report-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-30px);
+  }
+}
+@keyframes report-wipe {
+  from {
+    clip-path: inset(-20px 100% -20px 0);
+  }
+  to {
+    clip-path: inset(-20px -20px -20px 0);
+  }
+}
+@keyframes report-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes report-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .report * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+@media screen and (max-width: 1500px) {
+  .report .hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .report .viewer {
+    grid-template-columns: minmax(0, 1fr) 370px;
+    gap: 28px;
+  }
+}
+
+@media screen and (max-width: 1300px) {
+  .report .groups .extra {
+    display: none;
+  }
+}
+
+@media screen and (max-width: 1000px) {
+  .report {
+    :is(.w4, .w5, .w7) {
+      grid-column: span 12;
+    }
+    :is(.hero, .report-panel, .report-foot) {
+      padding-right: 16px;
+      padding-left: 16px;
+    }
+    :is(.viewer, .sheet) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .hero {
+      gap: 44px;
+      padding-top: 36px;
+      padding-bottom: 44px;
+    }
+    .net {
+      height: 72px;
+    }
+    .facts {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 36px 32px;
+    }
+    .trade-list {
+      height: 360px;
+    }
+    .months {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .report-foot {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+  }
+}
+
+@media screen and (max-width: 560px) {
+  .report {
+    .net {
+      height: 48px;
+    }
+    .facts {
+      gap: 32px 22px;
+    }
+    .fact .big {
+      font-size: 24px;
+    }
+    .fact small {
+      font-size: 12px;
+    }
+    .word {
+      display: none;
+    }
+  }
+}
+
+@page {
+  size: A4 landscape;
+  margin: 8mm;
+}
+
+/* As wide as the paper is drawn, so that the charts can measure it before it is printed. */
+.report.on-paper {
+  width: 1240px;
+}
+
+@media print {
+  body:has(> .report, > #root > .report) {
+    overflow: visible;
+  }
+
+  body:has(> .report) > #root {
+    display: none;
+  }
+
+  .report {
+    position: static;
+    overflow: visible;
+    background: none;
+
+    * {
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .meter i {
+      transition: none !important;
+      animation: none !important;
+    }
+    :is(.hint, .report-bar, .report-tip, .one-trade, .share-card) {
+      display: none !important;
+    }
+    .hero {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 36px;
+      padding: 36px 28px;
+      break-after: page;
+    }
+    .report-grid {
+      margin: 0;
+    }
+    .report-panel {
+      padding: 20px 28px;
+      break-inside: avoid;
+    }
+    .w4 .extra {
+      display: none;
+    }
+    .report-foot {
+      break-inside: avoid;
+    }
+    .every-trade {
+      break-before: page;
+      break-inside: auto;
+    }
+    .viewer {
+      display: block;
+    }
+    .trade-list {
+      height: auto;
+      overflow: visible;
+      border: 0;
+      columns: 3;
+      column-gap: 28px;
+    }
+    .trade-list button {
+      grid-template-columns: 26px 34px 1fr 50px 74px;
+      height: 22px;
+      background: none !important;
+      font-size: 11px;
+      break-inside: avoid;
+    }
+    .trade-list [aria-current="true"] span {
+      color: inherit;
+    }
+    .trade-list [aria-current="true"] span:first-child {
+      color: var(--faint);
+    }
+    .trade-list [aria-current="true"] .lost-text {
+      color: var(--lose-text);
+    }
+  }
+}

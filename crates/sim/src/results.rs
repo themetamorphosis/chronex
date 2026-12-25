@@ -30,9 +30,15 @@ pub struct Closed {
     /// In points. Between points if parts closed at different prices.
     pub exit: f64,
     pub first_stop: Option<i64>,
+    /// The one it had when the last part closed.
+    pub target: Option<i64>,
+    /// What all of it would have brought at the best and at the worst moment, see `Trade::reached`.
+    pub reached: [f64; 2],
     pub commission: f64,
     pub profit: f64,
-    /// The profit counted in what was at risk at first.
+    /// What was at risk at first, in dollars.
+    pub risk: Option<f64>,
+    /// The profit counted in that.
     pub r: Option<f64>,
     pub unclear: bool,
 }
@@ -46,7 +52,9 @@ pub fn closed(account: &Account) -> Vec<Closed> {
             .get(&t.id)
             .map_or((0, 0.0, 0.0, 0.0, false), |(_, c)| (c.units, c.exit, c.commission, c.profit, c.unclear));
         let (all, profit) = (units + t.units, profit + t.profit);
-        let risk = t.first_stop.map(|stop| account.terms.money((t.entry - stop).abs(), all));
+        let risk = t.first_stop.map(|stop| account.terms.money((t.entry - stop).abs(), all)).filter(|risk| *risk > 0.0);
+        let commission = commission + t.commission;
+        let bring = |price: i64| account.terms.money((price - t.entry) * t.side.sign(), all) - commission;
         let sum = Closed {
             id: t.id,
             side: t.side,
@@ -58,9 +66,12 @@ pub fn closed(account: &Account) -> Vec<Closed> {
             why: t.why,
             exit: (exit * units as f64 + t.exit as f64 * t.units as f64) / all as f64,
             first_stop: t.first_stop,
-            commission: commission + t.commission,
+            target: t.target,
+            reached: t.reached.map(bring),
+            commission,
             profit,
-            r: risk.filter(|risk| *risk > 0.0).map(|risk| profit / risk),
+            r: risk.map(|risk| profit / risk),
+            risk,
             unclear: unclear || t.unclear,
         };
         by_id.insert(t.id, (place, sum));

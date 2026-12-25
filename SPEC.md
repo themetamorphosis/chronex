@@ -265,6 +265,25 @@ average time in trade. Split by long/short, weekday, hour, session and tag. Equi
 The equity curve and the drawdown count open trades too, at the closing bid or ask of every minute. The other numbers count closed trades only.
 Show a dash when a number can't be worked out, never `NaN` or `Infinity`.
 
+### 5.5 The report (our choice, approved by the user as a mockup on 25 December 2026)
+
+A page over the whole window, opened by **Report** in the Results tab once a trade is closed. It pauses the replay; `Chart` and the browser's Back lead back.
+It is made to be looked at and sent, so it is larger and freer than the bars of section 1, but in the same three themes and with the round pen of the name.
+
+- **Top**, dark in every theme: name and symbol, the net profit in large round numerals whose cents fade like the end of the name, return %, one sentence, and
+  six facts with a small bar each: win rate, profit factor, maximum drawdown, average trade in R, best trade, longest runs. Never more, and no price chart there.
+- **Below**: a brick for each trade stacked by R, how far the account was below its best, weekday by hour, a calendar (whole months from ten months on), long and
+  short, session, tag, and one trade at a time on its candles with entry, stop loss, target and note, beside the list of all trades.
+- My setup: won is hollow, lost is solid `#e6474e`, and squares that won go up to `#222222`. Light and Dark: `#089981` and `#f23645`.
+- A click on a side, session, tag, weekday, hour, square or month counts only those trades everywhere. A panel keeps its own kind whole. Again, or `Esc`, lets go.
+  Drawdown needs all trades, so it is a dash then. The browser counts the chosen trades by the server's rules; a test compares the two.
+- The numbers run up once and each part draws itself once when it is reached. Not when the computer is set to less movement, and not on paper.
+- Best and worst of a trade: the best and worst price it could have closed at from the minute after its entry, less the commission. Of the minute of a stop loss or
+  target only the exit counts, because nobody knows what else came first.
+- **Save**: PDF (the browser's print window), one HTML file that works without chronex and asks nothing of the internet, or the CSV. **Share**: a picture of
+  1200 x 675, twice as sharp, to copy or download. It shows no money unless asked. Nothing is ever uploaded, and there is no link, because the app only answers on this computer.
+- Candles come from the session, so 4.1 holds for the page and for the saved file.
+
 ---
 
 ## 6. Drawings

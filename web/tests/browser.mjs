@@ -176,6 +176,11 @@ async function connect(address) {
     stopRecording: () => void (log = undefined),
     picture: async () => Buffer.from((await send("Page.captureScreenshot")).data, "base64"),
     run,
+    /** Another size of the window, or how the computer is set, like `prefers-reduced-motion`. */
+    size: (width, height) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }),
+    prefer: (name, value) => send("Emulation.setEmulatedMedia", { features: [{ name, value }] }),
+    allow: (...permissions) => send("Browser.grantPermissions", { permissions }),
+    pdf: async () => Buffer.from((await send("Page.printToPDF", { preferCSSPageSize: true, printBackground: true })).data, "base64"),
     quit: () => void send("Browser.close").catch(() => {}),
     open: (url) => send("Page.navigate", { url }),
     /** Opens the page as a new browser would, or with this in its memory. */

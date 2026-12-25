@@ -146,3 +146,10 @@ verify replay-speed: ready
 ready: build
 	cargo build --quiet --release --features bundled --target-dir target/ready
 	node web/tests/ready.test.mjs
+
+# Step 19: the report.
+.PHONY: report
+verify replay-speed: report
+report: build
+	node web/tests/report.units.test.mjs
+	node web/tests/report.test.mjs

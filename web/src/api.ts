@@ -128,6 +128,7 @@ export interface Session {
   balance: number;
 }
 
+export const getSession = (id: number) => get<Session>(`/api/sessions/${id}`);
 /** Newest first. */
 export const getSessions = (signal?: AbortSignal) => get<Session[]>("/api/sessions", signal);
 /** Without `terms`: $10,000 and no costs. Commission is per lot, slippage in pips. */
@@ -248,6 +249,10 @@ export interface Statistics {
   /** In seconds. */
   average_time: number | null;
 }
+export interface Reached {
+  profit: number;
+  r: number | null;
+}
 /** Everything that came from one order, as far as it is closed. */
 export interface ClosedTrade {
   id: number;
@@ -263,6 +268,14 @@ export interface ClosedTrade {
   /** The average, if parts closed at different prices. */
   exit: number;
   why: Fill["what"];
+  first_stop: number | null;
+  /** The one it had at the end. */
+  target: number | null;
+  /** What it could have brought at its best and at its worst moment. */
+  best: Reached;
+  worst: Reached;
+  /** In which it was opened, by its name. */
+  session: string | null;
   profit: number;
   pips: number;
   r: number | null;

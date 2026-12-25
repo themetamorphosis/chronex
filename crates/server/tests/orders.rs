@@ -457,6 +457,15 @@ fn results_notes_and_the_file_survive_a_restart() {
         (&second["note"], &second["tags"], &second["r"]),
         (&json!("Late, \"again\""), &json!(["news", "A+"]), &Value::Null)
     );
+    // What the report shows of a trade.
+    assert_eq!(
+        (&first["first_stop"], &first["target"], &first["session"]),
+        (&json!(1.0991), &Value::Null, &json!("New York"))
+    );
+    assert_eq!(first["worst"], json!({ "profit": -107.0, "r": -1.07 }));
+    assert!(first["best"]["profit"].as_f64().unwrap() >= -7.0 - 10.0, "{first}");
+    assert_eq!((&second["first_stop"], &second["best"]["r"]), (&Value::Null, &Value::Null));
+    near(&second["best"]["profit"], 183.0);
     assert_eq!(results["splits"][3]["groups"][0]["name"], "19:00");
 
     // 13:40 UTC is 19:40 in UTC+6.

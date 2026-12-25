@@ -394,6 +394,22 @@ Read SPEC.md sections 2, 2.1 and 3.4.
 
 ---
 
+## Step 19: The report
+
+Read SPEC.md sections 1.1, 1.2, 4.1, 5.4 and 5.5.
+
+**Build:** the report page of SPEC.md 5.5, opened by **Report** in Results, with Save (PDF, web page, CSV) and Share (picture).
+
+**Must pass**
+- Its numbers are those of the server, also for every side, session, weekday, hour and tag
+- A saved page works without the server and holds nothing from after the replay time
+- The PDF is complete when it is printed right after opening
+
+**You check**
+- [ ] Open the report of a real backtest, click around in it, save it as a web page and open that file
+
+---
+
 # Not planned
 
 Live prices, alerts, seconds candles, and anything automatic. Live prices would need an OANDA v20 account or a bridge to your MT5 demo; ask when you want it.

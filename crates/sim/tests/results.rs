@@ -24,8 +24,11 @@ fn trade(id: u32, profit: f64, r: Option<f64>) -> Closed {
         why: What::Closed,
         exit: 110_000.0,
         first_stop: None,
+        target: None,
+        reached: [0.0; 2],
         commission: 0.0,
         profit,
+        risk: None,
         r,
         unclear: false,
     }

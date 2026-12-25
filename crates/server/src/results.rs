@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, NaiveTime};
 use chrono_tz::Tz;
 use serde_json::{Value, json};
-use tv_sim::{Account, Closed, Session, Side, Statistics, What};
+use tv_sim::{Account, Closed, Session, Side, Statistics, What, session_at};
 
 use crate::{api::known_only, sessions::pip_points};
 
@@ -76,6 +76,13 @@ fn pips(account: &Account, t: &Closed) -> f64 {
     (t.exit - t.entry as f64) * t.side.sign() as f64 / pip_points(&account.terms.symbol)
 }
 
+/// What the trade could have brought at its best (0) or worst (1) moment, in dollars and in R.
+fn reached(t: &Closed, which: usize) -> Value {
+    let profit = t.reached[which];
+    // The same risk that `r` was counted in.
+    json!({ "profit": profit, "r": t.risk.map(|risk| profit / risk) })
+}
+
 /// Rates and percentages are parts of 1. What can't be worked out is null.
 /// `openings` are of all trades, see there.
 pub fn json(account: &Account, start: u32, notes: &Notes, openings: &[i64], asked: &Asked) -> Value {
@@ -95,6 +102,9 @@ pub fn json(account: &Account, start: u32, notes: &Notes, openings: &[i64], aske
             "id": t.id, "opening": openings.get(t.id as usize - 1), "side": t.side, "lots": lots(account, t.units), "open_lots": lots(account, t.open),
             "opened": t.opened, "entry": price(account, t.entry as f64),
             "closed": t.closed, "exit": price(account, t.exit), "why": t.why,
+            "first_stop": t.first_stop.map(|stop| price(account, stop as f64)), "target": t.target.map(|target| price(account, target as f64)),
+            "best": reached(t, 0), "worst": reached(t, 1),
+            "session": session_at(t.opened, &asked.starts).map(|s| s.name()),
             "profit": t.profit, "pips": pips(account, t), "r": t.r, "unclear": t.unclear,
             "note": note.text, "tags": note.tags,
         })
