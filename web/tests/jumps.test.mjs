@@ -10,8 +10,8 @@ const jump = (name) => pickInBar("Jump ahead", name);
 const nowIs = (time, what) => until(what, async () => (await session()).now === time);
 /** 2024-01-17 14:00 in the default timezone, UTC+6. */
 const shows = (text) => until(`the clock at ${text}`, async () => (await clock()).includes(text));
-/** Pixels in the colors of the session labels, along the top of the time axis. */
-const labelPixels = async () => {
+/** Colored pixels along the top of the time axis, where the names of the sessions once were. */
+const coloredPixels = async () => {
   const { at: pixel } = await page.pixels();
   let count = 0;
   for (let x = 60; x < 1800; x++)
@@ -100,30 +100,17 @@ test("to a price: reached, or said so without moving", async () => {
   assert.deepEqual(page.errors, []);
 });
 
-test("own start times, and labels on the time axis that can be switched off", async () => {
+test("own start times, and no names of sessions on the time axis", async () => {
   await openSession("EUR_USD", at("2024-06-12T13:47Z"), { tf: "15m" }, open);
   await page.move(900, 19);
-  const labelled = await labelPixels();
-  assert.ok(labelled > 40, `labels are there: ${labelled} pixels`);
-  await press('[title="Settings"]');
-  await press(".settings label", "Session labels");
-  await page.key("Escape");
-  await page.move(900, 19);
-  await until("no labels", async () => (await labelPixels()) === 0);
+  assert.equal(await coloredPixels(), 0);
   await press('[title="Settings"]');
   await setInput("London starts", "09:30");
   await page.key("Escape");
   await page.reload();
   await until("the controls", () => has('[title="Jump ahead"]'));
-  assert.deepEqual([(await memory()).labels, (await memory()).starts.london], [false, "09:30"]);
+  assert.equal((await memory()).starts.london, "09:30");
   await jump("Next London session");
   await nowIs(at("2024-06-13T08:30Z"), "09:30 in London");
-  assert.deepEqual(page.errors, []);
-});
-
-test("longer intervals have no labels", async () => {
-  await open({ tf: "4h" }, "4h");
-  await page.move(900, 19);
-  assert.equal(await labelPixels(), 0);
   assert.deepEqual(page.errors, []);
 });

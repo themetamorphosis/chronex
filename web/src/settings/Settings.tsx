@@ -41,9 +41,7 @@ interface Props {
   look: Look;
   changed: boolean;
   starts: Starts;
-  labels: boolean;
   onStarts: (starts: Starts) => void;
-  onLabels: (labels: boolean) => void;
   onTheme: (theme: ThemeName) => void;
   onChange: (part: Partial<Look>) => void;
   onReset: () => void;
@@ -53,7 +51,7 @@ interface Props {
 }
 
 /** Everything changes at once, so the chart shows what a color does. Each theme keeps its own changes. */
-export function Settings({ theme, look, changed, starts, labels, onStarts, onLabels, onTheme, onChange, onReset, onClose, onGone }: Props) {
+export function Settings({ theme, look, changed, starts, onStarts, onTheme, onChange, onReset, onClose, onGone }: Props) {
   return (
     <div className="settings" role="dialog" aria-label="Settings">
       <header>
@@ -118,12 +116,6 @@ export function Settings({ theme, look, changed, starts, labels, onStarts, onLab
             />
           </div>
         ))}
-        <div className="row">
-          <label>
-            <input type="checkbox" checked={labels} onChange={(e) => onLabels(e.target.checked)} />
-            Session labels on the time axis
-          </label>
-        </div>
       </section>
       <Uninstall onGone={onGone} />
       <p className="credit">Charts: Lightweight Charts™, Apache License 2.0</p>

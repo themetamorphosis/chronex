@@ -2,7 +2,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { inflateSync } from "node:zlib";
@@ -32,14 +31,6 @@ function findBrowser() {
   return found;
 }
 
-const freePort = () =>
-  new Promise((done) => {
-    const probe = createServer().listen(0, "127.0.0.1", () => {
-      const { port } = probe.address();
-      probe.close(() => done(port));
-    });
-  });
-
 async function stop(program) {
   if (program.exitCode !== null || program.signalCode !== null) return;
   const ended = new Promise((done) => program.once("exit", done));
@@ -49,26 +40,30 @@ async function stop(program) {
 
 /** With `history`, a folder with other prices than the real ones. `more` is for the server. */
 export async function start(history = join(ROOT, "data/history"), more = []) {
-  const port = await freePort();
-  const url = `http://127.0.0.1:${port}`;
   // The real prices, but sessions of its own: a test must never touch the saved ones.
   const data = mkdtempSync(join(tmpdir(), "chronex-data-"));
   symlinkSync(history, join(data, "history"), "junction");
-  const server = spawn(APP, ["serve", "--port", port, "--data", data, ...more], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
+  // It takes a free port itself and says which. A port looked up here could be another test's by the time it is used.
+  const server = spawn(APP, ["serve", "--port", "0", "--data", data, ...more], { cwd: ROOT, stdio: ["ignore", "pipe", "inherit"] });
   process.once("exit", () => server.kill());
+  let said = "";
+  server.stdout.setEncoding("utf8").on("data", (text) => (said += text));
+  let stopping = false;
+  server.once("exit", (code, signal) => stopping || console.error(`THE SERVER STOPPED BY ITSELF: ${signal ?? code}`));
+  const stopServer = () => ((stopping = true), stop(server));
   let window;
   const close = async () => {
     await window?.close();
-    await stop(server);
+    await stopServer();
     rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   };
   try {
-    await until("the server", () => {
+    const url = await until("the server", () => {
       if (server.exitCode !== null) throw new Error("The server stopped while starting");
-      return fetch(`${url}/api/symbols`).then((r) => r.ok, () => false);
+      return /Running at (\S+)\n/.exec(said)?.[1];
     }, 20000);
     window = await browse();
-    return { url, page: window.page, stopServer: () => stop(server), close };
+    return { url, page: window.page, stopServer, close };
   } catch (problem) {
     await close();
     throw problem;

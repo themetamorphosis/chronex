@@ -10,7 +10,7 @@ use std::{
 use axum::{
     Json, Router,
     extract::{State, rejection::JsonRejection},
-    http::{HeaderMap, StatusCode, header},
+    http::StatusCode,
     routing::get,
 };
 use serde_json::{Value, json};
@@ -32,16 +32,9 @@ async fn tell(State(this): State<Arc<Uninstall>>) -> Json<Value> {
 }
 
 /// `left` is what couldn't be deleted, and why. The program ends in any case.
-async fn uninstall(
-    State(this): State<Arc<Uninstall>>,
-    headers: HeaderMap,
-    body: Result<Json<Value>, JsonRejection>,
-) -> Reply {
+async fn uninstall(State(this): State<Arc<Uninstall>>, body: Result<Json<Value>, JsonRejection>) -> Reply {
     let wrong = |status, text: String| (status, Json(json!({ "error": text })));
-    // Another website can't send JSON here, and can't pretend to be this one under a name of its own.
-    if !is_here(&headers) {
-        return Err(wrong(StatusCode::FORBIDDEN, "Only the app itself can do this.".into()));
-    }
+    // Another website can't send JSON here, and `only_here` in api.rs refuses one that pretends to be this one.
     let Json(body) = body.map_err(|e| wrong(StatusCode::BAD_REQUEST, e.body_text()))?;
     if body != json!({ "everything": true }) {
         return Err(wrong(StatusCode::BAD_REQUEST, "\"everything\" must be true.".into()));
@@ -67,11 +60,6 @@ async fn uninstall(
         std::process::exit(0);
     });
     Ok(Json(json!({ "left": left })))
-}
-
-fn is_here(headers: &HeaderMap) -> bool {
-    let host = headers.get(header::HOST).and_then(|host| host.to_str().ok()).unwrap_or_default();
-    matches!(host.split(':').next(), Some("127.0.0.1" | "localhost"))
 }
 
 fn remove_all(folder: &Path) -> Vec<String> {
@@ -115,14 +103,6 @@ fn patiently(mut remove: impl FnMut() -> std::io::Result<()>) -> std::io::Result
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_this_computer_counts() {
-        let from = |host: &str| is_here(&HeaderMap::from_iter([(header::HOST, host.parse().unwrap())]));
-        assert!(from("127.0.0.1:8080") && from("localhost:8081"));
-        assert!(!from("example.com:8080") && !from("127.0.0.1.example.com") && !from(""));
-        assert!(!is_here(&HeaderMap::new()));
-    }
 
     #[test]
     fn what_is_gone_already_is_no_problem() {

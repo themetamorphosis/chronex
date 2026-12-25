@@ -1,6 +1,9 @@
 //! The one-minute history files: gzip-compressed CSV.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    sync::mpsc::{Receiver, sync_channel},
+};
 
 use flate2::{Compression, read::MultiGzDecoder, write::GzEncoder};
 
@@ -17,16 +20,69 @@ pub struct Minute {
     pub volume: u32,
 }
 
-/// Reads a compressed history file. Any damaged line is an error, never skipped.
-pub fn read(file: impl Read, decimals: u32) -> Result<Vec<Minute>, String> {
-    let mut minutes = stream(file, decimals)?.collect::<Result<Vec<_>, _>>()?;
-    minutes.shrink_to_fit();
-    Ok(minutes)
+/// So many bytes are unpacked at a time, and so many times that can be waiting to be read.
+const PIECE: u64 = 1 << 18;
+const WAITING: usize = 8;
+
+/// Reads a compressed history file. Any damaged line is an error, never skipped. Unpacking takes as long as reading what
+/// comes out, so both are done at once.
+pub fn read(file: impl Read + Send, decimals: u32) -> Result<Vec<Minute>, String> {
+    std::thread::scope(|scope| {
+        let (sender, pieces) = sync_channel(WAITING);
+        scope.spawn(move || {
+            let mut file = MultiGzDecoder::new(file);
+            loop {
+                let mut piece = Vec::with_capacity(PIECE as usize);
+                let ended = file.by_ref().take(PIECE).read_to_end(&mut piece);
+                let last = !matches!(ended, Ok(1..));
+                // Nobody listens any more after a damaged line.
+                if sender.send(ended.map(|_| piece)).is_err() || last {
+                    break;
+                }
+            }
+        });
+        let mut minutes = lines(Pieces { pieces, now: Vec::new(), at: 0 }, decimals)?.collect::<Result<Vec<_>, _>>()?;
+        minutes.shrink_to_fit();
+        Ok(minutes)
+    })
+}
+
+/// What another thread unpacks. An empty piece is the end.
+struct Pieces {
+    pieces: Receiver<std::io::Result<Vec<u8>>>,
+    now: Vec<u8>,
+    /// How much of it is read.
+    at: usize,
+}
+
+impl BufRead for Pieces {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        if self.at == self.now.len() {
+            self.now = self.pieces.recv().unwrap_or(Ok(Vec::new()))?;
+            self.at = 0;
+        }
+        Ok(&self.now[self.at..])
+    }
+
+    fn consume(&mut self, count: usize) {
+        self.at += count;
+    }
+}
+
+impl Read for Pieces {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.fill_buf()?.read(into)?;
+        self.consume(count);
+        Ok(count)
+    }
 }
 
 /// The same one minute at a time, for who doesn't need all of them at once. The first error is the end of it.
 pub fn stream(file: impl Read, decimals: u32) -> Result<impl Iterator<Item = Result<Minute, String>>, String> {
-    let mut reader = BufReader::with_capacity(1 << 16, MultiGzDecoder::new(file));
+    lines(BufReader::with_capacity(1 << 16, MultiGzDecoder::new(file)), decimals)
+}
+
+fn lines(mut reader: impl BufRead, decimals: u32) -> Result<impl Iterator<Item = Result<Minute, String>>, String> {
     let mut line = String::new();
     let failed = |e| format!("can't read the file: {e}");
     reader.read_line(&mut line).map_err(failed)?;
@@ -159,5 +215,6 @@ mod tests {
         let file = write(Vec::new(), &minutes, 5).unwrap();
         assert_eq!(read(&file[..], 5).unwrap(), minutes);
         assert!(read(&file[..file.len() / 2], 5).is_err());
+        assert!(read(&file[..file.len() - 4], 5).is_err(), "also when every minute is there");
     }
 }

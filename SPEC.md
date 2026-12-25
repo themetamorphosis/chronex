@@ -315,10 +315,11 @@ Show a dash when a number can't be worked out, never `NaN` or `Infinity`.
 | `GET/PUT/DELETE /api/drawings` | Per symbol. `PUT {symbol, drawings}` adds or replaces by id, `DELETE {symbol, ids}` removes |
 | `GET /api/drawings/places?symbol&tf&times&session&around` | How many candles start at or before each time, cut off at the session's `now`. Keeps a line in place while one end isn't loaded. With `around=true` also when the candles before and after it start, for times in a weekend |
 | `GET /api/indicators?symbol&tf&from&until&ask&session&candles` | Values, boxes and times for the candles in that range, cut off at the session's `now`. `ask` is a list, see `read` in `indicators.rs`. `candles=heikin` when those are on the chart |
-| `GET/PUT /api/settings` | One JSON object |
 
 `revision` stands for the session exactly as it is. The browser sends the one it shows with every move, order and question about results. If the session has changed since, for
 example in another tab, nothing is done and the answer is 412. Then the browser first shows the session as it is now.
+
+Only requests to `127.0.0.1` or `localhost` are answered, any other name gets 403. Else another website could use the app through a name of its own.
 
 Times are unix seconds, UTC. Mistakes return 400 with a sentence a person can understand. While a session is open the browser uses only its session calls.
 

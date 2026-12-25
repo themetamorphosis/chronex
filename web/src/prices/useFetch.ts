@@ -19,11 +19,13 @@ export function useFetch(onNew: () => void): PriceFetch {
   const updates = useRef<number>(undefined);
   /** Answers to older questions than the last one are out of date. */
   const asked = useRef(0);
+  const waiting = useRef(0);
   const newest = useRef(onNew);
   newest.current = onNew;
 
   const ask = useCallback(async (question: () => Promise<Fetching>) => {
     const mine = ++asked.current;
+    waiting.current++;
     try {
       const state = await question();
       if (mine !== asked.current) return;
@@ -33,13 +35,16 @@ export function useFetch(onNew: () => void): PriceFetch {
       updates.current = state.updates;
     } catch (e) {
       if (mine === asked.current) setProblem((e as Error).message);
+    } finally {
+      waiting.current--;
     }
   }, []);
 
   useEffect(() => void ask(getFetch), [ask]);
   useEffect(() => {
     if (!state?.running) return;
-    const timer = setInterval(() => void ask(getFetch), POLL_MS);
+    // Never a second question at once: when answers take longer than this, each would make the one before it out of date.
+    const timer = setInterval(() => void (waiting.current || ask(getFetch)), POLL_MS);
     return () => clearInterval(timer);
   }, [state?.running, ask]);
 

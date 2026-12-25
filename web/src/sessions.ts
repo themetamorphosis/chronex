@@ -1,8 +1,8 @@
 /** The three sessions of SPEC.md 4.5. Each starts at a time on its own city's clock, so summer time is right. */
 export const SESSIONS = [
-  { id: "asia", name: "Asia", city: "Tokyo", zone: "Asia/Tokyo", start: "09:00", color: "#8e24aa" },
-  { id: "london", name: "London", city: "London", zone: "Europe/London", start: "08:00", color: "#2962ff" },
-  { id: "new_york", name: "New York", city: "New York", zone: "America/New_York", start: "08:00", color: "#e65100" },
+  { id: "asia", name: "Asia", city: "Tokyo", zone: "Asia/Tokyo", start: "09:00" },
+  { id: "london", name: "London", city: "London", zone: "Europe/London", start: "08:00" },
+  { id: "new_york", name: "New York", city: "New York", zone: "America/New_York", start: "08:00" },
 ] as const;
 
 export type SessionId = (typeof SESSIONS)[number]["id"];

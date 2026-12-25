@@ -207,7 +207,7 @@ If you need drawings before trades, do 12 and 13 right after 8.
 
 **Read:** SPEC 4.5
 
-**Build:** the jump menu, session start times in Settings, jump to a price with a limit, and thin labels on the time axis where a session starts (can be switched off).
+**Build:** the jump menu, session start times in Settings, and jump to a price with a limit. (Thin labels on the time axis where a session starts were built too, and removed later because the user didn't want them.)
 
 **Must pass:** London and New York opens are right in January, in July, and in the two weeks of March when only New York has changed its clocks.
 

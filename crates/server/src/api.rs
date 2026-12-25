@@ -10,8 +10,10 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{Query, State},
-    http::StatusCode,
+    extract::{Query, Request, State},
+    http::{StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::get,
 };
 use serde_json::{Value, json};
@@ -42,7 +44,22 @@ pub fn app(data: &Path, page: Page, sources: Sources, own: Option<PathBuf>) -> R
         move || everything(&data, &page)
     })?;
     keep_backups(data);
-    Ok((app.merge(uninstall::router(fetch.clone(), own)), fetch))
+    let app = app.merge(uninstall::router(fetch.clone(), own));
+    Ok((app.layer(middleware::from_fn(only_here)), fetch))
+}
+
+/// Another website can give its own name the address of this computer, and then the browser lets it read and change
+/// everything here. Its requests still carry that name.
+async fn only_here(request: Request, next: Next) -> Response {
+    let host = request.headers().get(header::HOST).and_then(|host| host.to_str().ok()).unwrap_or_default();
+    if is_here(host) {
+        return next.run(request).await;
+    }
+    (StatusCode::FORBIDDEN, Json(json!({ "error": "Only the app itself can do this." }))).into_response()
+}
+
+fn is_here(host: &str) -> bool {
+    matches!(host.split(':').next(), Some("127.0.0.1" | "localhost"))
 }
 
 pub fn listen(port: u16) -> std::io::Result<TcpListener> {
@@ -199,6 +216,22 @@ mod tests {
             let body = axum::body::to_bytes(reply.into_body(), usize::MAX).await.unwrap();
             (status, serde_json::from_slice(&body).unwrap())
         })
+    }
+
+    #[test]
+    fn only_the_app_itself_gets_an_answer() {
+        let ask = |host: Option<&str>| {
+            let app = Router::new().route("/", get(async || "prices")).layer(middleware::from_fn(only_here));
+            let request = host.into_iter().fold(Request::get("/"), |request, host| request.header("host", host));
+            let reply = app.oneshot(request.body(Body::empty()).unwrap());
+            tokio::runtime::Runtime::new().unwrap().block_on(reply).unwrap().status()
+        };
+        for host in ["127.0.0.1:8080", "localhost:8081", "localhost"] {
+            assert_eq!(ask(Some(host)), StatusCode::OK, "{host}");
+        }
+        for host in [Some("example.com:8080"), Some("127.0.0.1.example.com"), Some(""), None] {
+            assert_eq!(ask(host), StatusCode::FORBIDDEN, "{host:?}");
+        }
     }
 
     #[test]

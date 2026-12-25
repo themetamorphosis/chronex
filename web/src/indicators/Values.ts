@@ -1,5 +1,5 @@
 import { getIndicators, type Candle, type HoursBox } from "../api";
-import { length } from "../intervals";
+import { isDated, length } from "../intervals";
 import { endOf } from "../zones";
 import type { Indicators } from "./Indicators";
 import { isShown, KINDS } from "./kinds";
@@ -98,7 +98,8 @@ export class Values {
    * replay time, so they go at once. Otherwise they stay until the new ones are here.
    */
   private forget(time: number, tf: string, back: boolean) {
-    const longest = length(tf) * 60 * 1.1 + 4 * DAY;
+    // Only the longer ones can last longer than their name says.
+    const longest = length(tf) * 60 + (isDated(tf) ? length(tf) * 6 + 4 * DAY : 0);
     const open = (start: number) => start >= time || (start > time - longest && endOf(start, tf) > time);
     for (const { have, rows, boxes, moments } of this.known.values()) {
       for (const start of have) if (open(start)) have.delete(start);

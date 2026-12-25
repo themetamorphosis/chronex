@@ -55,8 +55,6 @@ export interface Memory {
   step?: string;
   /** When the sessions start, each on its city's clock. */
   starts?: Starts;
-  /** Whether the time axis labels those starts. */
-  labels?: boolean;
   /** Of the last order, as it was typed. */
   size?: { value: string; unit: SizeUnit };
   /** Whether positions and orders are listed under the chart. Until the user chooses, that is when there are any. */
@@ -95,7 +93,7 @@ export function recall(): Memory {
   } catch {
     return {};
   }
-  const { symbol, tf, favorites, place, prices, type, theme, changes, zone, axis, watchlist, replay, speed, step, starts, labels, size, panel } = saved;
+  const { symbol, tf, favorites, place, prices, type, theme, changes, zone, axis, watchlist, replay, speed, step, starts, size, panel } = saved;
   const isInterval = (text: unknown) => typeof text === "string" && parse(text) === text;
   const goodPlace =
     place && (place.time === null || Number.isFinite(place.time)) && Number.isFinite(place.offset) && place.spacing > 0;
@@ -117,7 +115,6 @@ export function recall(): Memory {
     speed: SPEEDS.includes(speed!) ? speed : undefined,
     step: isInterval(step) ? step : undefined,
     starts: startsOf(starts ?? {}),
-    labels: labels !== false,
     size: size && SIZE_UNITS.includes(size.unit) && Number(size.value) > 0 ? { value: String(size.value), unit: size.unit } : undefined,
     panel: typeof panel === "boolean" ? panel : undefined,
     drawing: optionsOf(saved.drawing),

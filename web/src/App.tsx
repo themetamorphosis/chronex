@@ -57,7 +57,6 @@ export function App({ onGone }: { onGone: (left: string[]) => void }) {
   const [theme, setTheme] = useState<ThemeName>(() => recall().theme ?? "setup");
   const [changes, setChanges] = useState(() => recall().changes ?? {});
   const [starts, setStarts] = useState(() => startsOf(recall().starts));
-  const [labels, setLabels] = useState(() => recall().labels ?? true);
   const [settings, setSettings] = useState(false);
   const [listingSessions, setListingSessions] = useState(false);
   const [gettingPrices, setGettingPrices] = useState(false);
@@ -79,8 +78,8 @@ export function App({ onGone }: { onGone: (left: string[]) => void }) {
   const chart = useRef<ChartHandle>(null);
   const look = useMemo(() => lookOf(theme, changes[theme]), [theme, changes]);
   const appearance = useMemo(
-    () => ({ type, zone, theme, look, labels: labels ? starts : undefined }),
-    [type, zone, theme, look, labels, starts],
+    () => ({ type, zone, theme, look }),
+    [type, zone, theme, look],
   );
   const [problem, setProblem] = useState<string>();
   const replay = useReplay(view, setView, chart, zone, starts, symbols);
@@ -178,10 +177,6 @@ export function App({ onGone }: { onGone: (left: string[]) => void }) {
     remember({ starts });
     setStarts(starts);
   };
-  const changeLabels = (labels: boolean) => {
-    remember({ labels });
-    setLabels(labels);
-  };
   const changeLook = (own: Partial<Look>) => {
     const next = { ...changes, [theme]: own };
     remember({ changes: next });
@@ -211,9 +206,7 @@ export function App({ onGone }: { onGone: (left: string[]) => void }) {
                     look={look}
                     changed={Object.keys(changes[theme] ?? {}).length > 0}
                     starts={starts}
-                    labels={labels}
                     onStarts={changeStarts}
-                    onLabels={changeLabels}
                     onTheme={pickTheme}
                     onChange={(part) => changeLook({ ...changes[theme], ...part })}
                     onReset={() => changeLook({})}

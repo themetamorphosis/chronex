@@ -119,6 +119,30 @@ test("the bar only goes forward, tells the time left, and ends with all of it", 
   assert.equal(await page.run(`document.querySelector("${WINDOW}")`), null);
 });
 
+test("answers that take longer than the time between two questions still count", async () => {
+  await page.reload();
+  await until("the chart", () => page.run(`!!document.querySelector(".price-button button")`));
+  await page.run(`(() => {
+    window.quick = fetch;
+    window.fetch = async (...ask) => {
+      const reply = await quick(...ask);
+      // Only the questions about how far it is.
+      if (String(ask[0]).endsWith("/api/history") && !ask[1]?.method) await new Promise((done) => setTimeout(done, 800));
+      return reply;
+    };
+    document.querySelector(".price-button button").click();
+  })()`);
+  source.delay = 150;
+  await press("3 years");
+  await press("Fetch");
+  await until("the bar moves", () => page.run(`parseFloat(document.querySelector("${WINDOW} .track div")?.style.width ?? 0) > 0`), 15_000);
+  await press("Stop");
+  await says("Stopped.", 15_000);
+  source.delay = 40;
+  await page.reload();
+  await until("the chart again", () => page.run(`!!document.querySelector(".price-button button")`));
+});
+
 test("the other pair can be added later", async () => {
   source.delay = 5;
   await press("Price data", ".right");

@@ -145,6 +145,13 @@ pub fn run(
     progress: &Progress,
 ) -> Result<bool, String> {
     let _lock = download::lock(history)?;
+    // Left by an app that was closed in the middle of it.
+    for old in fs::read_dir(history).map_err(|e| at(history, e))?.flatten() {
+        let name = old.file_name();
+        if name.to_str().is_some_and(|name| name.starts_with(symbol.id) && name.ends_with(".ready")) {
+            let _ = fs::remove_file(old.path());
+        }
+    }
     let mut parts = Vec::new();
     let ended = get_and_merge(history, symbol, url, from, retry_wait, progress, &mut parts);
     for part in parts {
@@ -346,6 +353,8 @@ fn fetch(
         let problem = match go_on(agent, file, url, &mut have, &mut total, progress, &mut moved) {
             Ok(()) if progress.stopped() => return Err("stopped".into()),
             Ok(()) if total == Some(have) => return Ok(()),
+            // The line can also drop after the last byte. There is nothing after that to ask for.
+            Err(Problem::Passing(_)) if total == Some(have) => return Ok(()),
             Ok(()) => "The connection ended early.".to_string(),
             Err(Problem::Final(e)) => return Err(e),
             Err(Problem::Passing(e)) => e,
@@ -467,5 +476,52 @@ mod tests {
         let broken = [minute(1, 0), Err("broken".to_string())];
         let mut all = both([minute(0, 0)].into_iter(), broken.into_iter());
         assert!(all.any(|m| m.is_err()));
+    }
+
+    #[test]
+    fn a_line_that_drops_after_the_last_byte_is_no_problem() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        let asked = std::thread::spawn(move || {
+            let mut asked = 0;
+            // The end of the reply never comes, and there is no part after the last byte.
+            for reply in [
+                "206 Partial Content\r\ncontent-range: bytes 0-4/5\r\ntransfer-encoding: chunked\r\n\r\n5\r\nhello\r\n",
+                "416 Range Not Satisfiable\r\ncontent-length: 0\r\n\r\n",
+            ] {
+                let (mut line, _) = listener.accept().unwrap();
+                let mut request = [0; 2000];
+                if line.read(&mut request).unwrap() == 0 {
+                    break;
+                }
+                asked += 1;
+                line.write_all(format!("HTTP/1.1 {reply}").as_bytes()).unwrap();
+            }
+            asked
+        });
+        let (agent, mut file) = (ureq::Agent::new_with_defaults(), Vec::new());
+        let ended = fetch(&agent, &mut file, &url, Some(5), Duration::ZERO, &Progress::default(), |_| ());
+        // Nothing asks again, so this only lets the thread end.
+        let _ = std::net::TcpStream::connect(url.trim_start_matches("http://").trim_end_matches("/file"));
+        assert_eq!((ended, &file[..]), (Ok(()), &b"hello"[..]));
+        assert_eq!(asked.join().unwrap(), 1);
+    }
+
+    #[test]
+    fn what_a_closed_app_left_is_cleaned_up() {
+        let folder = std::env::temp_dir().join(format!("chronex-left-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let mine = ["EUR_USD_2020.csv.gz.ready", "EUR_USD_M1.csv.gz.ready"];
+        let others = ["EUR_USD_M1.previous.csv.gz", "XAU_USD_2020.csv.gz.ready"];
+        for name in mine.iter().chain(&others) {
+            fs::write(folder.join(name), "").unwrap();
+        }
+        let symbol = *tv_core::SYMBOLS.iter().find(|symbol| symbol.id == SYMBOL).unwrap();
+        let day = NaiveDate::from_ymd_opt(2020, 1, 1).unwrap();
+        // Nobody listens there.
+        assert!(run(&folder, symbol, "http://127.0.0.1:1", day, Duration::ZERO, &Progress::default()).is_err());
+        assert!(mine.iter().all(|name| !folder.join(name).exists()));
+        assert!(others.iter().all(|name| folder.join(name).exists()));
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

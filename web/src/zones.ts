@@ -1,4 +1,4 @@
-import { length } from "./intervals";
+import { isDated, length } from "./intervals";
 
 /** The user's own timezone, which has no summer time. Etc names count the other way round. */
 export const DEFAULT_ZONE = "Etc/GMT-6";
@@ -43,13 +43,16 @@ function ask(zone: string, time: number) {
 
 const WEEK = 7 * 86400;
 const HOUR = 3600;
-const known = new Map<string, number>();
-const remembered = (zone: string, time: number) => {
-  const key = `${zone} ${time}`;
-  let offset = known.get(key);
-  if (offset === undefined) known.set(key, (offset = ask(zone, time)));
-  return offset;
-};
+/** What `find` says about this name and time, which is worked out only once. */
+function once(known: Map<string, Map<number, number>>, name: string, time: number, find: (name: string, time: number) => number) {
+  let times = known.get(name);
+  if (!times) known.set(name, (times = new Map()));
+  let found = times.get(time);
+  if (found === undefined) times.set(time, (found = find(name, time)));
+  return found;
+}
+const offsets = new Map<string, Map<number, number>>();
+const remembered = (zone: string, time: number) => once(offsets, zone, time, ask);
 
 /** Seconds ahead of UTC at that moment. Asking the browser is slow, so it's asked by the week and only then by the hour. */
 export function offsetAt(zone: string, time: number) {
@@ -81,12 +84,9 @@ export const intoDay = (time: number) => (time + offsetAt(NEW_YORK, time) + 7 * 
 /** The real time at which clocks in this zone show `wall`, which is written as if it were UTC. */
 export const fromWall = (wall: number, zone: string) => wall - offsetAt(zone, wall - offsetAt(zone, wall));
 
-/**
- * When the candle that starts at `start` gets its last price, by the server's rules (SPEC.md 3.2). A week or month
- * that ends in a weekend is over when the market closes on Friday.
- */
-export function endOf(start: number, tf: string) {
-  const day = new Date(dayOf(start) * 1000);
+/** When the day, week or months that this trading day is in are over. */
+function eveningOf(tf: string, midnight: number) {
+  const day = new Date(midnight * 1000);
   const beginOf = (months: number, days: number) => {
     let midnight = Date.UTC(day.getUTCFullYear(), day.getUTCMonth() + months, days) / 1000;
     const weekday = new Date(midnight * 1000).getUTCDay();
@@ -97,13 +97,24 @@ export function endOf(start: number, tf: string) {
     return evening - offsetAt(NEW_YORK, evening - offsetAt(NEW_YORK, evening));
   };
   const date = day.getUTCDate();
-  if (tf === "D") return beginOf(0, date + 1);
   if (tf === "W") return beginOf(0, date - ((day.getUTCDay() + 6) % 7) + 7);
   if (tf.endsWith("M")) {
     const months = parseInt(tf);
     return beginOf(months - (day.getUTCMonth() % months), 1);
   }
-  return Math.min(start + length(tf) * 60, beginOf(0, date + 1));
+  return beginOf(0, date + 1);
+}
+const evenings = new Map<string, Map<number, number>>();
+
+/**
+ * When the candle that starts at `start` gets its last price, by the server's rules (SPEC.md 3.2). A week or month
+ * that ends in a weekend is over when the market closes on Friday. Asked for every point of every drawing in every
+ * picture, so it must be quick.
+ */
+export function endOf(start: number, tf: string) {
+  const day = dayOf(start);
+  if (isDated(tf)) return once(evenings, tf, day, eveningOf);
+  return Math.min(start + length(tf) * 60, once(evenings, "D", day, eveningOf));
 }
 
 const two = (n: number) => String(n).padStart(2, "0");

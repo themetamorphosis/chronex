@@ -33,7 +33,8 @@ export const GROUPS: { title: string; tools: Tool[]; /** The headings in its men
 export const TOOLS = GROUPS.flatMap((group) => group.tools);
 /** Buttons of their own, in no group. */
 const PASSING = [measure, zoomIn];
-export const toolOf = (name: string) => [...TOOLS, ...PASSING].find((tool) => tool.name === name);
+const byName = new Map([...TOOLS, ...PASSING].map((tool) => [tool.name, tool]));
+export const toolOf = (name: string) => byName.get(name);
 export const groupOf = (name: string) => GROUPS.find((group) => group.tools.some((tool) => tool.name === name));
 export const standardOf = (name: string): Style => ({ ...STANDARD, ...toolOf(name)?.style });
 /** Complete, whatever was saved. */

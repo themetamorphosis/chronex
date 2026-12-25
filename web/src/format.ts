@@ -8,9 +8,15 @@ const LONG_NAMES: Record<string, string> = {
 export const longName = (symbol: string) => LONG_NAMES[symbol] ?? symbol;
 export const ticker = (symbol: string) => symbol.replace("_", "");
 
+/** Making one is slow, using it isn't. By how many decimals it writes. */
+const writers = new Map<number, Intl.NumberFormat>();
+
 /** 1.07148 or 3,624.390 */
-export const price = (value: number, decimals: number) =>
-  value.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+export function price(value: number, decimals: number) {
+  let writer = writers.get(decimals);
+  if (!writer) writers.set(decimals, (writer = new Intl.NumberFormat("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals })));
+  return writer.format(value);
+}
 
 const plus = (value: number, decimals: number) => `${value < 0 ? "\u2212" : "+"}${price(Math.abs(value), decimals)}`;
 

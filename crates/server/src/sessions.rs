@@ -245,12 +245,16 @@ impl Sessions {
 
     /// The session at its `now`, with the notes on its trades. With a `revision` only if it still has that one: whoever
     /// shows an earlier time must not get what happened after it.
-    fn played(&self, id: &str, query: &HashMap<String, String>) -> Result<(Session, Arc<Account>, Notes), Problem> {
-        let db = self.db();
-        let session = find(&db, id)?;
-        unchanged(&db, &session, query.get("revision").map(|text| json!(text)).as_ref())?;
-        let account = self.known(&db, &session)?;
-        let notes = notes(&db, session.id)?;
+    fn played(
+        &self,
+        db: &Connection,
+        id: &str,
+        query: &HashMap<String, String>,
+    ) -> Result<(Session, Arc<Account>, Notes), Problem> {
+        let session = find(db, id)?;
+        unchanged(db, &session, query.get("revision").map(|text| json!(text)).as_ref())?;
+        let account = self.known(db, &session)?;
+        let notes = notes(db, session.id)?;
         Ok((session, account, notes))
     }
 
@@ -258,15 +262,18 @@ impl Sessions {
     /// See `played` for `revision`.
     fn results(&self, id: &str, query: &HashMap<String, String>) -> Result<Value, Problem> {
         let asked = Asked::read(query)?;
-        let (session, account, notes) = self.played(id, query)?;
-        let openings = openings(&self.db(), session.id)?;
+        // Held for both, so an order from another tab can't come in between and shift the openings.
+        let db = self.db();
+        let (session, account, notes) = self.played(&db, id, query)?;
+        let openings = openings(&db, session.id)?;
+        drop(db);
         Ok(results::json(&account, session.start, &notes, &openings, &asked))
     }
 
     /// The trade list as a file. Mistakes are answered like everywhere else.
     fn csv(&self, id: &str, query: &HashMap<String, String>) -> Response {
         let made = Asked::read(query).map_err(Problem::from).and_then(|asked| {
-            let (session, account, notes) = self.played(id, query)?;
+            let (session, account, notes) = self.played(&self.db(), id, query)?;
             Ok((results::file_name(&session.name), results::csv(&account, &notes, &asked)))
         });
         match made {

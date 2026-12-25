@@ -277,7 +277,6 @@ export interface Results {
   drawdown: number | null;
   drawdown_part: number | null;
   /** The balance at the start and after everything that closed. */
-  /** The balance after everything that closed. */
   curve: [time: number, balance: number][];
   /** What the account was worth, open trades included. */
   equity: [time: number, equity: number][];

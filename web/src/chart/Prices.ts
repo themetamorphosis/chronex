@@ -15,11 +15,9 @@ import type { Shown } from "../drawings/Painter";
 import type { Current } from "../indicators/Values";
 import * as format from "../format";
 import { isDated } from "../intervals";
-import type { Starts } from "../sessions";
 import { TradeLines } from "../trading/TradeLines";
 import { endOf, shifted } from "../zones";
 import { CutLine } from "./CutLine";
-import { SessionLabels } from "./SessionLabels";
 import type { View } from "./History";
 import { LastPrice } from "./LastPrice";
 import { colors, THEMES, type Look, type ThemeName } from "./look";
@@ -31,8 +29,6 @@ export interface Appearance {
   theme: ThemeName;
   look: Look;
   zone: string;
-  /** When the sessions start, to label them on the time axis. Without it there are no labels. */
-  labels?: Starts;
 }
 
 /** Something that shows more about the same candles. */
@@ -56,10 +52,6 @@ export class Prices {
     (price) => this.priceText(price),
   );
   private readonly lastPrice = new LastPrice();
-  private readonly labels = new SessionLabels(
-    (i) => this.candles[i]?.[0],
-    () => this.view?.tf,
-  );
   private readonly middle = { updateAllViews: () => this.centerBaseline() };
   private series?: ISeriesApi<SeriesType>;
   private volume?: ISeriesApi<"Histogram">;
@@ -107,7 +99,6 @@ export class Prices {
     chart.applyOptions(colors(theme, look));
     this.cut.style(look.background);
     this.trades.style(look.background);
-    this.labels.set(this.appearance.labels);
     lastPrice.style({
       text: THEMES[theme].axisText,
       background: look.background,
@@ -144,7 +135,6 @@ export class Prices {
       old.detachPrimitive(lastPrice);
       old.detachPrimitive(this.middle);
       old.detachPrimitive(this.cut);
-      old.detachPrimitive(this.labels);
       old.detachPrimitive(this.trades);
       if (this.follower) old.detachPrimitive(this.follower.overlay);
       if (this.guest) old.detachPrimitive(this.guest);
@@ -153,7 +143,6 @@ export class Prices {
     this.series.attachPrimitive(lastPrice);
     this.series.attachPrimitive(this.middle);
     this.series.attachPrimitive(this.cut);
-    this.series.attachPrimitive(this.labels);
     this.series.attachPrimitive(this.trades);
     if (this.follower) this.series.attachPrimitive(this.follower.overlay);
     if (this.guest) this.series.attachPrimitive(this.guest);
