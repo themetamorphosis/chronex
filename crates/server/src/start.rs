@@ -190,11 +190,11 @@ pub fn icons(folder: &Path) -> [PathBuf; 2] {
     [folder.with_file_name("applications"), desktop].map(|folder| folder.join("chronex.desktop"))
 }
 
-/// The app that starts the program, and the link to it on the desktop.
+/// The app that starts the program, and the link to it on the desktop. Finder hides the ending of an app, but not of a link.
 #[cfg(target_os = "macos")]
 pub fn icons() -> [PathBuf; 2] {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    ["Applications", "Desktop"].map(|folder| home.join(folder).join("chronex.app"))
+    ["Applications/chronex.app", "Desktop/chronex"].map(|icon| home.join(icon))
 }
 
 /// Inside the app.

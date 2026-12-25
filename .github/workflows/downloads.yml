@@ -56,7 +56,10 @@ jobs:
           mkdir -p ~/Library/"Application Support"/Google/Chrome
           touch ~/Library/"Application Support"/Google/Chrome/"First Run"
           target/release/chronex install
-          open ~/Desktop/chronex.app
+          open ~/Applications
+          sleep 3
+          screencapture -x mac-applications.png || true
+          open ~/Desktop/chronex
           for _ in $(seq 60); do
             curl -sf http://127.0.0.1:8080/api/uninstall && break
             sleep 1
@@ -68,7 +71,7 @@ jobs:
         if: always() && matrix.name == 'mac'
         with:
           name: mac-screen
-          path: mac-screen.png
+          path: mac-*.png
           if-no-files-found: ignore
       - name: Pack
         run: |

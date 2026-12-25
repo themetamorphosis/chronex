@@ -160,7 +160,7 @@ test("the icon starts a copy, so the download can be deleted", { skip: WINDOWS &
     assert.equal(readFileSync(launcher, "utf8"), `#!/bin/sh\nexec /usr/bin/open -a Terminal '${program}'\n`);
     assert.equal(spawnSync("plutil", ["-lint", join(app, "Contents/Info.plist")]).status, 0);
     assert.ok(existsSync(join(app, "Contents/Resources/chronex.icns")));
-    assert.equal(readlinkSync(join(home, "Desktop/chronex.app")), app);
+    assert.equal(readlinkSync(join(home, "Desktop/chronex")), app);
   } else {
     const entry = readFileSync(join(home, "applications/chronex.desktop"), "utf8");
     assert.equal(readFileSync(join(home, "Desktop/chronex.desktop"), "utf8"), entry);
@@ -212,7 +212,7 @@ test("only the program with its own folder can be uninstalled, and only by the a
 
 test("uninstalling in the app asks once, then nothing is left, also while prices are fetched", async () => {
   copyFileSync(built, downloaded);
-  const icons = MAC ? [app, join(home, "Desktop/chronex.app")] : [join(home, "applications/chronex.desktop"), join(home, "Desktop/chronex.desktop")];
+  const icons = MAC ? [app, join(home, "Desktop/chronex")] : [join(home, "applications/chronex.desktop"), join(home, "Desktop/chronex.desktop")];
   if (!WINDOWS) {
     assert.equal(await run(downloaded, ["install"]).ended, 0);
     // This one starts the app from the code, so it isn't ours.

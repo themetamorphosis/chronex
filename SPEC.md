@@ -112,7 +112,7 @@ The rule behind this layout: **the server decides, the browser only draws.** Rep
 - It downloads no prices by itself (the user's choice). New days come only from the window **Price data** (3.4) or the `download` command.
 - On Linux `chronex install` copies the program next to its data and puts an icon on the desktop and in the app menu, because most Linux desktops don't start a program with a double click.
 - The Mac program is for Apple silicon (M1 and newer) only, not for Intel Macs (the user's choice). It isn't signed by Apple, so it is installed from Terminal: macOS blocks
-  unsigned programs that a browser downloaded. There `chronex install` copies the program next to its data and makes `~/Applications/chronex.app`, with a link to it on the desktop. It starts chronex in a Terminal window.
+  unsigned programs that a browser downloaded. There `chronex install` copies the program next to its data and makes `~/Applications/chronex.app`, with a link to it on the desktop, named just `chronex` (the user's choice). It starts chronex in a Terminal window.
 - **Uninstall chronex**, at the bottom of Settings, and in the first window while there are no prices, opens a box of its own that says what goes. Its button **Uninstall** deletes the folder above, the icons, the program itself and what the
   browser remembers, and ends the app. It says what it couldn't delete. It is only there when the ready-made program uses its own folder: never with
   `--data`, `serve` or the app built from the code. An icon that starts another copy stays.
