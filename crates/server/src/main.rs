@@ -35,7 +35,7 @@ const USAGE: &str = "Usage:
   chronex share [--data data]
 
            without a command: starts the app with your own data folder and opens it in the browser
-install    Linux only: puts a chronex icon on the desktop and in the app menu
+install    Linux and Mac only: puts a chronex icon on the desktop and among the apps
 serve      starts only the server, on this computer only; without prices it offers to fetch them
 download   fills missing days up to yesterday; run it again to continue after a stop
            --from goes further back than the file does
@@ -85,7 +85,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             no_more(&options)?;
             start::run(data, page, port, browser, sources)
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         ["install"] => {
             no_more(&options)?;
             start::install()

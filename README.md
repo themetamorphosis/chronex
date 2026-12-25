@@ -88,7 +88,18 @@ Paste this into a terminal. It downloads chronex and puts an icon on the desktop
 curl -fL https://github.com/themetamorphosis/chronex/releases/latest/download/chronex-linux.tar.gz | tar xz chronex && ./chronex install && rm chronex
 ```
 
-Then start it with the icon. Both downloads are for 64-bit Intel and AMD computers.
+Then start it with the icon. The Windows and Linux downloads are for 64-bit Intel and AMD computers.
+
+### Mac
+
+For Macs with Apple silicon (M1 and newer), not for Intel Macs. Paste this into Terminal. It downloads chronex and puts an icon on the desktop and in
+the Applications folder of your home folder:
+
+```bash
+curl -fL https://github.com/themetamorphosis/chronex/releases/latest/download/chronex-mac.tar.gz | tar xz chronex && ./chronex install && rm chronex
+```
+
+If macOS asks whether Terminal may use the desktop, allow it, or there is no icon there. Then start chronex with the icon.
 
 ### The first start
 
@@ -99,7 +110,7 @@ at any time and go on later. For more history afterwards, click **Price data** i
 chronex downloads nothing by itself. For newer prices, click **Price data** in the right bar: **Ready-made file** gets the newest upload of EURUSD, and **Dukascopy** gets the days up to yesterday. To stop chronex, close the small text window that opened with it.
 
 **A newer version:** stop chronex and do the same again. Your prices and your work stay, because they are in a folder of their own:
-`%LOCALAPPDATA%\chronex` on Windows, `~/.local/share/chronex` on Linux.
+`%LOCALAPPDATA%\chronex` on Windows, `~/.local/share/chronex` on Linux, `~/Library/Application Support/chronex` on a Mac.
 
 ### Uninstall
 

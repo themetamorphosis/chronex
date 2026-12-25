@@ -52,6 +52,8 @@ fn own_folder() -> Result<PathBuf, String> {
     let set = |name| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
     let folder = if cfg!(windows) {
         set("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        set("HOME").map(|home| home.join("Library/Application Support"))
     } else {
         set("XDG_DATA_HOME").or_else(|| Some(set("HOME")?.join(".local/share")))
     };
@@ -111,7 +113,7 @@ fn opener(url: &str, browser: Option<String>, own_window: Option<PathBuf>) -> Co
         command.args(["url.dll,FileProtocolHandler", url]);
         command
     } else {
-        let mut command = Command::new("xdg-open");
+        let mut command = Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
         command.arg(url);
         command
     }
@@ -128,6 +130,17 @@ fn installed() -> Option<PathBuf> {
                 r"Google\Chrome\Application\chrome.exe",
                 r"Chromium\Application\chrome.exe",
                 r"Microsoft\Edge\Application\msedge.exe",
+            ],
+        )
+    } else if cfg!(target_os = "macos") {
+        let home = std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications"));
+        (
+            std::iter::once("/Applications".into()).chain(home).collect(),
+            &[
+                "Brave Browser.app/Contents/MacOS/Brave Browser",
+                "Google Chrome.app/Contents/MacOS/Google Chrome",
+                "Chromium.app/Contents/MacOS/Chromium",
+                "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
             ],
         )
     } else {
@@ -162,7 +175,7 @@ pub fn wait_for_enter() {
 }
 
 /// Where `install` puts the program.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn program(folder: &Path) -> PathBuf {
     folder.join("chronex")
 }
@@ -175,6 +188,24 @@ pub fn icons(folder: &Path) -> [PathBuf; 2] {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let desktop = desktop.filter(|folder| folder.is_absolute()).unwrap_or(home.join("Desktop"));
     [folder.with_file_name("applications"), desktop].map(|folder| folder.join("chronex.desktop"))
+}
+
+/// The app that starts the program, and the link to it on the desktop.
+#[cfg(target_os = "macos")]
+pub fn icons() -> [PathBuf; 2] {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    ["Applications", "Desktop"].map(|folder| home.join(folder).join("chronex.app"))
+}
+
+/// Inside the app.
+#[cfg(target_os = "macos")]
+pub const LAUNCHER: &str = "Contents/MacOS/chronex";
+
+/// Starts the program in a Terminal window, because closing that window stops it.
+#[cfg(any(target_os = "macos", test))]
+pub fn launcher(program: &Path) -> String {
+    let quoted = program.display().to_string().replace('\'', r"'\''");
+    format!("#!/bin/sh\nexec /usr/bin/open -a Terminal '{quoted}'\n")
 }
 
 #[cfg(not(windows))]
@@ -202,25 +233,32 @@ pub fn remove_program(program: &Path) -> std::io::Result<()> {
         .map(|_| ())
 }
 
-/// Copies the program next to its data, so that the downloaded one can be deleted, and makes the icons.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn write(file: &Path, content: &[u8], mode: u32) -> Result<(), String> {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    // Under another name first: a program that runs can't be written to, but it can be replaced.
+    let new = file.with_extension("new");
+    fs::create_dir_all(file.parent().unwrap())
+        .and_then(|_| fs::write(&new, content))
+        .and_then(|_| fs::set_permissions(&new, fs::Permissions::from_mode(mode)))
+        .and_then(|_| fs::rename(&new, file))
+        .map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// Copies the program next to its data, so that the downloaded one can be deleted.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn copy_program(folder: &Path) -> Result<PathBuf, String> {
+    let program = program(folder);
+    let this = std::env::current_exe().and_then(std::fs::read).map_err(|e| e.to_string())?;
+    write(&program, &this, 0o755)?;
+    Ok(program)
+}
+
+/// Copies the program and makes the icons.
 #[cfg(target_os = "linux")]
 pub fn install() -> Result<(), String> {
-    use std::{fs, os::unix::fs::PermissionsExt};
-
-    fn write(file: &Path, content: &[u8], mode: u32) -> Result<(), String> {
-        // Under another name first: a program that runs can't be written to, but it can be replaced.
-        let new = file.with_extension("new");
-        fs::create_dir_all(file.parent().unwrap())
-            .and_then(|_| fs::write(&new, content))
-            .and_then(|_| fs::set_permissions(&new, fs::Permissions::from_mode(mode)))
-            .and_then(|_| fs::rename(&new, file))
-            .map_err(|e| format!("{}: {e}", file.display()))
-    }
-
     let folder = own_folder()?;
-    let (program, icon) = (program(&folder), folder.join("chronex.svg"));
-    let this = std::env::current_exe().and_then(fs::read).map_err(|e| e.to_string())?;
-    write(&program, &this, 0o755)?;
+    let (program, icon) = (copy_program(&folder)?, folder.join("chronex.svg"));
     write(&icon, include_bytes!("../../../chronex.svg"), 0o644)?;
     let entry = format!(
         "[Desktop Entry]\nType=Application\nName=chronex\nComment=Manual backtesting of EUR/USD and XAU/USD\n\
@@ -237,6 +275,48 @@ pub fn install() -> Result<(), String> {
     let trusted = Command::new("gio").arg("set").arg(&on_desktop).args(["metadata::trusted", "true"]).output();
     if !trusted.is_ok_and(|out| out.status.success()) {
         println!("If the desktop icon doesn't start: right-click it and choose Allow Launching.");
+    }
+    println!("chronex is installed. Start it with its icon. You can delete the downloaded files.");
+    Ok(())
+}
+
+/// Copies the program and makes the app that starts it. An app made here is not blocked, unlike a downloaded one.
+#[cfg(target_os = "macos")]
+pub fn install() -> Result<(), String> {
+    let program = copy_program(&own_folder()?)?;
+    let [app, on_desktop] = icons();
+    // Without the last two keys, macOS can ask for Rosetta, because the launcher is a script.
+    let about = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>chronex</string>
+    <key>CFBundleIdentifier</key><string>io.github.themetamorphosis.chronex</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>{version}</string>
+    <key>CFBundleVersion</key><string>{version}</string>
+    <key>CFBundleExecutable</key><string>chronex</string>
+    <key>CFBundleIconFile</key><string>chronex</string>
+    <key>LSArchitecturePriority</key><array><string>arm64</string></array>
+    <key>LSRequiresNativeExecution</key><true/>
+</dict>
+</plist>
+"#,
+        version = env!("CARGO_PKG_VERSION")
+    );
+    write(&app.join("Contents/Info.plist"), about.as_bytes(), 0o644)?;
+    write(&app.join("Contents/Resources/chronex.icns"), include_bytes!("../chronex.icns"), 0o644)?;
+    write(&app.join(LAUNCHER), launcher(&program).as_bytes(), 0o755)?;
+    println!("Made {}", app.display());
+    // macOS asks whether Terminal may use the desktop. After a no, the app is still there.
+    if std::fs::read_link(&on_desktop).is_ok_and(|to| to == app) {
+        println!("{} is there already", on_desktop.display());
+    } else {
+        match std::os::unix::fs::symlink(&app, &on_desktop) {
+            Ok(()) => println!("Made {}", on_desktop.display()),
+            Err(e) => println!("No icon on the desktop: {e}"),
+        }
     }
     println!("chronex is installed. Start it with its icon. You can delete the downloaded files.");
     Ok(())
@@ -293,6 +373,14 @@ mod tests {
         assert_eq!(first(&folders, &["first", "second"]), Some(folders[1].join("first")));
         assert_eq!(first(&folders, &["none"]), None);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_mac_icon_can_start_a_program_in_any_folder() {
+        assert_eq!(
+            launcher(Path::new("/Users/o'neil/Application Support/chronex")),
+            "#!/bin/sh\nexec /usr/bin/open -a Terminal '/Users/o'\\''neil/Application Support/chronex'\n"
+        );
     }
 
     #[test]

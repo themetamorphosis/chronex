@@ -410,6 +410,21 @@ Read SPEC.md sections 1.1, 1.2, 4.1, 5.4 and 5.5.
 
 ---
 
+## Step 20: A download for Macs
+
+Read SPEC.md section 2.1.
+
+**Build:** the ready-made program for Macs with Apple silicon (M1 and newer), installed from Terminal. Not for Intel Macs.
+
+**Must pass**
+- On GitHub's Mac, the same tests as for the other two, and the icon starts chronex
+- Uninstalling leaves nothing, and leaves an icon alone that starts another copy
+
+**You check**
+- [ ] Install it on a MacBook with the command in the README and start it with the icon
+
+---
+
 # Not planned
 
 Live prices, alerts, seconds candles, and anything automatic. Live prices would need an OANDA v20 account or a bridge to your MT5 demo; ask when you want it.

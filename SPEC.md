@@ -107,14 +107,16 @@ The rule behind this layout: **the server decides, the browser only draws.** Rep
 
 - One file with the page inside, so it works from any folder. `chronex` without a command starts the app and opens it. Closing its window stops it.
 - It opens in a window of its own, without tabs and address bar, in the first of Brave, Chrome, Chromium and Edge that is installed (the user's choice). Without any of them it is a tab in the usual browser.
-- Prices and saved work are kept away from the program, so that a newer version finds them: `%LOCALAPPDATA%\chronex` on Windows, `~/.local/share/chronex` on Linux.
+- Prices and saved work are kept away from the program, so that a newer version finds them: `%LOCALAPPDATA%\chronex` on Windows, `~/.local/share/chronex` on Linux, `~/Library/Application Support/chronex` on a Mac.
 - Port 8080. If another program has it, the next free one up to 8089. If chronex already runs there, it is only opened.
 - It downloads no prices by itself (the user's choice). New days come only from the window **Price data** (3.4) or the `download` command.
 - On Linux `chronex install` copies the program next to its data and puts an icon on the desktop and in the app menu, because most Linux desktops don't start a program with a double click.
+- The Mac program is for Apple silicon (M1 and newer) only, not for Intel Macs (the user's choice). It isn't signed by Apple, so it is installed from Terminal: macOS blocks
+  unsigned programs that a browser downloaded. There `chronex install` copies the program next to its data and makes `~/Applications/chronex.app`, with a link to it on the desktop. It starts chronex in a Terminal window.
 - **Uninstall chronex**, at the bottom of Settings, and in the first window while there are no prices, opens a box of its own that says what goes. Its button **Uninstall** deletes the folder above, the icons, the program itself and what the
   browser remembers, and ends the app. It says what it couldn't delete. It is only there when the ready-made program uses its own folder: never with
   `--data`, `serve` or the app built from the code. An icon that starts another copy stays.
-- A tag like `v0.1.0`, the same as in `crates/server/Cargo.toml`, makes GitHub build both, test them with a real browser and publish them. If anything fails, nothing is published.
+- A tag like `v0.1.0`, the same as in `crates/server/Cargo.toml`, makes GitHub build all three, test them with a real browser and publish them. If anything fails, nothing is published.
 
 ---
 

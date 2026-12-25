@@ -1,8 +1,8 @@
 // The ready-made program, as someone has it who downloaded only that: no other files, a folder of their own, and a
-// stand-in for the source. Runs on Linux and on Windows. `CHRONEX_APP` is the program, else the one from `make ready`.
+// stand-in for the source. Runs on Linux, on Windows and on a Mac. `CHRONEX_APP` is the program, else the one from `make ready`.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as httpServer, request } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -13,11 +13,14 @@ import { browse, until } from "./browser.mjs";
 import { ONE_MINUTE } from "./minute.mjs";
 
 const WINDOWS = process.platform === "win32";
+const MAC = process.platform === "darwin";
 const built = process.env.CHRONEX_APP ?? join(import.meta.dirname, "../../target/ready/release/chronex");
 const folder = mkdtempSync(join(tmpdir(), "chronex-ready-"));
 const downloaded = join(folder, WINDOWS ? "chronex.exe" : "chronex");
 const home = join(folder, "home with a space");
-const own = join(home, "chronex");
+const own = join(home, MAC ? "Library/Application Support/chronex" : "chronex");
+const app = join(home, "Applications/chronex.app");
+const launcher = join(app, "Contents/MacOS/chronex");
 const opened = join(folder, "opened");
 const browser = join(folder, WINDOWS ? "browser.cmd" : "browser");
 const running = new Set();
@@ -65,6 +68,8 @@ async function stop(child) {
 before(async () => {
   copyFileSync(built, downloaded);
   mkdirSync(home);
+  // Every Mac has it.
+  if (MAC) mkdirSync(join(home, "Desktop"));
   writeFileSync(browser, WINDOWS ? `@echo %1>> "${opened}"\r\n` : `#!/bin/sh\necho "$1" >> '${opened}'\n`);
   chmodSync(browser, 0o755);
   source = httpServer((_, reply) => (asked++, setTimeout(() => reply.end(ONE_MINUTE), slow)));
@@ -147,21 +152,28 @@ test("a port that another program has is a message, not a crash", async () => {
   await new Promise((done) => (other.close(done), other.closeAllConnections()));
 });
 
-test("the icon starts a copy, so the download can be deleted", { skip: WINDOWS && "only on Linux" }, async () => {
+test("the icon starts a copy, so the download can be deleted", { skip: WINDOWS && "Windows needs no install" }, async () => {
   const install = run(downloaded, ["install"]);
   assert.equal(await install.ended, 0, install.output);
-  const entry = readFileSync(join(home, "applications/chronex.desktop"), "utf8");
-  assert.equal(readFileSync(join(home, "Desktop/chronex.desktop"), "utf8"), entry);
-  const program = entry.match(/^Exec="(.+)"$/m)[1];
-  assert.equal(program, join(own, "chronex"));
-  assert.ok(existsSync(entry.match(/^Icon=(.+)$/m)[1]));
+  const program = join(own, "chronex");
+  if (MAC) {
+    assert.equal(readFileSync(launcher, "utf8"), `#!/bin/sh\nexec /usr/bin/open -a Terminal '${program}'\n`);
+    assert.equal(spawnSync("plutil", ["-lint", join(app, "Contents/Info.plist")]).status, 0);
+    assert.ok(existsSync(join(app, "Contents/Resources/chronex.icns")));
+    assert.equal(readlinkSync(join(home, "Desktop/chronex.app")), app);
+  } else {
+    const entry = readFileSync(join(home, "applications/chronex.desktop"), "utf8");
+    assert.equal(readFileSync(join(home, "Desktop/chronex.desktop"), "utf8"), entry);
+    assert.equal(entry.match(/^Exec="(.+)"$/m)[1], program);
+    assert.ok(existsSync(entry.match(/^Icon=(.+)$/m)[1]));
+  }
 
-  const app = await start(program);
+  const started = await start(program);
   assert.equal((await get("/api/symbols")).length, 1, "with the prices from before");
   // A newer version is installed over one that runs.
   assert.equal(await run(downloaded, ["install"]).ended, 0);
   rmSync(downloaded);
-  await stop(app);
+  await stop(started);
   await stop(await start(program));
 });
 
@@ -200,13 +212,13 @@ test("only the program with its own folder can be uninstalled, and only by the a
 
 test("uninstalling in the app asks once, then nothing is left, also while prices are fetched", async () => {
   copyFileSync(built, downloaded);
-  const icons = [join(home, "applications/chronex.desktop"), join(home, "Desktop/chronex.desktop")];
+  const icons = MAC ? [app, join(home, "Desktop/chronex.app")] : [join(home, "applications/chronex.desktop"), join(home, "Desktop/chronex.desktop")];
   if (!WINDOWS) {
     assert.equal(await run(downloaded, ["install"]).ended, 0);
     // This one starts the app from the code, so it isn't ours.
-    writeFileSync(icons[1], '[Desktop Entry]\nExec="/somewhere/chronex.sh"\n');
+    if (!MAC) writeFileSync(icons[1], '[Desktop Entry]\nExec="/somewhere/chronex.sh"\n');
   }
-  const app = await start();
+  const started = await start();
   const { page, close } = await browse();
   try {
     await page.fresh(url(), { theme: "dark" });
@@ -235,12 +247,18 @@ test("uninstalling in the app asks once, then nothing is left, also while prices
     await press("Uninstall");
     await says("chronex is uninstalled");
     assert.equal(await page.run("localStorage.length"), 0);
-    assert.equal(await app.ended, 0, app.output);
+    assert.equal(await started.ended, 0, started.output);
     assert.ok(!existsSync(own), "prices and saved work");
     // On Windows a moment after it has ended.
     await until("the program to be deleted", () => !existsSync(downloaded), 20_000);
     // Before there are any prices, there are no Settings.
     copyFileSync(built, downloaded);
+    if (MAC) {
+      assert.deepEqual(icons.map((icon) => existsSync(icon)), [false, false]);
+      // An app that starts another copy isn't ours.
+      mkdirSync(join(app, "Contents/MacOS"), { recursive: true });
+      writeFileSync(launcher, "#!/bin/sh\nexec /somewhere/chronex\n");
+    }
     const empty = await start();
     await page.fresh(url());
     await says("Uninstall chronex");
@@ -250,7 +268,8 @@ test("uninstalling in the app asks once, then nothing is left, also while prices
     assert.equal(await empty.ended, 0, empty.output);
     await until("the program to be deleted", () => !existsSync(downloaded), 20_000);
     assert.ok(!existsSync(own));
-    if (!WINDOWS) assert.deepEqual(icons.map((icon) => existsSync(icon)), [false, true]);
+    if (MAC) assert.ok(existsSync(launcher));
+    else if (!WINDOWS) assert.deepEqual(icons.map((icon) => existsSync(icon)), [false, true]);
     assert.deepEqual(page.errors, []);
   } finally {
     slow = 0;

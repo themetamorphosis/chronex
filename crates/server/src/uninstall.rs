@@ -78,6 +78,17 @@ fn remove_all(folder: &Path) -> Vec<String> {
             remove(&icon, |path| std::fs::remove_file(path));
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        let [app, on_desktop] = start::icons();
+        let ours = start::launcher(&start::program(folder));
+        if std::fs::read_to_string(app.join(start::LAUNCHER)).is_ok_and(|launcher| launcher == ours) {
+            if std::fs::read_link(&on_desktop).is_ok_and(|to| to == app) {
+                remove(&on_desktop, |path| std::fs::remove_file(path));
+            }
+            remove(&app, |path| std::fs::remove_dir_all(path));
+        }
+    }
     remove(folder, |path| std::fs::remove_dir_all(path));
     match std::env::current_exe() {
         Ok(program) => remove(&program, start::remove_program),

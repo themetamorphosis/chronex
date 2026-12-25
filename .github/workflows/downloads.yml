@@ -16,6 +16,8 @@ jobs:
           # The oldest one there is, so that the program also runs on older Linux systems.
           - { os: ubuntu-22.04, name: linux, program: chronex, browser: /usr/bin/google-chrome }
           - { os: windows-latest, name: windows, program: chronex.exe, browser: 'C:\Program Files\Google\Chrome\Application\chrome.exe' }
+          # Apple silicon only.
+          - { os: macos-15, name: mac, program: chronex, browser: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
@@ -24,6 +26,8 @@ jobs:
     env:
       # On Windows nothing else has to be installed for it.
       RUSTFLAGS: ${{ matrix.name == 'windows' && '-C target-feature=+crt-static' || '' }}
+      # The first macOS for Apple silicon.
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.name == 'mac' && '11.0' || '' }}
       BROWSER_BIN: ${{ matrix.browser }}
     steps:
       - uses: actions/checkout@v7
@@ -45,6 +49,24 @@ jobs:
           node web/tests/ready.test.mjs
           node web/tests/fetch.test.mjs
           node web/tests/readymade.test.mjs
+      - name: The icon starts it on a Mac
+        if: matrix.name == 'mac'
+        run: |
+          target/release/chronex install
+          open ~/Desktop/chronex.app
+          for _ in $(seq 60); do
+            curl -sf http://127.0.0.1:8080/api/uninstall && break
+            sleep 1
+          done
+          sleep 10
+          screencapture -x mac-screen.png || true
+          curl -sf http://127.0.0.1:8080/api/uninstall | grep -q 'Application Support/chronex'
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.name == 'mac'
+        with:
+          name: mac-screen
+          path: mac-screen.png
+          if-no-files-found: ignore
       - name: Pack
         run: |
           mkdir pack
@@ -54,7 +76,7 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             7z a ../chronex-windows.zip ./*
           else
-            tar czf ../chronex-linux.tar.gz *
+            tar czf ../chronex-${{ matrix.name }}.tar.gz *
           fi
       - uses: actions/upload-artifact@v7
         with:
@@ -75,6 +97,8 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" chronex-windows.zip chronex-linux.tar.gz --repo "$GITHUB_REPOSITORY" --title "chronex ${GITHUB_REF_NAME#v}" --notes "**Windows:** download chronex-windows.zip, drag chronex.exe out and double-click it. If Windows says that it protected your PC, click More info, then Run anyway: the program isn't signed.
+          gh release create "$GITHUB_REF_NAME" chronex-windows.zip chronex-linux.tar.gz chronex-mac.tar.gz --repo "$GITHUB_REPOSITORY" --title "chronex ${GITHUB_REF_NAME#v}" --notes "**Windows:** download chronex-windows.zip, drag chronex.exe out and double-click it. If Windows says that it protected your PC, click More info, then Run anyway: the program isn't signed.
 
-          **Linux:** see [Getting started](https://github.com/$GITHUB_REPOSITORY#linux)."
+          **Linux:** see [Getting started](https://github.com/$GITHUB_REPOSITORY#linux).
+
+          **Mac (M1 and newer):** see [Getting started](https://github.com/$GITHUB_REPOSITORY#mac)."
