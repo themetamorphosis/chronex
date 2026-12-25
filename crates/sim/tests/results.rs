@@ -84,6 +84,7 @@ fn only_losses() {
     let s = statistics(&list(&[(-30.0, None), (-10.0, None)]));
     assert_eq!((s.trades, s.wins, s.losses, s.net), (2, 0, 2, -40.0));
     assert_eq!((s.win_rate, s.profit_factor, s.average_r, s.expectancy), (Some(0.0), Some(0.0), None, Some(-20.0)));
+    assert!(s.profit_factor.unwrap().is_sign_positive(), "never -0");
     assert_eq!((s.largest_win, s.largest_loss, s.winning_run, s.losing_run), (None, Some(-30.0), 0, 2));
     // From the start itself: 40 of 1000.
     assert_eq!(falls(&[1000.0, 970.0, 960.0]), Some((40.0, 0.04)));

@@ -110,7 +110,8 @@ pub fn statistics<'a>(trades: impl IntoIterator<Item = &'a Closed>) -> Statistic
     let trades: Vec<_> = trades.into_iter().collect();
     let profits = || trades.iter().map(|t| t.profit);
     let (wins, losses) = (profits().filter(|p| *p > NOTHING), profits().filter(|p| *p < -NOTHING));
-    let (won, lost) = (wins.clone().sum::<f64>(), -losses.clone().sum::<f64>());
+    // The sum of nothing is -0, which would show.
+    let (won, lost) = (wins.clone().sum::<f64>() + 0.0, -losses.clone().sum::<f64>());
     let rs: Vec<_> = trades.iter().filter_map(|t| t.r).collect();
     let average = |sum: f64, count: usize| (count > 0).then(|| sum / count as f64);
     // One that ends at zero ends a run of either kind.
