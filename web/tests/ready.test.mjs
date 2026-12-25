@@ -27,6 +27,16 @@ const url = () => `http://127.0.0.1:${port}`;
 const get = async (path) => (await fetch(url() + path)).json();
 const openings = () => (existsSync(opened) ? readFileSync(opened, "utf8").trim().split(/\s+/) : []);
 
+test("Windows shows the chronex logo for the program", { skip: !WINDOWS && "only the Windows program has an icon inside" }, () => {
+  const icon = readFileSync(join(import.meta.dirname, "../../crates/server/chronex.ico"));
+  const program = readFileSync(built);
+  // The file's head says how many pictures it has, then 16 bytes for each: at 8 its length, at 12 where it is.
+  for (let i = 0; i < icon.readUInt16LE(4); i++) {
+    const [length, from] = [icon.readUInt32LE(6 + i * 16 + 8), icon.readUInt32LE(6 + i * 16 + 12)];
+    assert.ok(program.includes(icon.subarray(from, from + length)), `picture ${i} is in the program`);
+  }
+});
+
 function run(program = downloaded, args) {
   args ??= ["--port", port, "--browser", browser, "--source", `http://127.0.0.1:${source.address().port}`, "--retry-wait", "0"];
   // Started from another folder than its own, as an icon does.

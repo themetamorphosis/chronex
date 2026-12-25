@@ -4,6 +4,14 @@ use std::{env, fs, path::Path};
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
+    // The downloads are built on the system they are for, so this is Windows when the program is for Windows.
+    #[cfg(windows)]
+    {
+        println!("cargo::rerun-if-changed=chronex.ico");
+        let mut resource = winresource::WindowsResource::new();
+        resource.set_icon("chronex.ico").set("ProductName", "chronex").set("FileDescription", "chronex");
+        resource.compile().expect("The icon couldn't be put into the program");
+    }
     if env::var_os("CARGO_FEATURE_BUNDLED").is_none() {
         return;
     }
