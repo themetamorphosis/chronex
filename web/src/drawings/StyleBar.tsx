@@ -8,6 +8,8 @@ import type { Side } from "../api";
 import { DASHES, inkOf, isAccount, isRisk, WIDTHS, type Dash, type Drawing, type Fill, type Point, type Style, type Tool } from "./model";
 import { standardOf, styleOf, toolOf } from "./tools";
 import { LevelSettings } from "./LevelSettings";
+import { RectangleSettings } from "./RectangleSettings";
+import type { Painter } from "./Painter";
 import { TextSettings } from "./TextSettings";
 
 const COLORS = ["auto", "#000000", "#e6474e", "#f7931a", "#089981", "#2962ff", "#9c27b0", "#9c9c9c"];
@@ -102,6 +104,8 @@ function FillPopup({ title, fill, onChange }: { title: string; fill: Fill; onCha
 }
 
 interface Props {
+  painter: Painter;
+  onInline: () => void;
   drawings: Drawings;
   drawing: Drawing;
   background: string;
@@ -111,8 +115,15 @@ interface Props {
 }
 
 /** Floats over the chart while a drawing is selected. */
-export function StyleBar({ drawings, drawing, background, decimals, zone, onPosition }: Props) {
+export function StyleBar({ painter, onInline, drawings, drawing, background, decimals, zone, onPosition }: Props) {
   const { id, locked } = drawing;
+  const rectangle = drawing.tool === "rectangle";
+  const [panel, setPanel] = useState<"Text" | "Style">();
+  const [edit, setEdit] = useState(0);
+  useEffect(() => {
+    drawings.onEditText = rectangle ? onInline : () => setEdit((n) => n + 1);
+    return () => { drawings.onEditText = undefined; };
+  }, [drawings, rectangle, onInline]);
   const style = styleOf(drawing);
   const tool = toolOf(drawing.tool)!;
   const { side } = tool;
@@ -122,10 +133,17 @@ export function StyleBar({ drawings, drawing, background, decimals, zone, onPosi
     <div className="style-bar" role="toolbar" aria-label={tool.title}>
       {style.fill && <FillPopup title={side ? "Target color" : "Background"} fill={style.fill} onChange={(fill) => change({ fill })} />}
       {style.stop && <FillPopup title="Stop color" fill={style.stop} onChange={(stop) => change({ stop })} />}
-      {tool.text && (
+      {rectangle && <button className="tool" title="Text" aria-haspopup="dialog" onClick={() => setPanel("Text")}>
+        <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+          <path d="M7 9V6h14v3M14 6v13m-3 0h6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+          <rect x="5" y="22" width="18" height="3" rx="1" fill={style.textColor ?? ink} />
+        </svg>
+      </button>}
+      {panel && <RectangleSettings {...{ drawing, drawings, painter, background, zone, decimals }} initial={panel} close={() => setPanel(undefined)} />}
+      {tool.text === true && (
         // A new one is there to be typed in.
-        <Popup title="Text" kind="dialog" face={<Icon path={TEXT} />} shown={!style.text && !drawings.isLocked(drawing)}>
-          {(close) => <TextSettings text={style.text!} size={style.size!} fixed={drawings.isLocked(drawing)} onDone={change} onClose={close} />}
+        <Popup key={edit} title="Text" kind="dialog" face={<Icon path={TEXT} />} shown={(edit > 0 || !style.text) && !drawings.isLocked(drawing)}>
+          {(close) => <TextSettings text={style.text ?? ""} size={style.size ?? 14} fixed={drawings.isLocked(drawing)} onDone={change} onClose={close} />}
         </Popup>
       )}
       {style.levels && (
@@ -143,7 +161,7 @@ export function StyleBar({ drawings, drawing, background, decimals, zone, onPosi
           )}
         </Popup>
       )}
-      {(tool.text || (tool.lines && style.width > 0 && !style.levels)) && (
+      {(tool.text === true || (tool.lines && style.width > 0 && !style.levels)) && (
         <Popup
           title="Color"
           kind="menu"
@@ -212,7 +230,9 @@ export function StyleBar({ drawings, drawing, background, decimals, zone, onPosi
           )}
         </Popup>
       )}
-      {tool.rows?.length !== 0 && (
+      {rectangle ? (
+        <button className="tool" title="Drawing settings" aria-haspopup="dialog" onClick={() => setPanel("Style")}><Icon path={SETTINGS} /></button>
+      ) : tool.rows?.length !== 0 && (
         <Popup title="Drawing settings" kind="dialog" face={<Icon path={SETTINGS} />}>
           {(close) => (
             <Settings

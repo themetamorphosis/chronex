@@ -89,6 +89,16 @@ jobs:
           name: ${{ matrix.name }}
           path: chronex-${{ matrix.name }}.*
           if-no-files-found: error
+      - name: Stage the in-app update
+        run: |
+          suffix=""
+          if [ "$RUNNER_OS" = Windows ]; then suffix=".exe"; fi
+          cp "target/release/${{ matrix.program }}" "chronex-update-${{ matrix.name }}$suffix"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: update-${{ matrix.name }}
+          path: chronex-update-${{ matrix.name }}*
+          if-no-files-found: error
 
   publish:
     if: github.ref_type == 'tag'
@@ -103,8 +113,14 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" chronex-windows.zip chronex-linux.tar.gz chronex-mac.tar.gz --repo "$GITHUB_REPOSITORY" --title "chronex ${GITHUB_REF_NAME#v}" --notes "**Windows:** download chronex-windows.zip, drag chronex.exe out and double-click it. If Windows says that it protected your PC, click More info, then Run anyway: the program isn't signed.
+          gh release create "$GITHUB_REF_NAME" \
+            chronex-windows.zip chronex-linux.tar.gz chronex-mac.tar.gz \
+            chronex-update-windows.exe chronex-update-linux chronex-update-mac \
+            --draft --verify-tag --repo "$GITHUB_REPOSITORY" --title "chronex ${GITHUB_REF_NAME#v}" --notes "If chronex offers an update when you open it, click **Install update**. To upgrade from v0.1.8 or earlier, close chronex and follow the instructions for your system below. Your saved work and prices carry over.
+
+          **Windows:** download [chronex-windows.zip](https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/chronex-windows.zip), extract chronex.exe, and replace your old copy. If Windows says that it protected your PC, click More info, then Run anyway: the program isn't signed.
 
           **Linux:** see [Getting started](https://github.com/$GITHUB_REPOSITORY#linux).
 
           **Mac (M1 and newer):** see [Getting started](https://github.com/$GITHUB_REPOSITORY#mac)."
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest --repo "$GITHUB_REPOSITORY"

@@ -143,7 +143,7 @@ test("drawing and dragging, slowly or in one jump, never moves the chart", async
   const [a, b, c] = await drawn(3);
   assert.deepEqual([a.points, b.points], [b.points, c.points], "all the same");
   // By its middle and by its end.
-  await page.dragTo([800, 500], [900, 640], { steps: 1, modifiers: CTRL });
+  await page.dragTo([800, 500], [900, 640], { steps: 1 });
   await still("moved");
   await until("a moved line", async () => (await saved()).some((d) => d.points[0].time > a.points[0].time && d.points[1].price < a.points[1].price));
   await page.dragTo([1400, 440], [1500, 200], { steps: 1, modifiers: CTRL });
@@ -272,6 +272,41 @@ test("20 mixed actions, undone and redone one by one", async () => {
   // With the buttons, and all in one go.
   for (let i = 0; i < 9; i++) await page.run(`document.querySelector('[title="Undo (Ctrl+Z)"]').click()`);
   await reaches(11, "nine at once");
+  assert.deepEqual(page.errors, []);
+});
+
+test("magnet previews both anchors on the crosshair before clicking", async () => {
+  await begin();
+  const { top } = await candleOn(689);
+  const { bottom } = await candleOn(1001);
+  const crosshair = async (expected) => {
+    const line = await find("#9c9c9c", { left: 60, right: 120, top: expected - 2, bottom: expected + 3 });
+    assert.ok(line, `crosshair at ${expected}`);
+  };
+  await trendLine();
+  await page.move(689, top - 8);
+  await crosshair(top);
+  assert.deepEqual(await saved(), []);
+  await page.move(689, top - 60);
+  await crosshair(top - 60);
+  await page.click(689, top - 8);
+  await page.move(1001, bottom + 8);
+  await crosshair(bottom);
+  await page.click(1001, bottom + 8);
+  await drawn(1);
+  await crosshair(bottom + 8);
+  const [first, last] = await handles();
+  near(first[1], top, 2, "first anchor");
+  near(last[1], bottom, 2, "second anchor");
+
+  await press('[aria-label="Magnet strength"]');
+  await press(".draw-group .menu button", "Strong magnet");
+  await ray();
+  await page.move(689, top - 60);
+  await crosshair(top);
+  await page.key("Escape");
+  await crosshair(top - 60);
+  assert.equal((await saved()).length, 1);
   assert.deepEqual(page.errors, []);
 });
 

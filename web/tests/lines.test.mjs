@@ -51,7 +51,7 @@ test("horizontal line: Alt+H, across the chart, its price on the axis, dragged a
   near(line.top, 400, "where it was clicked");
   assert.ok(await find(RED, PRICES), "a price on the axis");
   // Taken hold of far from its point, it follows.
-  await page.dragTo([1400, line.top], [1400, line.top + 100], { modifiers: CTRL });
+  await page.dragTo([1400, line.top], [1400, line.top + 100]);
   await until("a lower price", async () => (await saved())[0].points[0].price < made.points[0].price);
   near((await find(RED)).top, line.top + 100, "moved down");
   await press('.style-bar [title="Drawing settings"]');

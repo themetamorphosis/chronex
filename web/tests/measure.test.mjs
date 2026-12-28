@@ -57,7 +57,7 @@ test("price range and date range: drawings like any other, from the positions gr
     assert.ok(made.points[1].price > made.points[0].price && made.points[1].time > made.points[0].time);
     await until("its bar", () => has(`.style-bar[aria-label="${name}"]`));
     // Taken hold of inside, it moves whole.
-    await page.dragTo([700, 600], [700, 650], { modifiers: CTRL });
+    await page.dragTo([700, 600], [700, 650]);
     await until("moved", async () => (await saved())[0].points[0].price < made.points[0].price);
     await page.reload();
     await until("the chart", () => has(".legend"));

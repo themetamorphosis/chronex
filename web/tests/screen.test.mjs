@@ -109,6 +109,10 @@ test("colors are those of My setup", async () => {
 test("crosshair and legend follow the mouse", async () => {
   assert.equal(await page.text(".legend"), legends.EUR_USD.at(-1), "the newest candle at first");
   await page.move(1000, 500);
+  const cursor = (x, y) => page.run(`getComputedStyle(document.elementFromPoint(${x}, ${y})).cursor`);
+  assert.equal(await cursor(1000, 500), "none", "only the crosshair on the plot");
+  assert.notEqual(await cursor(1840, 500), "none", "price axis");
+  assert.notEqual(await cursor(1000, 1025), "none", "time axis");
   const first = await shownCandle();
   const { at } = await page.pixels();
   const line = Array.from({ length: 60 }, (_, i) => at(60 + i, 500));

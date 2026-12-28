@@ -10,7 +10,10 @@ const ROOM = 14;
 const ENTRY = "#dbdbdb";
 
 /** The points: the entry at the left edge, the target, the stop loss, and the right edge. */
-const [LEFT, TARGET, STOP, RIGHT] = [0, 1, 2, 3];
+const [LEFT, TARGET, STOP, RIGHT] = [0, 1, 2, 3] as const;
+
+/** After the four original handles, each corner controls a time edge and a price level. */
+const CORNERS = [[LEFT, TARGET], [RIGHT, TARGET], [LEFT, STOP], [RIGHT, STOP]] as const;
 
 /** What it would bring. The account is in dollars, as both symbols are. */
 export function figures({ points, style }: Pick<Drawing, "points" | "style">) {
@@ -110,18 +113,33 @@ function position(long: boolean): Tool {
         { ...beside(stop.y, !up), lines: [side("Stop", loss, atStop)], color: style.stop!.color },
       ];
     },
-    handles: ([left, target, stop, right]) => [
-      left,
-      { x: left.x, y: target.y, square: true },
-      { x: left.x, y: stop.y, square: true },
-      { x: right.x, y: left.y, square: true },
-    ],
+    handles: (pixels) => {
+      const [left, target, stop, right] = pixels;
+      const middle = (left.x + right.x) / 2;
+      return [
+        left,
+        { x: middle, y: target.y, square: true, cursor: "ns-resize" },
+        { x: middle, y: stop.y, square: true, cursor: "ns-resize" },
+        { x: right.x, y: left.y, square: true, cursor: "ew-resize" },
+        ...CORNERS.map(([edge, level]) => {
+          const { x } = pixels[edge];
+          const { y } = pixels[level];
+          // The target can be on either side of the entry, including on an inverted axis.
+          const cursor = (edge === LEFT) === (y < left.y) ? "nwse-resize" : "nesw-resize";
+          return { x, y, cursor };
+        }),
+      ];
+    },
     drag: (points, handle, to, decimals) => {
       const [left, target, stop, right] = points;
       const moved = [...points];
-      if (handle === TARGET) moved[TARGET] = { ...target, price: beyond(left.price, to.price, sign, decimals) };
-      if (handle === STOP) moved[STOP] = { ...stop, price: beyond(left.price, to.price, -sign, decimals) };
-      if (handle === RIGHT && to.time > left.time) moved[RIGHT] = { ...right, time: to.time };
+      const [edge, level] = CORNERS[handle - points.length] ?? [handle, handle];
+      if (level === TARGET) moved[TARGET] = { ...target, price: beyond(left.price, to.price, sign, decimals) };
+      if (level === STOP) moved[STOP] = { ...stop, price: beyond(left.price, to.price, -sign, decimals) };
+      if (edge === RIGHT && to.time > left.time) moved[RIGHT] = { ...right, time: to.time };
+      if (edge === LEFT && handle !== LEFT && to.time < right.time) {
+        for (const i of [LEFT, TARGET, STOP]) moved[i] = { ...moved[i], time: to.time };
+      }
       if (handle === LEFT) {
         const time = to.time < right.time ? to.time : left.time;
         const price = beyond(stop.price, beyond(target.price, to.price, -sign, decimals), sign, decimals);

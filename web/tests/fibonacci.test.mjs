@@ -58,7 +58,7 @@ test("Fibonacci retracement: Alt+F, two clicks, levels that can be changed, and 
 
   // It is taken hold of by a level line, and both points move together.
   await page.key("Escape");
-  await page.dragTo([900, 300], [900, 350], { modifiers: CTRL });
+  await page.dragTo([900, 300], [900, 350]);
   const moved = await changed("moved down", (d) => d.points[1].price < made.points[1].price);
   assert.ok(moved.points[0].price < made.points[0].price);
   await page.reload();
@@ -100,7 +100,7 @@ test("text: typed in as soon as it is placed, and kept when clicked away", async
   await differs("the words on the chart", empty);
   // By its words it is selected and moved.
   const before = (await saved())[0];
-  await page.dragTo([730, 610], [800, 660], { modifiers: CTRL });
+  await page.dragTo([730, 610], [800, 660]);
   await changed("moved", (d) => d.points[0].price < before.points[0].price);
   await inStyleBar("Text");
   await words("BOS");

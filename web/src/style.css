@@ -368,6 +368,11 @@ button {
   inset: 0;
 }
 
+/* The crosshair is the pointer in each plot. The outer columns and last row are axes. */
+.canvas .tv-lightweight-charts tr:not(:last-child) > td:nth-child(2) canvas {
+  cursor: var(--plot-cursor, none);
+}
+
 .legend {
   position: absolute;
   z-index: 5;
@@ -1648,7 +1653,8 @@ button {
   margin-top: 14px;
 }
 
-.uninstalling {
+.uninstalling,
+.app-update {
   width: 400px;
   max-width: calc(100vw - 20px);
   padding: 18px 20px 20px;
@@ -1661,11 +1667,13 @@ button {
   line-height: 20px;
 }
 
-.uninstalling::backdrop {
+.uninstalling::backdrop,
+.app-update::backdrop {
   background: rgb(0 0 0 / 50%);
 }
 
-.uninstalling h2 {
+.uninstalling h2,
+.app-update h2 {
   margin: 0 0 12px;
   font-size: 18px;
 }
@@ -1689,19 +1697,22 @@ button {
   overflow-wrap: anywhere;
 }
 
-.uninstalling > div {
+.uninstalling > div,
+.app-update > div {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 18px;
 }
 
-.uninstalling .pick {
+.uninstalling .pick,
+.app-update .pick {
   width: 100px;
   height: 32px;
 }
 
-.uninstalling .pick.active {
+.uninstalling .pick.active,
+.app-update .pick.active {
   border-color: var(--text);
   background: var(--text);
   color: var(--bar);
@@ -2413,4 +2424,221 @@ button {
   margin: 0;
   color: var(--faint);
   white-space: nowrap;
+}
+
+/* The rectangle label is edited on the plot, with the same font and anchor as the canvas. */
+.inline-label {
+  position: absolute;
+  z-index: 5;
+  field-sizing: content;
+  min-width: 2ch;
+  max-width: 95%;
+  max-height: 95%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  white-space: pre;
+  resize: none;
+  overflow: hidden;
+  cursor: text;
+}
+
+.rectangle-settings {
+  width: min(380px, 96vw);
+  padding: 0;
+  border: 0;
+  border-radius: 20px;
+  background: var(--bar);
+  color: var(--text);
+  box-shadow: var(--float);
+  outline: none;
+}
+
+.rectangle-settings::backdrop {
+  background: rgb(0 0 0 / 14%);
+}
+
+.rect-panel {
+  --stroke: color-mix(in srgb, var(--text) 16%, transparent);
+  padding: 18px 20px 16px;
+}
+
+.rect-panel header, .rect-panel nav, .rect-panel footer, .rect-row, .rect-type, .rect-panel label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rect-panel header {
+  justify-content: space-between;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.rect-panel button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  height: 34px;
+  min-width: 34px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.rect-panel button:hover, .rect-type button[aria-pressed="true"] {
+  background: var(--gap);
+}
+
+.rect-panel nav {
+  gap: 21px;
+  margin: 12px 0 24px;
+  border-bottom: 3px solid var(--edge);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.rect-panel nav button {
+  position: relative;
+  height: 36px;
+  border-radius: 0;
+}
+
+.rect-panel nav button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -3px;
+  height: 3px;
+  border-radius: 3px;
+  background: currentColor;
+}
+
+.rect-panel fieldset {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 200px;
+  gap: 16px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  accent-color: var(--text);
+}
+
+.rect-panel input:not([type="range"], [type="checkbox"]), .rect-panel textarea,
+.rect-panel select, .rect-type button, .rect-panel footer > button {
+  background: var(--bar);
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  font: inherit;
+  color: inherit;
+  height: 34px;
+  padding: 0 8px;
+  min-width: 0;
+}
+
+.rect-panel :is(textarea, input, select, button):focus-visible {
+  outline: 1px solid var(--text);
+  outline-offset: -1px;
+}
+
+.rect-panel input[type="color"] {
+  width: 34px;
+  cursor: pointer;
+  padding: 4px;
+}
+
+.rect-panel input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.rect-panel input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 4px; }
+.rect-panel input[type="number"] { flex: 1; }
+.rect-panel input[type="range"] { width: 124px; }
+.rect-panel input[type="checkbox"] { width: 16px; height: 16px; margin: 0; }
+.rect-panel input[type="datetime-local"] { width: 212px; }
+.rect-panel fieldset > div > .rect-row { margin-top: 6px; }
+.rect-panel fieldset:disabled { opacity: .6; }
+.rect-panel .rect-type button { width: 34px; padding: 0; }
+.rect-panel .rect-type button[aria-pressed="true"] { border-color: currentColor; background: var(--gap); }
+
+.rect-type svg {
+  width: 19px;
+  height: 19px;
+  stroke: currentColor;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+.rect-panel textarea {
+  resize: none;
+  padding: 7px 8px;
+  height: 100px;
+}
+
+.rect-choice {
+  position: relative;
+  width: 100px;
+  min-width: 0;
+}
+
+.rect-choice select {
+  appearance: none;
+  cursor: pointer;
+  width: 100%;
+  padding-right: 24px;
+}
+
+.rect-choice svg {
+  position: absolute;
+  right: 6px;
+  top: 9px;
+  pointer-events: none;
+  color: var(--faint);
+}
+
+.rect-row > :first-child { margin-left: auto; }
+.rect-panel footer { position: relative; margin-top: 38px; gap: 12px; }
+.rect-panel footer > span { flex: 1; }
+.rect-panel footer > button { gap: 12px; padding: 0 12px; }
+.rect-panel footer > button:not(:first-child) { border-color: currentColor; }
+.rect-panel footer > button:hover { background: var(--gap); }
+.rect-panel footer > button.rect-save { background: var(--text); color: var(--bar); border: 0; }
+.rect-templates { position: absolute; bottom: 40px; padding: 5px; background: var(--bar); box-shadow: var(--float); border-radius: 10px; }
+.rect-templates button { display: flex; justify-content: start; padding: 0 10px; width: 100%; }
+.style-bar .icon { stroke-width: 1.35; stroke-linecap: round; }
+
+.rect-panel .rect-middle label { margin-left: 0; margin-right: auto; white-space: nowrap; }
+.rect-middle .rect-choice:first-of-type { width: 72px; }
+.rect-extend { display: flex; gap: 26px; }
+.group-tools { align-items: center; }
+.group-tools strong { font-size: 13px; padding: 0 12px; border-right: 1px solid var(--edge); }
+.group-tools button { padding: 7px 10px; border-radius: 6px; }
+.group-tools button:hover { background: var(--gap); }
+.group-tools button:disabled { opacity: .4; }
+
+.price-plus {
+  position: absolute;
+  z-index: 5;
+  width: 22px;
+  height: 22px;
+  transform: translate(-50%, -50%);
+  border-radius: 5px;
+  background: var(--axis-text);
+  color: var(--bar);
+  cursor: pointer;
+}
+
+.price-plus svg { display: block; margin: auto; pointer-events: none; }
+.price-plus:hover { background: #2962ff; color: white; }
+.price-plus:hover::after {
+  content: attr(data-price);
+  position: absolute;
+  left: calc(100% + 3px);
+  top: 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 22px;
+  color: var(--bar);
+  background: var(--axis-text);
+  pointer-events: none;
 }

@@ -3,11 +3,13 @@ import { getPlaces } from "../api";
 import type { Drawings } from "./Drawings";
 import { clip, direction, distance } from "./geometry";
 import { FONT } from "../chart/look";
-import { inkOf, textOn, type Area, type Box, type Drawing, type Handle, type Market, type Note, type Pixel, type Point, type Style, type Tool } from "./model";
-import { drawLabel, drawPin, onLabel, onPin } from "./labels";
+import { inkOf, textOn, type Area, type Box, type Drawing, type Handle, type Label, type Market, type Note, type Pixel, type Point, type Style, type Tool } from "./model";
+import { boxOf, drawLabel, drawPin, onLabel, onPin } from "./labels";
 import { Finer } from "./Finer";
 import { PARTS, priceOf, type Part, type Snap } from "./moment";
 import { exactly, Places, type Loaded } from "./places";
+import { label as intervalLabel } from "../intervals";
+import { rectangleLabel } from "./tools/rectangle";
 import { styleOf, toolOf } from "./tools";
 
 const BLUE = "#2962ff";
@@ -34,6 +36,13 @@ export interface Shown extends Loaded, Omit<Market, "placeOf"> {
 export class Painter implements ISeriesPrimitive<Time> {
   /** Which point of a new drawing follows the mouse. Those before it are placed. */
   placing = 0;
+  editor?: { id: string; place: (label: Label) => void };
+  private preview?: { id: string; style: Style };
+
+  previewStyle(id: string, style?: Style) {
+    this.preview = style && { id, style };
+    this.chart?.requestUpdate();
+  }
   /** Only of points that lie exactly on a price of a candle. */
   readonly snaps = new WeakMap<Point, Snap>();
   readonly places: Places;
@@ -103,7 +112,14 @@ export class Painter implements ISeriesPrimitive<Time> {
   }
 
   /** While another symbol is loading, the old candles are still on screen. */
-  private visible = () => (this.shown()?.symbol === this.drawings.symbol ? this.drawings.visible : []);
+  isVisible(drawing: Drawing, shown = this.shown()) {
+    return !!shown && shown.symbol === this.drawings.symbol && !drawing.style.hiddenUnits?.includes(intervalLabel(shown.tf).slice(-1));
+  }
+
+  private visible = () => {
+    const shown = this.shown();
+    return shown ? this.drawings.visible.filter((d) => this.isVisible(d, shown)) : [];
+  };
   private y = (price: number) => this.chart?.series.priceToCoordinate(price) ?? null;
 
   private x(place: number) {
@@ -178,7 +194,7 @@ export class Painter implements ISeriesPrimitive<Time> {
   }
 
   /** The point under the mouse. `from` holds it at 45 degrees seen from there, or with `square` only on the slanting lines. */
-  pointAt({ x, y }: Pixel, magnet?: "weak" | "strong", from?: Point, square = false): Point | undefined {
+  pointAt({ x, y }: Pixel, from?: Point, square = false): Point | undefined {
     const place = this.placeAt(x);
     if (place === undefined || !this.shown()) return undefined;
     const start = from && this.pixelOf(from);
@@ -189,11 +205,24 @@ export class Painter implements ISeriesPrimitive<Time> {
       if (down === 0) return { time, price: from.price };
       return point(time, this.priceAt(start.y + down * Math.abs(this.x(place) - start.x)));
     }
-    return (magnet && this.snap(place, y, magnet)) || point(this.places.timeAt(place), this.priceAt(y));
+    return point(this.places.timeAt(place), this.priceAt(y));
   }
 
-  private snap(place: number, y: number, magnet: "weak" | "strong") {
-    const { candles, averaged, symbol, tf, session, now } = this.shown()!;
+  /** Use the series time here because daily candles are charted by date. */
+  crosshairAt({ x, y }: Pixel, snap?: Point) {
+    const place = this.placeAt(x);
+    if (!this.chart || place === undefined) return;
+    const { chart, series } = this.chart;
+    const item = series.dataByIndex(place);
+    const price = snap?.price ?? series.coordinateToPrice(y);
+    if (item && price != null) chart.setCrosshairPosition(price, item.time, series);
+  }
+
+  snapAt({ x, y }: Pixel, magnet: "weak" | "strong") {
+    const place = this.placeAt(x);
+    const shown = this.shown();
+    if (place === undefined || !shown) return undefined;
+    const { candles, averaged, symbol, tf, session, now } = shown;
     const candle = candles[place];
     if (!candle) return undefined;
     const drawn = averaged ? (this.chart!.series.dataByIndex(place) as Record<Part, number> | null) : undefined;
@@ -207,21 +236,67 @@ export class Painter implements ISeriesPrimitive<Time> {
     return found;
   }
 
+  /** Move exactly one tick or candle, independently of the current zoom. */
+  nudge(key: string) {
+    const shown = this.shown();
+    const drawings = this.drawings;
+    const chosen = drawings.chosen.filter((d) => this.isVisible(d));
+    if (!shown || !chosen.length || chosen.some(drawings.isLocked)) return;
+    const by = key === "ArrowRight" ? 1 : key === "ArrowLeft" ? -1 : 0;
+    const sign = this.chart?.series.priceScale().options().invertScale ? -1 : 1;
+    const step = (key === "ArrowUp" ? 1 : key === "ArrowDown" ? -1 : 0) * sign * 10 ** -shown.decimals;
+    const moved = chosen.map((d) => ({
+      ...d,
+      points: d.points.map(({ time, price }) => ({
+        time: this.places.shift(time, by),
+        price: step ? Number((price + step).toFixed(shown.decimals + (toolOf(d.tool)?.freehand ? 8 : 0))) : price,
+      })),
+    }));
+    if (moved.every((d) => d.points.every((p) => p.price > 0) && !toolOf(d.tool)?.refuse?.(d.points))) drawings.commit(moved);
+  }
+
+  private marquee?: [Pixel, Pixel];
+  selectArea(area?: [Pixel, Pixel]) {
+    this.marquee = area;
+    this.chart?.requestUpdate();
+  }
+
+  /** Include any visible stroke, fill or label intersecting the selection. */
+  inside(from: Pixel, to: Pixel) {
+    const x = Math.min(from.x, to.x), y = Math.min(from.y, to.y);
+    const w = Math.abs(to.x - from.x), h = Math.abs(to.y - from.y);
+    const crosses = (a: Pixel, b: Pixel) => !!clip([{ x: a.x - x, y: a.y - y }, { x: b.x - x, y: b.y - y }], w, h, 0);
+    const overlaps = (a: Pixel, b: Pixel) => Math.max(a.x,b.x) >= x && Math.min(a.x,b.x) <= x+w &&
+      Math.max(a.y,b.y) >= y && Math.min(a.y,b.y) <= y+h;
+    return this.visible().filter((d) => {
+      if (d === this.drawings.passed) return false;
+      const form = this.formOf(d);
+      if (!form) return false;
+      return [...form.lines, ...form.head].some(([a,b]) => crosses(a,b)) ||
+        form.boxes.some((box) => box.fill.opacity > 0 && overlaps(box.from, box.to)) ||
+        form.areas.some((area) => area.fill.opacity > 0 && (isWithin(from, area) || area.points.some((p,i,a) => crosses(p,a[(i+1)%a.length])))) ||
+        (form.pin && crosses(form.pin.at, { ...form.pin.at, y: form.pin.at.y - 20 })) ||
+        form.texts.some((label) => {
+          const { left, top, width, height } = boxOf(label);
+          return overlaps({x:left, y:top}, {x:left+width, y:top+height});
+        });
+    });
+  }
+
   private formOf(drawing: Drawing) {
     const tool = toolOf(drawing.tool);
     const points = drawing.points.map((p) => (tool?.freehand ? this.exactPixelOf(p) : this.pixelOf(p)));
     if (!tool || points.includes(undefined)) return undefined;
     const pixels = points as Pixel[];
-    const style = styleOf(drawing);
-    const { selected, draft } = this.drawings;
+    const style = this.preview?.id === drawing.id ? this.preview.style : styleOf(drawing);
     const ink = inkOf(style, this.shown()?.background ?? "#ffffff");
-    const open = drawing.id === selected || drawing.id === draft?.id || drawing.id === this.over;
-    const shapes = tool.shapes?.(pixels, { points: drawing.points, style }, { y: this.y, text: this.text, ink, open });
+    const open = this.drawings.isPicked(drawing.id) || drawing.id === this.over;
+    const shapes = tool.shapes?.(pixels, { points: drawing.points, style }, { y: this.y, text: this.text, ink, open, width: this.area().width });
     return {
       tool,
       style,
       pixels,
-      lines: (style.width && [...(tool.lines?.(pixels, this.area()) ?? []), ...(shapes?.lines ?? [])]) || [],
+      lines: [...(style.width ? tool.lines?.(pixels, this.area()) ?? [] : []), ...(shapes?.lines ?? [])],
       head: (style.width && tool.head?.(pixels)) || [],
       boxes: [...(tool.boxes?.(pixels, style) ?? []), ...(shapes?.boxes ?? [])],
       areas: shapes?.areas ?? [],
@@ -239,7 +314,7 @@ export class Painter implements ISeriesPrimitive<Time> {
   }
 
   /** What a click here takes hold of. The front one wins, and the handles of the selected one before all. */
-  hit(at: Pixel): { drawing: Drawing; handle?: number } | undefined {
+  hit(at: Pixel): { drawing: Drawing; handle?: number; cursor: string } | undefined {
     if (!this.chart) return undefined;
     const { current } = this.drawings;
     // A measurement can't be taken hold of.
@@ -249,29 +324,39 @@ export class Painter implements ISeriesPrimitive<Time> {
       // The ends of what was drawn by hand only show that it is selected.
       const far = form && !form.tool.freehand ? form.handles.map((p) => Math.hypot(p.x - at.x, p.y - at.y)) : [];
       const nearest = Math.min(...far);
-      if (nearest <= HANDLE_REACH) return { drawing: current, handle: far.indexOf(nearest) };
+      if (form && nearest <= HANDLE_REACH) {
+        const handle = far.indexOf(nearest);
+        return { drawing: current, handle, cursor: form.handles[handle].cursor ?? "pointer" };
+      }
     }
+    let cursor = "pointer";
     const drawing = visible.findLast((d) => {
       const form = this.formOf(d);
       if (!form) return false;
-      if (form.texts.some((label) => onLabel(at, label)) || (form.pin && onPin(at, form.pin.at))) return true;
-      return [...form.lines, ...form.head].some(([from, to]) => distance(at, [from, to]) <= REACH + form.style.width / 2) || form.boxes.some((box) => box.fill.opacity > 0 && isIn(at, box)) || form.areas.some((area) => area.fill.opacity > 0 && isWithin(at, area));
+      if (form.texts.some((label) => onLabel(at, label))) {
+        if (form.tool.text) cursor = "text";
+        return true;
+      }
+      if (form.pin && onPin(at, form.pin.at)) return true;
+      return [...form.lines, ...form.head].some(([from, to, , , width]) => distance(at, [from, to]) <= REACH + (width ?? form.style.width) / 2) || form.boxes.some((box) => box.fill.opacity > 0 && isIn(at, box)) || form.areas.some((area) => area.fill.opacity > 0 && isWithin(at, area));
     });
-    return drawing && { drawing };
+    return drawing && { drawing, cursor };
   }
 
   /** Some drawings show more while the mouse is on them. */
   under(at?: Pixel) {
-    const id = at && this.hit(at)?.drawing.id;
-    if (id === this.over) return;
-    this.over = id;
-    this.chart?.requestUpdate();
+    const found = at && this.hit(at);
+    if (found?.drawing.id !== this.over) {
+      this.over = found?.drawing.id;
+      this.chart?.requestUpdate();
+    }
+    return found;
   }
 
   hitTest(x: number, y: number) {
     if (this.drawings.tool) return null;
     const found = this.hit({ x, y });
-    return found ? { externalId: found.drawing.id, zOrder: "top" as const, cursorStyle: "pointer" } : null;
+    return found ? { externalId: found.drawing.id, zOrder: "top" as const, cursorStyle: this.drawings.isLocked(found.drawing) ? "default" : found.cursor } : null;
   }
 
   private readonly view: IPrimitivePaneView = {
@@ -294,11 +379,12 @@ export class Painter implements ISeriesPrimitive<Time> {
             context.lineCap = alpha < 1 ? "round" : "butt";
             if (single) this.stroke(context, found.lines.map(([from, to]) => [from, to]), width, height);
             for (const line of single ? found.head : [...found.lines, ...found.head]) {
-              const [from, to, color, dash] = line;
+              const [from, to, color, dash, weight = style.width] = line;
+              context.lineWidth = weight;
               context.strokeStyle = color ?? inkOf(style, background);
-              context.setLineDash((found.head as unknown[]).includes(line) ? [] : DASHED[dash ?? style.dash](style.width));
-              const start = sharp(from, style.width);
-              const part = clip([start, sharp(to, style.width)], width, height);
+              context.setLineDash((found.head as unknown[]).includes(line) ? [] : DASHED[dash ?? style.dash](weight));
+              const start = sharp(from, weight);
+              const part = clip([start, sharp(to, weight)], width, height);
               if (!part) continue;
               // The dashes stay in place while the chart scrolls.
               context.lineDashOffset = Math.hypot(part[0].x - start.x, part[0].y - start.y);
@@ -311,12 +397,21 @@ export class Painter implements ISeriesPrimitive<Time> {
             context.globalAlpha = 1;
             context.lineCap = "butt";
             if (found.pin) drawPin(context, found.pin.at, found.pin.color);
-            found.texts.forEach((label) => drawLabel(context, label));
-            const picked = id === this.drawings.selected || id === this.drawings.draft?.id;
-            if (picked) this.handlesOf(drawing, found).forEach((p) => this.handle(context, p, background));
+            if (this.editor?.id === id) this.editor.place(rectangleLabel(found.pixels, style, inkOf(style, background)));
+            else found.texts.forEach((label) => drawLabel(context, label));
+            const picked = this.drawings.isPicked(id);
+            if (picked) this.handlesOf(drawing, found).forEach((p) => this.handle(context, p, background, !!found.tool.side || found.tool.name === "rectangle"));
             if (!picked && !found.tool.always) continue;
             const market = { ...this.shown()!, placeOf: (time: number) => this.places.placeOf(time), since: (time: number) => this.finer.since(time) };
             found.tool.notes?.(found.pixels, { points: drawing.points, style }, market).forEach((note) => write(context, note));
+          }
+          if (this.marquee) {
+            const [a, b] = this.marquee;
+            context.fillStyle = "rgba(41,98,255,.10)";
+            context.strokeStyle = BLUE;
+            context.lineWidth = 1;
+            context.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+            context.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
           }
         }),
     }),
@@ -367,15 +462,16 @@ export class Painter implements ISeriesPrimitive<Time> {
     context.lineJoin = "miter";
   }
 
-  private handle(context: CanvasRenderingContext2D, at: Handle, background: string) {
+  private handle(context: CanvasRenderingContext2D, at: Handle, background: string, box: boolean) {
     const { x, y } = sharp(at, 1);
+    const radius = box ? 5.5 : HANDLE;
     context.beginPath();
-    if (at.square) context.roundRect(x - HANDLE, y - HANDLE, 2 * HANDLE, 2 * HANDLE, 3);
-    else context.arc(x, y, HANDLE, 0, 2 * Math.PI);
+    if (at.square) context.roundRect(x - radius, y - radius, 2 * radius, 2 * radius, 3);
+    else context.arc(x, y, radius, 0, 2 * Math.PI);
     context.fillStyle = background;
     context.fill();
     context.strokeStyle = BLUE;
-    context.lineWidth = 1.5;
+    context.lineWidth = box ? 2 : 1.5;
     context.stroke();
   }
 

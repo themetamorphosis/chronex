@@ -2,7 +2,7 @@
 // stand-in for the source. Runs on Linux, on Windows and on a Mac. `CHRONEX_APP` is the program, else the one from `make ready`.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer as httpServer, request } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -40,11 +40,11 @@ test("Windows shows the chronex logo for the program", { skip: !WINDOWS && "only
   }
 });
 
-function run(program = downloaded, args) {
+function run(program = downloaded, args, stdin = "ignore") {
   args ??= ["--port", port, "--browser", browser, "--source", `http://127.0.0.1:${source.address().port}`, "--retry-wait", "0"];
   // Started from another folder than its own, as an icon does.
   const env = { ...process.env, HOME: home, XDG_DATA_HOME: home, XDG_CONFIG_HOME: join(home, "config"), LOCALAPPDATA: home };
-  const child = spawn(program, args, { cwd: tmpdir(), env, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(program, args, { cwd: tmpdir(), env, stdio: [stdin, "pipe", "pipe"] });
   child.output = "";
   for (const stream of [child.stdout, child.stderr]) stream.on("data", (text) => (child.output += text));
   child.ended = new Promise((done) => child.on("close", done));
@@ -274,5 +274,30 @@ test("uninstalling in the app asks once, then nothing is left, also while prices
   } finally {
     slow = 0;
     await close();
+  }
+});
+
+test("the Windows update helper replaces a running copy after it closes and starts the replacement", { skip: !WINDOWS }, async () => {
+  const staged = join(folder, ".chronex-update-test.exe");
+  copyFileSync(built, downloaded);
+  appendFileSync(downloaded, "previous build");
+  copyFileSync(built, staged);
+  const previous = await start();
+  const { version } = await get("/api/version");
+  const helper = run(staged, ["--finish-update", downloaded, "--resume-after-update", ...previous.spawnargs.slice(1)], "pipe");
+  helper.stdin.end("1");
+  assert.ok(statSync(downloaded).size > statSync(built).size);
+
+  try {
+    await stop(previous);
+    await until("the replacement executable", () => statSync(downloaded).size === statSync(built).size, 15_000);
+    await until("the restarted app", async () => (await get("/api/version").catch(() => null))?.version === version, 20_000);
+    assert.ok(readFileSync(downloaded).equals(readFileSync(built)));
+    await until("the update helper to clean up", () => !existsSync(staged), 20_000);
+  } finally {
+    const reply = await fetch(`${url()}/api/uninstall`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: '{"everything":true}',
+    }).catch(() => null);
+    if (reply?.ok) await helper.ended;
   }
 });

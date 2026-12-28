@@ -107,9 +107,11 @@ chronex opens in a window of its own (in Brave, Chrome, Chromium or Edge; withou
 and from 1 year to everything since May 2003, and click **Fetch**. A bar shows how far it is and how long it still takes. The prices come from Dukascopy, for free. All of EURUSD day by day can take hours: choose **Ready-made file** instead, and how many years, to get it in seconds or minutes. You can stop
 at any time and go on later. For more history afterwards, click **Price data** in the right bar.
 
-chronex downloads nothing by itself. For newer prices, click **Price data** in the right bar: **Ready-made file** gets the newest upload of EURUSD, and **Dukascopy** gets the days up to yesterday. To stop chronex, close the small text window that opened with it.
+To download newer prices, click **Price data** in the right bar. **Ready-made file** gets the newest upload of EURUSD, and **Dukascopy** gets the days up to yesterday. To stop chronex, close the small text window that opened with it.
 
-**A newer version:** stop chronex and do the same again. Your prices and your work stay, because they are in a folder of their own:
+**A newer version.** Starting with v0.1.9, the ready-made app checks for updates when it opens. If it offers an update, click **Install update** to download and install it. Chronex restarts and refreshes the page when it is ready. If you use v0.1.8 or earlier, close chronex and follow the steps above for your system once to get the updater. On Windows, replace the old `chronex.exe`.
+
+Your prices and saved work stay in their own folder:
 `%LOCALAPPDATA%\chronex` on Windows, `~/.local/share/chronex` on Linux, `~/Library/Application Support/chronex` on a Mac.
 
 ### Uninstall

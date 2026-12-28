@@ -80,6 +80,127 @@ test("a star in every group takes a tool out of the bar and puts it back at the 
   assert.deepEqual(page.errors, []);
 });
 
+const cursorAt = async (x, y, expected) => {
+  await page.move(x, y);
+  const cursor = await page.run(`getComputedStyle(document.elementFromPoint(${x}, ${y})).cursor`);
+  if (expected !== "none") assert.match(cursor, /^url\("data:image\/svg/);
+  assert.equal(cursor.split(", ").at(-1), expected, `cursor at ${x}, ${y}`);
+};
+
+test("rectangle cursors follow the handle direction and the centered label opens for typing", async () => {
+  await begin({ drawing: { magnet: false } });
+  await favorite("Rectangle");
+  await page.dragTo([900, 500], [600, 700]);
+  await drawn(1);
+  await cursorAt(600, 500, "nwse-resize");
+  await cursorAt(900, 700, "nwse-resize");
+  await cursorAt(600, 700, "nesw-resize");
+  await cursorAt(900, 500, "nesw-resize");
+  await cursorAt(750, 500, "ns-resize");
+  await cursorAt(600, 600, "ew-resize");
+  await cursorAt(680, 650, "pointer");
+  await cursorAt(750, 600, "text");
+  await page.click(750, 600);
+  await until("inline editor", () => has(".inline-label:focus"));
+  assert.ok(!(await has(".text-settings, dialog[open]")));
+  const [x, y] = await page.run(`(() => {const b = document.activeElement.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]})()`);
+  near(x, 750, 4, "centered horizontally");
+  near(y, 600, 2, "centered vertically");
+  await page.type("Supply");
+  await page.key("Enter");
+  await changed("rectangle label", (d) => d.style.text === "Supply");
+  await page.key("Escape");
+  await cursorAt(750, 600, "text");
+  await cursorAt(450, 500, "none");
+  await page.dragTo([680, 650], [720, 670], {
+    during: async () => assert.match(await page.run("getComputedStyle(document.elementFromPoint(720, 670)).cursor"), /, grabbing$/),
+  });
+  await cursorAt(720, 670, "pointer");
+  assert.deepEqual(page.errors, []);
+});
+
+test("rectangle text is editable in place and formatting is optional", async () => {
+  await begin({ drawing: { magnet: false } });
+  await favorite("Rectangle");
+  await page.dragTo([600, 500], [900, 700]);
+  await drawn(1);
+  await page.type("Demand");
+  await page.click(350, 400);
+  await changed("saved on blur", (d) => d.style.text === "Demand");
+  await page.click(750, 600);
+  await until("edit in place", () => has(".inline-label:focus"));
+  await page.type(" more");
+  await page.key("Escape");
+  assert.equal((await saved())[0].style.text, "Demand");
+  await inStyleBar("Text");
+  await until("text tab", () => has(".rectangle-settings[open] textarea"));
+  await press('.rect-type [title="Bold"]');
+  await press(".rect-panel footer button", "Cancel");
+  assert.ok(!(await saved())[0].style.bold);
+  await inStyleBar("Text");
+  await press('.rect-type [title="Bold"]');
+  await press('.rect-type [title="Italic"]');
+  await page.run(`(() => {const it = document.querySelector('[aria-label="Text alignment"]'); it.value="right"; it.dispatchEvent(new Event("change", {bubbles:true}));})()`);
+  await press(".rect-save");
+  await changed("formatted", (d) => d.style.bold && d.style.italic && d.style.align === "right");
+  await cursorAt(875, 600, "text");
+  assert.deepEqual(page.errors, []);
+});
+
+test("long and short position cursors distinguish width, target, stop and moving", async () => {
+  await begin({ drawing: { magnet: false } });
+  for (const title of ["Long position", "Short position"]) {
+    await favorite(title);
+    await page.click(800, 500);
+    await drawn(1);
+    await cursorAt(800, 420, "nwse-resize");
+    await cursorAt(940, 420, "nesw-resize");
+    await cursorAt(800, 580, "nesw-resize");
+    await cursorAt(940, 580, "nwse-resize");
+    await cursorAt(870, 420, "ns-resize");
+    await cursorAt(870, 580, "ns-resize");
+    await cursorAt(940, 500, "ew-resize");
+    await cursorAt(870, 530, "pointer");
+    await page.key("Delete");
+    await drawn(0);
+    await cursorAt(870, 530, "none");
+  }
+  assert.deepEqual(page.errors, []);
+});
+
+test("all four position corners resize time and price together for buys and sells", async () => {
+  await begin({ drawing: { magnet: false } });
+  for (const title of ["Long position", "Short position"]) {
+    await favorite(title);
+    await page.click(800, 500);
+    const [original] = await drawn(1);
+    const top = title === "Long position" ? 1 : 2;
+    let before = original.points;
+    for (const [from, to, level, edge] of [
+      [[940, 420], [1000, 380], top, 3],
+      [[800, 580], [740, 620], 3 - top, 0],
+      [[740, 380], [800, 420], top, 0],
+      [[1000, 620], [940, 580], 3 - top, 3],
+    ]) {
+      await page.dragTo(from, to);
+      const { points } = await changed("both axes resized", (d) =>
+        d.points[edge].time !== before[edge].time && d.points[level].price !== before[level].price);
+      assert.equal(Math.sign(points[edge].time - before[edge].time), Math.sign(to[0] - from[0]));
+      assert.equal(Math.sign(points[level].price - before[level].price), Math.sign(from[1] - to[1]));
+      assert.equal(points[0].price, original.points[0].price);
+      assert.equal(points[3].price, points[0].price);
+      assert.equal(points[3 - level].price, before[3 - level].price);
+      assert.equal(points[3 - edge].time, before[3 - edge].time);
+      assert.equal(points[1].time, points[0].time);
+      assert.equal(points[2].time, points[0].time);
+      before = points;
+    }
+    await page.key("Delete");
+    await drawn(0);
+  }
+  assert.deepEqual(page.errors, []);
+});
+
 test("rectangle: its color, behind the candles, all handles, Shift, and the same on 15m", async () => {
   await begin();
   await page.shortcut("KeyR", ALT + SHIFT);
@@ -96,7 +217,7 @@ test("rectangle: its color, behind the candles, all handles, Shift, and the same
   assert.ok(dark > 50, `${dark} dark pixels`);
 
   // By the inside: all of it moves. By an edge: only that edge. By a corner: that corner.
-  await page.dragTo([750, 880], [750, 780], { modifiers: CTRL });
+  await page.dragTo([750, 880], [750, 780]);
   const moved = await changed("moved up", (d) => d.points[0].price > made.points[0].price);
   assert.ok(moved.points[1].price > made.points[1].price);
   near((await box(BOX)).top, first.top - 100, 2, "100 higher");
@@ -146,16 +267,17 @@ test("long position: one click, the user's colors, every handle, and the distanc
   await page.click((up.left + up.right) / 2, 340);
   await until("its bar", () => has('.style-bar[aria-label="Long position"]'));
   assert.ok(!(await has(".place-order")), "without a replay there is nothing to place");
-  await page.dragTo([up.left, up.top], [up.left + 30, up.top - 60], { modifiers: CTRL });
+  const middle = (up.left + up.right) / 2;
+  await page.dragTo([middle, up.top], [middle + 30, up.top - 60], { modifiers: CTRL });
   const higher = await changed("a higher target", (d) => prices(d)[1] > target);
   assert.deepEqual([higher.points[0], higher.points[2], higher.points[3]], [made.points[0], made.points[2], made.points[3]]);
-  await page.dragTo([up.left, down.bottom + 1], [up.left, down.bottom + 30], { modifiers: CTRL });
+  await page.dragTo([middle, down.bottom + 1], [middle, down.bottom + 30], { modifiers: CTRL });
   const lower = await changed("a lower stop loss", (d) => prices(d)[2] < stop);
   await page.dragTo([up.right, 300], [up.right + 60, 350], { modifiers: CTRL });
   const wider = await changed("wider", (d) => d.points[3].time > made.points[3].time);
   assert.deepEqual(prices(wider), prices(lower));
   const apart = (d) => [1, 2].map((i) => Math.round((prices(d)[i] - prices(d)[0]) * 1e5));
-  await page.dragTo([1160, 340], [1290, 467], { modifiers: CTRL });
+  await page.dragTo([1160, 340], [1290, 467]);
   const moved = await changed("moved", (d) => prices(d)[0] < entry);
   assert.deepEqual(apart(moved), apart(lower), "the same distances");
   assert.equal(new Set(moved.points.slice(0, 3).map((p) => p.time)).size, 1);

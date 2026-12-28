@@ -8,7 +8,7 @@ const PAD = 6;
 const HEAD = 8;
 const HIGH = 16;
 
-const fontOf = ({ size }: Label) => `${size}px ${FONT}`;
+export const fontOf = ({ size, bold, italic }: Label) => `${italic ? "italic " : ""}${bold ? "bold " : ""}${size}px ${FONT}`;
 let ruler: CanvasRenderingContext2D | undefined;
 
 /** The rectangle a text takes. */
@@ -38,11 +38,12 @@ export function drawLabel(context: CanvasRenderingContext2D, label: Label) {
     context.fill();
   }
   context.font = fontOf(label);
-  context.textAlign = "left";
+  context.textAlign = label.lineAlign ?? "left";
+  const x = left + (label.lineAlign === "center" ? width / 2 : label.lineAlign === "right" ? width - pad : pad);
   context.textBaseline = "middle";
   context.fillStyle = label.plate ? textOn(label.color) : label.color;
   const line = Math.round(label.size * 1.3);
-  label.lines.forEach((text, i) => context.fillText(text, left + pad, top + pad + line * (i + 0.5)));
+  label.lines.forEach((text, i) => context.fillText(text, x, top + pad + line * (i + 0.5)));
 }
 
 export const onPin = ({ x, y }: Pixel, at: Pixel) => Math.hypot(x - at.x, y - (at.y - HIGH / 2)) <= HIGH * 0.75;

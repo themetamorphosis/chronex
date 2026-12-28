@@ -1,4 +1,5 @@
 import {
+  CrosshairMode,
   HistogramSeries,
   MismatchDirection,
   PriceScaleMode,
@@ -46,6 +47,10 @@ const MANY = 200;
 
 /** Draws the candles the way the user chose: type, colors and timezone. It never decides which candles. */
 export class Prices {
+  showCrosshair(show: boolean) {
+    this.chart.applyOptions({ crosshair: { mode: show ? CrosshairMode.Normal : CrosshairMode.Hidden } });
+  }
+
   readonly cut = new CutLine(() => this.candles.length - 1);
   readonly trades = new TradeLines(
     (time) => this.indexOf(time),

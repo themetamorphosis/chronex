@@ -65,6 +65,7 @@ late: build
 drawings: build
 	node web/tests/drawings.units.test.mjs
 	node web/tests/drawings.test.mjs
+	node web/tests/gestures.test.mjs
 
 favorites: build
 	node web/tests/favorites.units.test.mjs

@@ -36,7 +36,7 @@ async function threeClicks(group, title, tool, inside) {
   await until("no bar", async () => !(await has(".style-bar")));
   await page.click(...inside);
   await until("its bar", () => has(`.style-bar[aria-label="${title}"]`));
-  await page.dragTo(inside, [inside[0], inside[1] + 50], { modifiers: CTRL });
+  await page.dragTo(inside, [inside[0], inside[1] + 50]);
   const moved = await changed("moved down", (d) => d.points.every((p, i) => p.price < made.points[i].price));
   await page.reload();
   await until("the chart", () => has(".legend"));

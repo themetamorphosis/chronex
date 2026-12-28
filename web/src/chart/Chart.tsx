@@ -9,7 +9,7 @@ import { recall, remember, type Axis } from "../memory";
 import type { Move, Side } from "../api";
 import type { Clock } from "../replay/Clock";
 import type { Trading } from "../replay/useReplay";
-import { BUY, REPLAY, RESET, SELL, SETTINGS } from "../icons";
+import { BUY, HORIZONTAL_LINE, REPLAY, RESET, SELL, SETTINGS } from "../icons";
 import { ContextMenu, type Item } from "../toolbar/ContextMenu";
 import { useKeys } from "../toolbar/useKeys";
 import { fitting } from "../trading/lines";
@@ -70,7 +70,7 @@ export function Chart({ view, appearance, selecting, onStart, trading, onOrder, 
   const [menu, setMenu] = useState<{ auto: boolean }>();
   const [pointed, setPointed] = useState<Pointed>();
   const [problem, setProblem] = useState<string>();
-  const [candleMenu, setCandleMenu] = useState<{ x: number; y: number; start?: Start; price?: number }>();
+  const [candleMenu, setCandleMenu] = useState<{ x: number; y: number; start?: Start; price?: number; quick?: boolean }>();
   const used = useIndicators(indicators).length;
   const start = useRef({ axis, appearance });
 
@@ -189,6 +189,22 @@ export function Chart({ view, appearance, selecting, onStart, trading, onOrder, 
     ];
   };
 
+  const quickActions = (price: number): Item[][] => {
+    const text = format.price(price, decimals);
+    return [
+      [{ title: `Horizontal line at ${text}`, icon: HORIZONTAL_LINE, choose: () => {
+        const shown = drawn.current?.shown();
+        if (!shown || shown.symbol !== drawings.symbol) return;
+        drawings.pick("horizontal-line");
+        drawings.sketch(drawings.start("horizontal-line", [{ time: shown.candles.at(-1)![0], price }]));
+        drawings.finish();
+        drawings.pick();
+      } }],
+      trading ? ordersAt(price) : [],
+      [{ title: `Copy price ${text}`, choose: () => void copyPrice(text) }],
+    ];
+  };
+
   const placePosition = (side: Side, { entry, target, stop }: { entry: number; target: number; stop: number }) => {
     const { bid, ask } = trading!.quotes;
     // At exactly the current price no order can wait.
@@ -223,7 +239,7 @@ export function Chart({ view, appearance, selecting, onStart, trading, onOrder, 
         <IndicatorLayer indicators={indicators} chart={chart.current!} prices={drawn.current!} tf={pointed.tf} time={pointed.candle?.[0]} low={trading !== undefined} onResize={(change) => history.current?.hold(change)} />
       )}
       {pointed && (
-        <DrawingLayer drawings={drawings} prices={drawn.current!} box={box} symbol={pointed.symbol} zone={appearance.zone} resting={selecting} onZoom={(from, to) => history.current?.zoom(from, to)} onPosition={trading && placePosition} />
+        <DrawingLayer drawings={drawings} prices={drawn.current!} box={box} symbol={pointed.symbol} zone={appearance.zone} resting={selecting} onPrice={candleMenu || menu ? undefined : (at, price) => setCandleMenu({ ...at, price, quick: true })} onZoom={(from, to) => history.current?.zoom(from, to)} onPosition={trading && placePosition} />
       )}
       {pointed && trading && (
         <>
@@ -241,7 +257,7 @@ export function Chart({ view, appearance, selecting, onStart, trading, onOrder, 
           onAuto={setAuto}
         />
       )}
-      {candleMenu && <ContextMenu x={candleMenu.x} y={candleMenu.y} groups={offers(candleMenu)} onClose={() => setCandleMenu(undefined)} />}
+      {candleMenu && <ContextMenu x={candleMenu.x} y={candleMenu.y} groups={candleMenu.quick && candleMenu.price ? quickActions(candleMenu.price) : offers(candleMenu)} onClose={() => setCandleMenu(undefined)} />}
       {children}
       {problem && <p className="problem">{problem}</p>}
     </main>

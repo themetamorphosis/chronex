@@ -13,6 +13,7 @@ mod results;
 mod sessions;
 mod start;
 mod uninstall;
+mod update;
 
 use std::{
     collections::HashMap,
@@ -43,7 +44,14 @@ download   fills missing days up to yesterday; run it again to continue after a 
 share      makes the ready-made EUR_USD files in the folder share, one for every year. See upload.sh";
 
 fn main() -> ExitCode {
-    match run(std::env::args().skip(1).collect()) {
+    let mut args = std::env::args_os().skip(1).peekable();
+    #[cfg(windows)]
+    if args.peek().is_some_and(|arg| arg == "--finish-update") {
+        args.next();
+        return update::finish(args);
+    }
+    let resumed = args.next_if(|arg| arg == "--resume-after-update").is_some();
+    match run(args.map(|arg| arg.into_string().expect("arguments must be valid UTF-8")).collect(), resumed) {
         Ok(()) => ExitCode::SUCCESS,
         Err(problem) => {
             eprintln!("FAILED: {problem}");
@@ -55,7 +63,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(args: Vec<String>) -> Result<(), String> {
+fn run(args: Vec<String>, resumed: bool) -> Result<(), String> {
     let mut words = Vec::new();
     let mut options = HashMap::new();
     let mut args = args.into_iter();
@@ -83,7 +91,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             let page = Page::find(options.remove("web"));
             let browser = options.remove("browser");
             no_more(&options)?;
-            start::run(data, page, port, browser, sources)
+            start::run(data, page, port, browser, sources, resumed)
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         ["install"] => {
@@ -99,7 +107,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             };
             let page = Page::find(options.remove("web"));
             no_more(&options)?;
-            let (app, _) = api::app(&here(), page, sources, None)?;
+            let (app, _) = api::app(&here(), page, sources, None, None)?;
             let listener = api::listen(port).map_err(|e| format!("can't use port {port}: {e}"))?;
             api::serve(app, listener)
         }

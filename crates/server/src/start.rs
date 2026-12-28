@@ -6,10 +6,11 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::Arc,
     time::Duration,
 };
 
-use crate::{api, fetch::Sources, page::Page};
+use crate::{api, fetch::Sources, page::Page, update::Updater};
 
 const PORTS: Range<u16> = 8080..8090;
 /// Another chronex can be loading its prices, and answers when it is done.
@@ -26,6 +27,7 @@ pub fn run(
     port: Option<u16>,
     browser: Option<String>,
     sources: Sources,
+    resumed: bool,
 ) -> Result<(), String> {
     // Only the ready-made program with its own folder can be uninstalled.
     let named = data.is_some();
@@ -41,10 +43,18 @@ pub fn run(
         }
     };
     println!("Starting chronex. Prices and saved work are in {}", data.display());
-    let (app, _) = api::app(&data, page, sources, own)?;
-    open(listener.local_addr().map_err(|e| e.to_string())?.port(), browser);
+    let address = listener.local_addr().map_err(|e| e.to_string())?;
+    let updater =
+        own.as_ref().and_then(|_| Updater::new((port.unwrap_or(0) == 0).then_some(address.port()))).map(Arc::new);
+    let (app, _) = api::app(&data, page, sources, own, updater.clone())?;
+    if !resumed {
+        open(address.port(), browser);
+    }
     println!("Close this window to stop chronex.");
-    api::serve(app, listener)
+    let Some(updater) = updater else { return api::serve(app, listener) };
+    let signal = updater.clone();
+    api::serve_until(app, listener, async move { signal.wait().await })?;
+    updater.restart()
 }
 
 /// Away from the program, so that a newer version finds it.

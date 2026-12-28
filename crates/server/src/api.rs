@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    future::Future,
     net::TcpListener,
     path::{Path, PathBuf},
     sync::Arc,
@@ -25,6 +26,7 @@ use crate::fetch::{self, Fetch, Sources};
 use crate::page::Page;
 use crate::sessions::{self, Sessions};
 use crate::uninstall;
+use crate::update::Updater;
 
 pub const MOST: usize = 5000;
 /// Year 2100. Later times are treated as this one.
@@ -34,7 +36,13 @@ pub type Prices = Arc<Vec<(Symbol, Vec<Minute>)>>;
 pub type Reply = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
 /// The whole app, with the prices loaded. `own` is the folder that uninstalling deletes, if that is offered.
-pub fn app(data: &Path, page: Page, sources: Sources, own: Option<PathBuf>) -> Result<(Router, Arc<Fetch>), String> {
+pub fn app(
+    data: &Path,
+    page: Page,
+    sources: Sources,
+    own: Option<PathBuf>,
+    updater: Option<Arc<Updater>>,
+) -> Result<(Router, Arc<Fetch>), String> {
     let history = data.join("history");
     std::fs::create_dir_all(&history).map_err(|e| format!("{}: {e}", history.display()))?;
     page.check()?;
@@ -44,7 +52,7 @@ pub fn app(data: &Path, page: Page, sources: Sources, own: Option<PathBuf>) -> R
         move || everything(&data, &page)
     })?;
     keep_backups(data);
-    let app = app.merge(uninstall::router(fetch.clone(), own));
+    let app = app.merge(uninstall::router(fetch.clone(), own)).merge(crate::update::router(fetch.clone(), updater));
     Ok((app.layer(middleware::from_fn(only_here)), fetch))
 }
 
@@ -67,12 +75,20 @@ pub fn listen(port: u16) -> std::io::Result<TcpListener> {
 }
 
 pub fn serve(app: Router, listener: TcpListener) -> Result<(), String> {
+    serve_until(app, listener, std::future::pending())
+}
+
+pub fn serve_until(
+    app: Router,
+    listener: TcpListener,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), String> {
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime.block_on(async {
         let listener = tokio::net::TcpListener::from_std(listener).map_err(|e| e.to_string())?;
         println!("Running at http://{}", listener.local_addr().map_err(|e| e.to_string())?);
-        axum::serve(listener, app).await.map_err(|e| e.to_string())
+        axum::serve(listener, app).with_graceful_shutdown(shutdown).await.map_err(|e| e.to_string())
     })
 }
 

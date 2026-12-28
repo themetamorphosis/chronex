@@ -132,11 +132,16 @@ async function connect(address) {
     }
     if (log && method === "Network.requestWillBeSent" && params.request.url.includes("/api/"))
       log.push({ id: params.requestId, url: params.request.url, sent: order++, body: params.request.postData });
-    if (log && method === "Network.loadingFinished") {
+    // A rapid interval switch cancels the previous fetch. Chromium sends
+    // loadingFailed instead of loadingFinished, with no response body to read.
+    const aborted = method === "Network.loadingFailed" && params.canceled && params.errorText === "net::ERR_ABORTED";
+    if (log && (method === "Network.loadingFinished" || aborted)) {
       const entry = log.find((e) => e.id === params.requestId);
       if (entry) {
         entry.done = order++;
-        entry.answer = send("Network.getResponseBody", { requestId: entry.id }).then(({ body }) => JSON.parse(body));
+        entry.answer = aborted
+          ? Promise.reject(new Error(`Canceled request: ${entry.url}`))
+          : send("Network.getResponseBody", { requestId: entry.id }).then(({ body }) => JSON.parse(body));
         entry.answer.catch(() => {}); // Whoever reads it sees the problem.
       }
     }
@@ -210,6 +215,11 @@ async function connect(address) {
     text: (selector) => run(`document.querySelector(${JSON.stringify(selector)})?.innerText.replace(/\\s+/g, " ")`),
     async move(x, y) {
       await mouse("mouseMoved", x, y);
+      await settle();
+    },
+    async arrow(key) {
+      const windowsVirtualKeyCode = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[key];
+      for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode });
       await settle();
     },
     async click(x, y) {

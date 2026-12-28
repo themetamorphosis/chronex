@@ -56,7 +56,7 @@ struct Now {
     problem: Option<String>,
     /// How many times the prices have changed, so the page knows when to ask for them again.
     updates: u32,
-    /// The app is being deleted.
+    /// The app is being updated or deleted.
     closed: bool,
 }
 
@@ -150,6 +150,9 @@ impl Fetch {
         let started = Instant::now();
         loop {
             let mut now = self.now();
+            if now.closed {
+                return Err("chronex is already shutting down.".into());
+            }
             match &now.running {
                 Some(progress) => progress.stop(),
                 None => {
@@ -164,6 +167,17 @@ impl Fetch {
             std::thread::sleep(Duration::from_millis(50));
         }
         *self.app.write().unwrap_or_else(PoisonError::into_inner) = Router::new();
+        Ok(())
+    }
+
+    /// Lets the current price download finish and keeps a new one from starting while the app restarts.
+    pub fn prepare_update(&self, install: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        let mut now = self.now();
+        if now.closed || now.running.is_some() {
+            return Err("Wait for the price download to finish or stop it, then try the update again.".into());
+        }
+        install()?;
+        now.closed = true;
         Ok(())
     }
 

@@ -71,6 +71,10 @@ export const getOwnFolder = () => get<{ folder: string | null }>("/api/uninstall
 /** The server ends afterwards. `left` is what it couldn't delete, and why. */
 export const uninstall = () => post<{ left: string[] }>("/api/uninstall", { everything: true });
 
+export const checkUpdate = () => get<{ version: string | null }>("/api/update");
+export const installUpdate = (version: string) => post<{ restarting: true }>("/api/update", { version });
+export const runningVersion = () => ask<{ version: string }>("/api/version", { cache: "no-store", signal: AbortSignal.timeout(3000) });
+
 export interface CandlePage {
   /** Oldest first. */
   candles: Candle[];

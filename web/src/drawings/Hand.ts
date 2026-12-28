@@ -1,3 +1,4 @@
+import { plotCursor } from "./cursors";
 import type { Drawings } from "./Drawings";
 import { simplify } from "./geometry";
 import type { Pixel, Point } from "./model";
@@ -17,6 +18,7 @@ interface Grip {
   /** Where it went down. */
   from: Pixel;
   moved: boolean;
+  click?: () => void;
   move: (at: Pixel) => void;
   drop: () => void;
 }
@@ -28,7 +30,9 @@ export class Hand {
   /** Something else that can be dragged and lies above the drawings. */
   busyAt: (y: number) => boolean = () => false;
   private grip?: Grip;
+  private snapped = false;
   private at?: Pixel;
+  private quickMeasure = false;
   private keys = { ctrlKey: false, shiftKey: false };
 
   constructor(
@@ -38,6 +42,7 @@ export class Hand {
     private readonly onMenu: (at: Pixel, id: string) => void,
   ) {
     // Before the chart takes the mouse for scrolling.
+    box.addEventListener("mouseleave", this.leave);
     box.addEventListener("mousedown", this.press, true);
     box.addEventListener("contextmenu", this.menu, true);
     window.addEventListener("mousemove", this.move);
@@ -48,6 +53,8 @@ export class Hand {
   }
 
   dispose() {
+    this.leave();
+    this.box.removeEventListener("mouseleave", this.leave);
     this.box.removeEventListener("mousedown", this.press, true);
     this.box.removeEventListener("contextmenu", this.menu, true);
     window.removeEventListener("mousemove", this.move);
@@ -77,16 +84,60 @@ export class Hand {
 
   /** Control turns the magnet on or off for a moment, Shift holds the line at 45 degrees. */
   private point(at: Pixel, from?: Point, square?: boolean) {
+    const origin = this.keys.shiftKey && !this.quickMeasure ? from : undefined;
+    return this.snap(at, origin) ?? this.painter.pointAt(at, origin, square);
+  }
+
+  /** Hover and placement share the same target, even before there is a draft. */
+  private snap(at: Pixel, origin?: Point) {
     const { magnet, strength } = this.drawings.options;
     // Zooming takes the place itself, not the nearest price of a candle.
-    const snaps = magnet !== this.keys.ctrlKey && toolOf(this.drawings.tool ?? "")?.passing !== "zooms";
-    return this.painter.pointAt(at, snaps ? strength : undefined, this.keys.shiftKey ? from : undefined, square);
+    const tool = toolOf(this.drawings.tool ?? "");
+    const active = magnet !== this.keys.ctrlKey && !origin && !tool?.freehand && tool?.passing !== "zooms";
+    const snap = active ? this.painter.snapAt(at, strength) : undefined;
+    this.preview(at, snap);
+    return snap;
+  }
+
+  private preview(at: Pixel, snap?: Point) {
+    if (!snap && !this.snapped) return;
+    if (!this.isInside(at)) return this.leave();
+    this.painter.crosshairAt(at, snap);
+    this.snapped = !!snap;
+  }
+
+  private leave = () => {
+    this.snapped = false;
+    this.box.style.removeProperty("--plot-cursor");
+  };
+
+  private hover(at: Pixel) {
+    const found = this.painter.under(at);
+    const mode = this.drawings.cursor;
+    const cursor = mode === "Eraser" ? "eraser" : found?.handle === undefined && this.busyAt(at.y) ? "ns-resize"
+      : found && !this.drawings.isLocked(found.drawing) ? found.cursor : mode === "Arrow" ? "default" : mode === "Dot" ? "dot" : "none";
+    this.box.style.setProperty("--plot-cursor", plotCursor(cursor));
+  }
+
+  refreshCursor() {
+    if (this.drawings.tool !== "measure") this.quickMeasure = false;
+    if (!this.at || this.grip) return;
+    if (this.resting) return this.leave();
+    if (!this.isInside(this.at)) return this.leave();
+    if (!this.drawings.tool) {
+      this.preview(this.at);
+      this.hover(this.at);
+    } else {
+      this.box.style.removeProperty("--plot-cursor");
+      if (!this.drawings.draft) this.snap(this.at);
+    }
   }
 
   private press = (e: MouseEvent) => {
     if (e.button !== 0 || this.resting || this.grip) return;
     const at = this.where(e);
     if (!this.isInside(at)) return;
+    this.at = at;
     this.keys = e;
     const { drawings } = this;
     drawings.forget();
@@ -95,6 +146,32 @@ export class Hand {
       return this.place(at);
     }
     const found = this.painter.hit(at);
+    const multi = e.ctrlKey || e.metaKey;
+    if (drawings.cursor === "Eraser") {
+      this.take(e);
+      if (found && !drawings.isLocked(found.drawing)) drawings.remove([found.drawing]);
+      return;
+    }
+    if (!found && multi) {
+      this.take(e);
+      this.grip = {
+        from: at, moved: false,
+        move: (to) => this.painter.selectArea([at, to]),
+        drop: () => {
+          this.painter.selectArea();
+          const inside = this.painter.inside(at, this.at!);
+          drawings.selectMany([...drawings.selection, ...inside.map((d) => d.id)]);
+        },
+        click: () => drawings.select(),
+      };
+      return;
+    }
+    if (!found && e.shiftKey) {
+      this.take(e);
+      drawings.pick("measure");
+      this.quickMeasure = true;
+      return this.place(at);
+    }
     if (!found || (found.handle === undefined && this.busyAt(at.y))) {
       // At once, also when the chart is moved with it.
       drawings.select();
@@ -102,23 +179,56 @@ export class Hand {
     }
     this.take(e);
     const { drawing, handle } = found;
-    drawings.select(drawing.id);
     const still = { from: at, moved: false, move: () => {}, drop: () => {} };
-    if (drawings.isLocked(drawing)) return void (this.grip = still);
+    const selected = drawings.selection.has(drawing.id);
+    if (!multi && !selected) drawings.select(drawing.id);
+    if (drawings.isLocked(drawing)) {
+      this.grip = { ...still, click: () => multi ? drawings.toggle(drawing.id) : drawings.select(drawing.id) };
+      return;
+    }
 
     const { points } = drawing;
-    const put = (points: readonly Point[]) => drawings.sketch({ ...drawing, points });
+    if (handle !== undefined) {
+      const { drag, across } = toolOf(drawing.tool)!;
+      this.box.style.setProperty("--plot-cursor", plotCursor(found.cursor));
+      this.grip = {
+        ...still,
+        click: () => { if (multi) drawings.toggle(drawing.id); },
+        move: (to) => {
+          const moved = this.point(to, drag ? across?.(points, handle) : points[handle ? handle - 1 : 1], drag !== undefined);
+          if (!moved) return;
+          const next = drag ? drag(points, handle, moved, this.painter.shown()!.decimals) : points.map((p, i) => (i === handle ? moved : p));
+          drawings.sketch({ ...drawing, points: next });
+        },
+        drop: () => this.finish(),
+      };
+      return;
+    }
+
     const place = this.painter.placeAt(at.x) ?? 0;
-    const move = (to: Pixel) => {
-      if (handle !== undefined) {
-        const { drag, across } = toolOf(drawing.tool)!;
-        const moved = this.point(to, drag ? across?.(points, handle) : points[handle ? handle - 1 : 1], drag !== undefined);
-        if (!moved) return;
-        return put(drag ? drag(points, handle, moved, this.painter.shown()!.decimals) : points.map((p, i) => (i === handle ? moved : p)));
-      }
-      put(this.painter.moved(drawing, (this.painter.placeAt(to.x) ?? place) - place, to.y - at.y));
+    const source = selected ? drawings.chosen.filter((d) => this.painter.isVisible(d)) : [drawing];
+    const targets = multi ? drawings.copies(source) : source;
+    const editText = found.cursor === "text" || (drawing.tool === "rectangle" && e.detail === 2);
+    this.box.style.setProperty("--plot-cursor", multi ? "copy" : plotCursor("grabbing"));
+    this.grip = {
+      ...still,
+      click: () => {
+        if (multi) return drawings.toggle(drawing.id);
+        drawings.select(drawing.id);
+        if (editText) drawings.onEditText?.();
+      },
+      move: (to) => {
+        if (source.some(drawings.isLocked)) return;
+        let by = (this.painter.placeAt(to.x) ?? place) - place;
+        let down = to.y - at.y;
+        if (this.keys.shiftKey) {
+          if (Math.abs(to.x - at.x) >= Math.abs(down)) down = 0;
+          else by = 0;
+        }
+        drawings.sketchMany(targets.map((d) => ({ ...d, points: this.painter.moved(d, by, down) })));
+      },
+      drop: () => drawings.commit(),
     };
-    this.grip = { ...still, move, drop: () => this.finish() };
   };
 
   private take(e: MouseEvent) {
@@ -234,8 +344,14 @@ export class Hand {
       if (grip.moved) grip.move(at);
     } else if (drawings.tool && !this.resting) {
       if (drawings.draft) this.follow(at);
+      else this.refreshCursor();
     } else {
-      this.painter.under(this.isInside(at) ? at : undefined);
+      this.snapped = false;
+      if (!this.resting && this.isInside(at)) this.hover(at);
+      else {
+        this.leave();
+        this.painter.under();
+      }
     }
   }
 
@@ -247,8 +363,10 @@ export class Hand {
       this.keys = e;
       this.moveTo(at);
       this.grip = undefined;
-      // A click without moving only selects.
+      // A drag across a label moves its drawing. A click edits the label.
       if (grip.moved || this.drawings.tool) grip.drop();
+      else grip.click?.();
+      this.refreshCursor();
     }
   };
 
@@ -261,7 +379,9 @@ export class Hand {
 
   /** The button is still down, but until it goes down again there is nothing to move any more. */
   private letGo() {
-    if (this.grip) this.grip = { ...this.grip, moved: false, move: () => {}, drop: () => {} };
+    this.quickMeasure = false;
+    this.painter.selectArea();
+    if (this.grip) this.grip = { ...this.grip, moved: false, click: undefined, move: () => {}, drop: () => {} };
   }
 
   /** Escape. */
@@ -273,6 +393,7 @@ export class Hand {
 
   private finish() {
     const { draft, symbol } = this.drawings;
+    this.quickMeasure = false;
     this.drawings.finish();
     if (!draft || !symbol) return;
     for (const point of new Set(draft.points)) {
@@ -294,7 +415,7 @@ export class Hand {
     const found = this.painter.hit(at);
     if (!found) return;
     this.take(e);
-    this.drawings.select(found.drawing.id);
+    if (!this.drawings.selection.has(found.drawing.id)) this.drawings.select(found.drawing.id);
     this.onMenu(at, found.drawing.id);
   };
 }

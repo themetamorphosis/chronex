@@ -35,7 +35,16 @@ export interface Style {
   risk?: number;
   /** Of a Fibonacci. */
   levels?: Level[];
-  /** Of a text or note: what it says, and how large. */
+  /** Label formatting is independent of a rectangle’s border. */
+  textColor?: string;
+  bold?: boolean;
+  italic?: boolean;
+  align?: Label["align"];
+  placement?: "inside" | "above" | "below";
+  hiddenUnits?: string[];
+  extendLeft?: boolean;
+  extendRight?: boolean;
+  middle?: { color: string; width: number; dash: Dash };
   text?: string;
   size?: number;
 }
@@ -92,6 +101,9 @@ export interface Label {
   size: number;
   /** On a plate of its color. */
   plate?: boolean;
+  bold?: boolean;
+  italic?: boolean;
+  lineAlign?: Label["align"];
 }
 
 /** The inside of any other shape. */
@@ -103,7 +115,7 @@ export interface Area {
 /** What a tool draws that needs more than its points on the screen. */
 export interface Shapes {
   /** Each with its own color. */
-  lines?: [from: Pixel, to: Pixel, color?: string, dash?: Dash][];
+  lines?: [from: Pixel, to: Pixel, color?: string, dash?: Dash, width?: number][];
   boxes?: Box[];
   areas?: Area[];
   texts?: Label[];
@@ -111,6 +123,7 @@ export interface Shapes {
 }
 
 export interface View {
+  width: number;
   /** Null where the axis has no place for the price. */
   y: (price: number) => number | null;
   text: (price: number) => string;
@@ -122,6 +135,7 @@ export interface View {
 
 export interface Handle extends Pixel {
   square?: boolean;
+  cursor?: string;
 }
 
 /** What a tool may know about the prices. */
@@ -178,8 +192,8 @@ export interface Tool {
   /** Behind the candles. A click inside selects it too. */
   boxes?: (points: Pixel[], style: Style) => Box[];
   shapes?: (points: Pixel[], drawing: Pick<Drawing, "points" | "style">, view: View) => Shapes;
-  /** It is there to say something, so it is selected once placed, to be typed in. */
-  text?: boolean;
+  /** True opens the editor on placement. Optional labels wait for a click. */
+  text?: boolean | "optional";
   notes?: (points: Pixel[], drawing: Pick<Drawing, "points" | "style">, market: Market) => Note[];
   /** Where it can be taken hold of, if that isn't at its points. */
   handles?: (points: Pixel[]) => Handle[];
@@ -223,5 +237,14 @@ export const isStyle = (style: Partial<Style> | undefined): style is Style =>
   (style!.account === undefined || isAccount(style!.account)) &&
   (style!.risk === undefined || isRisk(style!.risk)) &&
   (style!.levels === undefined || isLevels(style!.levels)) &&
+  (style!.extendLeft === undefined || typeof style!.extendLeft === "boolean") &&
+  (style!.extendRight === undefined || typeof style!.extendRight === "boolean") &&
+  (style!.middle === undefined || (isColor(style!.middle?.color) && WIDTHS.includes(style!.middle.width) && DASHES.includes(style!.middle.dash))) &&
+  (style!.textColor === undefined || (style!.textColor !== "auto" && isColor(style!.textColor))) &&
+  (style!.bold === undefined || typeof style!.bold === "boolean") &&
+  (style!.italic === undefined || typeof style!.italic === "boolean") &&
+  (style!.align === undefined || ["left", "center", "right"].includes(style!.align)) &&
+  (style!.placement === undefined || ["inside", "above", "below"].includes(style!.placement)) &&
+  (style!.hiddenUnits === undefined || (Array.isArray(style!.hiddenUnits) && style!.hiddenUnits.every((unit) => ["m", "h", "D", "W", "M"].includes(unit)))) &&
   (style!.text === undefined || (typeof style!.text === "string" && style!.text.length <= MOST_TEXT)) &&
   (style!.size === undefined || (style!.size >= 8 && style!.size <= 72));
