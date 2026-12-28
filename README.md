@@ -109,7 +109,7 @@ at any time and go on later. For more history afterwards, click **Price data** i
 
 To download newer prices, click **Price data** in the right bar. **Ready-made file** gets the newest upload of EURUSD, and **Dukascopy** gets the days up to yesterday. To stop chronex, close the small text window that opened with it.
 
-**A newer version.** Starting with v0.1.9, the ready-made app checks for updates when it opens. If it offers an update, click **Install update** to download and install it. Chronex restarts and refreshes the page when it is ready. If you use v0.1.8 or earlier, close chronex and follow the steps above for your system once to get the updater. On Windows, replace the old `chronex.exe`.
+**A newer version.** Starting with v0.1.10, the ready-made app checks for updates when it opens. If it offers an update, click **Install update** to download and install it. Chronex restarts and refreshes the page when it is ready. If you use v0.1.8 or earlier, close chronex and follow the steps above for your system once to get the updater. On Windows, replace the old `chronex.exe`.
 
 Your prices and saved work stay in their own folder:
 `%LOCALAPPDATA%\chronex` on Windows, `~/.local/share/chronex` on Linux, `~/Library/Application Support/chronex` on a Mac.

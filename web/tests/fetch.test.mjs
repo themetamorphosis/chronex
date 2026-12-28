@@ -172,7 +172,8 @@ test("during a replay it adds older prices, waits out a refusal, and the replay 
   const before = await now();
 
   source.delay = 5;
-  source.refuse = 6;
+  // One refusal exercises the wait and keeps the multi-year fixture moving.
+  source.refuse = 1;
   await press("Price data", ".right");
   await says("EURUSD");
   assert.match(await text(), /1 year Already here/);
