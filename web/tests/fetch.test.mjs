@@ -172,15 +172,15 @@ test("during a replay it adds older prices, waits out a refusal, and the replay 
   const before = await now();
 
   source.delay = 5;
-  // One refusal exercises the wait and keeps the multi-year fixture moving.
-  source.refuse = 1;
+  // Keep refusing until the UI has observed the backoff.
+  source.refuse = Infinity;
   await press("Price data", ".right");
   await says("EURUSD");
   assert.match(await text(), /1 year Already here/);
   await press("3 years");
   const requests = await page.record();
   await press("Fetch");
-  await says("The source is busy", 10_000);
+  try { await says("The source is busy", 10_000); } finally { source.refuse = 0; }
   // The app can be used meanwhile, and the button tells how far it is.
   await page.key("Escape");
   assert.equal(await page.run(`document.querySelector("${WINDOW}")`), null);

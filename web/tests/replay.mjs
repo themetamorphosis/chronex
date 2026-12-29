@@ -7,6 +7,11 @@ const { price } = await source("format.ts");
 
 export const at = (text) => Date.parse(text) / 1000;
 export const ask = async (path) => (await fetch(`${app.url}${path}`)).json();
+export const deleteDrawings = (symbol, drawings) => ({
+  symbol,
+  base: Object.fromEntries(drawings.map((d) => [d.id, d])),
+  ids: drawings.map((d) => d.id),
+});
 export const memory = () => page.run(`JSON.parse(localStorage.getItem("chronex"))`);
 export const ohlc = ([, o, h, l, c], decimals = 5) =>
   ["O", "H", "L", "C"].map((name, i) => name + price([o, h, l, c][i], decimals)).join(" ");

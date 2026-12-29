@@ -27,7 +27,7 @@ pub struct Asked {
 impl Asked {
     pub fn read(query: &HashMap<String, String>) -> Result<Asked, String> {
         const SESSIONS: [&str; 3] = ["asia", "london", "new_york"];
-        known_only(query.keys(), &[&["zone", "revision"], &SESSIONS[..]].concat())?;
+        known_only(query.keys(), &[&["zone", "revision", "snapshot"], &SESSIONS[..]].concat())?;
         let zone = match query.get("zone") {
             Some(name) => name.parse().map_err(|_| format!("Unknown timezone \"{name}\"."))?,
             None => Tz::UTC,
@@ -157,8 +157,8 @@ pub fn csv(account: &Account, notes: &Notes, asked: &Asked) -> String {
             format!("{:.1}", pips(account, &t)),
             t.r.map_or(String::new(), |r| format!("{r:.2}")),
             if t.unclear { "yes" } else { "" }.to_string(),
-            note.tags.join("; "),
-            note.text.clone(),
+            spreadsheet(note.tags.join("; ")),
+            spreadsheet(note.text.clone()),
         ];
         text += &cells.map(cell).join(",");
         text += "\r\n";
@@ -174,6 +174,15 @@ fn exact(value: f64, least: usize) -> String {
         text.pop();
     }
     if text.trim_matches(['-', '0', '.']).is_empty() { text.trim_start_matches('-').to_string() } else { text }
+}
+
+fn spreadsheet(text: String) -> String {
+    let first = text.trim_start_matches(|c: char| c.is_whitespace() || c.is_control() || c == '\u{feff}');
+    if first.starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠']) || text.starts_with(['\t', '\n', '\r']) {
+        format!("'{text}")
+    } else {
+        text
+    }
 }
 
 fn cell(text: String) -> String {

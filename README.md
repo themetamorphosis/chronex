@@ -199,6 +199,16 @@ yourself. Every day you use the app, it saves a copy in the folder `backups` nex
 
 To go back to one, stop the app, delete `app.db` and `app.db-journal` if it is there, copy the day you want from `backups`, and rename the copy to `app.db`.
 
+Keep the `replay-history` folder with `app.db` when you back up or move your data. Daily database backups share this folder.
+Sessions on the same symbol and price version share one compressed file. Existing sessions use the prices available
+on their first launch after upgrading. Earlier changes to those prices cannot be recovered automatically.
+
+To refresh a ready-made year, select it and tick **Re-download selected years to apply corrections**. Existing replays
+keep their saved prices, including their original end of history. New sessions use the updated prices. To try an existing
+replay on updated prices, send a local API request such as `POST /api/sessions/1/migrate` with JSON
+`{"name":"Corrected replay"}`. This creates a separate session at the same time with the same actions. It leaves
+notes and tags with the original because fills may differ. If any action no longer works, the copy is rejected.
+
 ## Credits
 
 Charts are drawn by [Lightweight Charts](https://github.com/tradingview/lightweight-charts), under the Apache License 2.0. See

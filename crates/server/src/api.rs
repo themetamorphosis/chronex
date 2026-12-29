@@ -94,30 +94,43 @@ pub fn serve_until(
 
 /// The app with the prices that the files have now. Built again when there are new ones.
 fn everything(data: &Path, page: &Page) -> Result<Router, String> {
-    let prices = Arc::new(load_prices(&data.join("history"))?);
+    let (prices, versions) = load_prices(&data.join("history"))?;
+    let archive = Arc::new(crate::archive::Archive::new(data, prices.clone(), versions));
     let file = data.join("app.db");
-    let app = router(prices.clone()).merge(sessions::router(Sessions::open(&file, prices.clone())?));
-    let app = app.merge(drawings::router(Drawings::open(&file, prices.clone())?));
-    let app = app.merge(crate::indicators::router(&file, prices)?);
+    let app = router(prices.clone()).merge(sessions::router(Sessions::open(&file, prices.clone(), archive.clone())?));
+    let app = app.merge(drawings::router(Drawings::open(&file, prices.clone(), archive.clone())?));
+    let app = app.merge(crate::indicators::router(&file, prices, archive)?);
     Ok(page.serve(app))
 }
 
 /// A symbol without a file isn't there yet. A file that can't be read is a mistake.
-fn load_prices(history: &Path) -> Result<Vec<(Symbol, Vec<Minute>)>, String> {
+type Loaded = (Prices, HashMap<&'static str, String>);
+fn load_prices(history: &Path) -> Result<Loaded, String> {
     let prices = std::thread::scope(|scope| {
         SYMBOLS
             .map(|s| (s, history.join(s.file_name())))
             .into_iter()
             .filter(|(_, file)| !matches!(file.try_exists(), Ok(false)))
-            .map(|(s, file)| (s, scope.spawn(move || crate::load(&file, s))))
+            .map(|(s, file)| {
+                (
+                    s,
+                    scope.spawn(move || {
+                        let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+                        let rows =
+                            tv_core::read(&bytes[..], s.decimals).map_err(|e| format!("{}: {e}", file.display()))?;
+                        Ok::<_, String>((rows, crate::archive::key(&bytes)))
+                    }),
+                )
+            })
             .collect::<Vec<_>>()
             .into_iter()
             .map(|(s, job)| Ok((s, job.join().map_err(|_| "loading prices crashed")??)))
             .collect::<Result<Vec<_>, String>>()
     })?;
+    let (prices, versions): (Vec<_>, _) = prices.into_iter().map(|(s, (rows, key))| ((s, rows), (s.id, key))).unzip();
     match prices.iter().find(|(_, minutes)| minutes.is_empty()) {
         Some((s, _)) => Err(format!("The {} file has no prices in it", s.name)),
-        None => Ok(prices),
+        None => Ok((Arc::new(prices), versions)),
     }
 }
 

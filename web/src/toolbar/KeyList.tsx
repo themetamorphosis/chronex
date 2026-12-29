@@ -24,6 +24,7 @@ const GROUPS: [title: string, keys: [key: string, does: string][]][] = [
     [
       ["Shift+Down", "Play or pause"],
       ["Shift+Right", "Step forward"],
+      ["Ctrl+Space", "Step forward"],
       ["Shift+Left", "Step back"],
     ],
   ],

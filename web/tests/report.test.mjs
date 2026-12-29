@@ -358,3 +358,20 @@ test("trades without a stop loss, and only winners", async () => {
   await picture("report-one-share");
   assert.deepEqual(page.errors, []);
 });
+
+test("a note changed in another window refreshes both parts of the HTML export", async () => {
+  const id = await manyTrades({ start: at("2025-01-06T07:00Z"), count: 3 });
+  await openReport(id);
+  await catchFiles();
+  const note = "updated-during-report";
+  const saved = await fetch(`${app.url}/api/sessions/${id}/notes/1`, {
+    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ note, tags: [] }),
+  });
+  assert.ok(saved.ok);
+  await press(".report .save > button");
+  await press(".save-menu button", "Web page");
+  const html = await (await caught()).text();
+  const data = JSON.parse(html.match(/<script[^>]*id="report-data"[^>]*>(.*?)<\/script>/s)[1]);
+  assert.equal(data.data.results.trades[0].note, note);
+  assert.ok(data.csv.text.includes(note));
+});

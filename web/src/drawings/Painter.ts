@@ -336,7 +336,7 @@ export class Painter implements ISeriesPrimitive<Time> {
     const visible = this.visible().filter((d) => d !== this.drawings.passed);
     const selected = current && visible.includes(current) ? this.formOf(current) : undefined;
     // Visible handles of the selected drawing take priority over overlapping drawings.
-    if (current && selected && !selected.tool.freehand && !this.drawings.isLocked(current)) {
+    if (current && selected && !this.drawings.isLocked(current)) {
       const hit = handleAt(at, selected.handles);
       if (hit) return { drawing: current, ...hit };
     }
@@ -345,15 +345,15 @@ export class Painter implements ISeriesPrimitive<Time> {
       const form = drawing === current ? selected : this.formOf(drawing);
       if (!form) continue;
       const { tool, style } = form;
-      if (tool.resizeEdges && !this.drawings.isLocked(drawing)) {
+      if (!this.drawings.isLocked(drawing)) {
         // Corners win over the two adjacent edges. Other drawings still respect layer order.
         if (drawing !== current) {
-          const hit = handleAt(at, form.handles, true);
+          const hit = handleAt(at, form.handles, !!tool.side);
           if (hit) return { drawing, ...hit };
         }
         let nearest = REACH;
         let edge;
-        for (const [a, b, handle] of tool.resizeEdges(form.pixels, style, this.area().width)) {
+        for (const [a, b, handle] of tool.resizeEdges?.(form.pixels, style, this.area().width) ?? []) {
           const gap = distance(at, [a, b]);
           if (gap <= nearest) {
             nearest = gap;
@@ -459,7 +459,7 @@ export class Painter implements ISeriesPrimitive<Time> {
             const picked = this.drawings.isPicked(id);
             const box = !!found.tool.resizeEdges;
             const hover = id === this.over && !this.drawings.draft && !this.drawings.tool;
-            if (picked || (box && hover && !this.drawings.isLocked(drawing) && this.drawings.cursor !== "Eraser")) {
+            if (picked || (hover && !this.drawings.isLocked(drawing) && this.drawings.cursor !== "Eraser")) {
               const controls = this.handlesOf(drawing, found);
               // Reduce the painted size on tight boxes without shrinking the mouse target.
               let radius = HANDLE;

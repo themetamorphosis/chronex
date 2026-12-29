@@ -22,6 +22,7 @@ interface Props {
 
 /** How much history to have, and how far fetching it is. */
 export function PriceData({ symbols, prices: { state, problem, start, startReady, stop }, onClose, onGone }: Props) {
+  const [refresh, setRefresh] = useState(false);
   const [pickedReady, setPickedReady] = useState<boolean>();
   const running = state?.running ?? false;
   const share = state?.share ?? 0;
@@ -104,6 +105,7 @@ export function PriceData({ symbols, prices: { state, problem, start, startReady
           ))}
         </div>
       )}
+      {ready && own && !running && <label><input type="checkbox" checked={refresh} onChange={(e) => setRefresh(e.target.checked)} /> Re-download selected years to apply corrections</label>}
       {ready && <p className="ready">EURUSD up to the newest upload. Much faster than Dukascopy. Download again later to get the days that were added.</p>}
       {ready !== undefined && (
         <div className="amounts" role="radiogroup" aria-label="How much history">
@@ -135,7 +137,7 @@ export function PriceData({ symbols, prices: { state, problem, start, startReady
               Stop
             </button>
           ) : (
-            <button className="pick active" onClick={() => (ready ? startReady(from) : start(from, pairs))}>
+            <button className="pick active" onClick={() => (ready ? startReady(from, refresh) : start(from, pairs))}>
               {ready ? "Download" : "Fetch"}
             </button>
           )}

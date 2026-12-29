@@ -63,7 +63,7 @@ export const getFetch = () => get<Fetching>("/api/history");
 /** `from` is a day like 2021-12-23. */
 export const startFetch = (from: string, symbols: string[]) => post<Fetching>("/api/history", { from, symbols });
 /** Gets the ready-made files from that day on. */
-export const startReady = (from: string) => post<Fetching>("/api/history", { ready: true, from });
+export const startReady = (from: string, refresh = false) => post<Fetching>("/api/history", { ready: true, from, refresh });
 export const stopFetch = () => send<Fetching>("DELETE", "/api/history", {});
 
 /** The folder that uninstalling deletes, or null where the app can't be uninstalled. */
@@ -94,9 +94,11 @@ export async function getCandles(
   range: { before?: number; after?: number; limit: number },
   signal: AbortSignal,
   session?: number,
+  snapshot?: string,
 ): Promise<CandlePage> {
   const load = (part: object) => {
     const query = new URLSearchParams({ symbol, tf });
+    if (snapshot) query.set("snapshot", snapshot);
     for (const [name, value] of Object.entries(part)) query.set(name, String(value));
     return get<CandlePage>(`${session === undefined ? "/api" : `/api/sessions/${session}`}/candles?${query}`, signal);
   };
@@ -288,6 +290,9 @@ export interface ClosedTrade {
   tags: string[];
 }
 export interface Results {
+  snapshot: string;
+  revision: string;
+  now: number;
   statistics: Statistics;
   /** Parts of 1, of the starting balance and of the highest balance. */
   return: number;
@@ -305,7 +310,8 @@ export interface Results {
 /** `zone` and `starts` say which weekday, hour and session a trade belongs to. Refused with 412 like an order. */
 export const getResults = (id: number, revision: string, zone: string, starts: Record<string, string>, signal: AbortSignal) =>
   get<Results>(`/api/sessions/${id}/results?${new URLSearchParams({ zone, ...starts, revision })}`, signal);
-export const csvAddress = (id: number, revision: string, zone: string) => `/api/sessions/${id}/trades.csv?${new URLSearchParams({ zone, revision })}`;
+export const csvAddress = (id: number, revision: string, zone: string, snapshot?: string) =>
+  `/api/sessions/${id}/trades.csv?${new URLSearchParams({ zone, revision, ...(snapshot && { snapshot }) })}`;
 /** The file and its name. */
 export async function getFile(address: string) {
   const reply = await fetch(address).catch(() => {
@@ -321,8 +327,8 @@ export const saveNote = (id: number, trade: number, opening: number, part: { not
 
 export const getDrawings = (symbol: string) => get<Drawing[]>(`/api/drawings?${new URLSearchParams({ symbol })}`);
 /** Adds these, or puts them in place of the ones with the same id. */
-export const saveDrawings = (symbol: string, drawings: Drawing[]) => send<{ saved: number }>("PUT", "/api/drawings", { symbol, drawings });
-export const deleteDrawings = (symbol: string, ids: string[]) => send<{ deleted: number }>("DELETE", "/api/drawings", { symbol, ids });
+export const saveDrawings = (symbol: string, drawings: Drawing[], base: Record<string, Drawing | null>) => send<{ saved: number }>("PUT", "/api/drawings", { symbol, drawings, base });
+export const deleteDrawings = (symbol: string, ids: string[], base: Record<string, Drawing | null>) => send<{ deleted: number }>("DELETE", "/api/drawings", { symbol, ids, base });
 /** For each time how many candles start at or before it, as far as the session may tell, and when the last of those and the next one start. */
 export const getPlaces = async (symbol: string, tf: string, times: number[], session?: number) => {
   const query = new URLSearchParams({ symbol, tf, times: times.join(","), around: "true", ...(session !== undefined && { session: String(session) }) });

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { until } from "./browser.mjs";
 import { ALT, app, JUNE, open, page, press, setInput } from "./looks.mjs";
-import { ask, has } from "./replay.mjs";
+import { ask, deleteDrawings, has } from "./replay.mjs";
 
 const CTRL = 2;
 const RED = "#e6474e";
@@ -13,7 +13,7 @@ const STYLES = Object.fromEntries(TOOLS.map((tool) => [tool, { color: RED, width
 const saved = async () => (await ask("/api/drawings?symbol=EUR_USD")).sort((a, b) => a.order - b.order);
 const send = (method, body) =>
   fetch(`${app.url}/api/drawings`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
-const clear = async () => send("DELETE", { symbol: "EUR_USD", ids: (await saved()).map((d) => d.id) });
+const clear = async () => send("DELETE", deleteDrawings("EUR_USD", await saved()));
 const begin = async () => (await clear(), await open({ tf: "4h", place: JUNE, drawing: { styles: STYLES } }, "4h"));
 const drawn = (count) => until(`${count} saved drawings`, async () => { const list = await saved(); return list.length === count && list; });
 const AREA = { left: 58, top: 145, right: 1800, bottom: 1005 };

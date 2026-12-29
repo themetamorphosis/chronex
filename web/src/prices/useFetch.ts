@@ -8,7 +8,7 @@ export interface PriceFetch {
   state?: Fetching;
   problem?: string;
   start: (from: string, symbols: string[]) => void;
-  startReady: (from: string) => void;
+  startReady: (from: string, refresh?: boolean) => void;
   stop: () => void;
 }
 
@@ -52,7 +52,7 @@ export function useFetch(onNew: () => void): PriceFetch {
     state,
     problem,
     start: (from, symbols) => void ask(() => startFetch(from, symbols)),
-    startReady: (from) => void ask(() => startReady(from)),
+    startReady: (from, refresh) => void ask(() => startReady(from, refresh)),
     stop: () => void ask(stopFetch),
   };
 }

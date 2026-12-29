@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { csvAddress, getFile, getSession, Refusal, type ClosedTrade, type Session } from "../api";
+import { csvAddress, getFile, getResults, getSession, Refusal, type ClosedTrade, type Results, type Session } from "../api";
 import type { Look, ThemeName } from "../chart/look";
 import { download } from "../chart/saveImage";
 import type { Trading } from "../replay/useReplay";
@@ -27,7 +27,7 @@ const TABS = ["Positions", "Trades", "Results"] as const;
 export function BottomPanel({ session, trading, decimals, zone, starts, theme, look, onShow }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Positions");
   const { results, problem, setFailed, refresh } = useResults(session, trading, zone, starts, tab === "Results");
-  const [report, setReport] = useState<Session>();
+  const [report, setReport] = useState<{ session: Session; results: Results }>();
   const address = csvAddress(session, trading.revision, zone);
   const explain = async (e: Error) => {
     setFailed(e.message);
@@ -46,7 +46,12 @@ export function BottomPanel({ session, trading, decimals, zone, starts, theme, l
   const openReport = async () => {
     trading.pause();
     try {
-      setReport(await getSession(session));
+      const data = await trading.inTurn(async ({ revision }) => {
+        const info = await getSession(session);
+        const latest = await getResults(session, revision, zone, starts, new AbortController().signal);
+        return { session: info, results: latest };
+      });
+      setReport(data);
       setFailed(undefined);
     } catch (e) {
       await explain(e as Error);
@@ -83,8 +88,8 @@ export function BottomPanel({ session, trading, decimals, zone, starts, theme, l
           </a>
         )}
       </header>
-      {report && results && results.trades.length > 0 && (
-        <SessionReport session={report} results={results} decimals={decimals} zone={zone} theme={theme} look={look} csv={() => getFile(address)} onClose={() => setReport(undefined)} />
+      {report && report.results.trades.length > 0 && (
+        <SessionReport starts={starts} session={report.session} results={report.results} decimals={decimals} zone={zone} theme={theme} look={look} onClose={() => setReport(undefined)} />
       )}
       {tab === "Positions" && <TradePanel trading={trading} decimals={decimals} />}
       {tab !== "Positions" && (

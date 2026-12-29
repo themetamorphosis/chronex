@@ -111,16 +111,19 @@ fn drawings_are_kept_per_symbol_exactly_as_they_were() {
     let mut server = Server::new("kept");
     let of = |server: &Server, symbol: &str| server.get(&format!("/api/drawings?symbol={symbol}"));
     assert_eq!(of(&server, "EUR_USD"), (200, json!([])));
-    let save = |list: Value| json!({ "symbol": "EUR_USD", "drawings": list });
+    let save = |list: Value| json!({ "symbol": "EUR_USD", "drawings": list, "base":{"a":null,"b":null} });
     assert_eq!(server.put(save(json!([line("a", 1.1), line("b", 1.2)]))), (200, json!({ "saved": 2 })));
-    assert_eq!(server.put(save(json!([line("a", 1.071234567)]))), (200, json!({ "saved": 1 })));
+    assert_eq!(
+        server.put(json!({"symbol":"EUR_USD","drawings":[line("a",1.071234567)],"base":{"a":line("a",1.1)}})),
+        (200, json!({ "saved": 1 }))
+    );
     let expected = (200, json!([line("a", 1.071234567), line("b", 1.2)]));
     assert_eq!(of(&server, "EUR_USD"), expected);
     server.start();
     assert_eq!(of(&server, "EUR_USD"), expected, "after a crash");
     assert_eq!(of(&server, "XAU_USD"), (200, json!([])));
 
-    let gone = |symbol: &str, ids: Value| json!({ "symbol": symbol, "ids": ids });
+    let gone = |symbol: &str, ids: Value| json!({ "symbol": symbol, "ids": ids, "base":{"a":line("a",1.071234567),"never":null} });
     assert_eq!(server.delete(gone("XAU_USD", json!(["a"]))), (200, json!({ "deleted": 0 })));
     assert_eq!(server.delete(gone("EUR_USD", json!(["a", "never"]))), (200, json!({ "deleted": 1 })));
     assert_eq!(of(&server, "EUR_USD"), (200, json!([line("b", 1.2)])));
@@ -202,4 +205,20 @@ fn places_count_candles_and_tell_nothing_after_now() {
     for wrong in ["&tf=5m&times=", "&tf=5m&times=a", "&tf=5x&times=1", "&tf=5m", "&tf=5m&times=1&session=99"] {
         assert_eq!(places(wrong).0, 400, "{wrong}");
     }
+}
+
+#[test]
+fn stale_edits_and_deletes_are_atomic() {
+    let server = Server::new("conflict");
+    let update = |base: Value, price: f64| {
+        server.put(json!({"symbol":"EUR_USD","base":{"a":base},"drawings":[line("a",price)]})).0
+    };
+    assert_eq!(update(Value::Null, 1.1), 200);
+    assert_eq!(update(line("a", 1.1), 1.2), 200);
+    assert_eq!(update(line("a", 1.1), 1.3), 412);
+    let delete = |base| server.delete(json!({"symbol":"EUR_USD","base":{"a":base},"ids":["a"]})).0;
+    assert_eq!(delete(line("a", 1.1)), 412);
+    assert_eq!(delete(line("a", 1.2)), 200);
+    assert_eq!(update(line("a", 1.2), 1.4), 412);
+    assert_eq!(server.get("/api/drawings?symbol=EUR_USD").1, json!([]));
 }

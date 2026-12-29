@@ -27,6 +27,7 @@ const MOST_WIDTH: f64 = 50.0;
 
 struct Indicators {
     prices: Prices,
+    archive: Arc<crate::archive::Archive>,
     /// For each of the symbols, in the same order.
     notes: Vec<Checkpoints>,
     db: Mutex<Connection>,
@@ -39,11 +40,12 @@ enum Asked {
     Moment(Tz, NaiveTime),
 }
 
-pub fn router(file: &Path, prices: Prices) -> Result<Router, String> {
+pub fn router(file: &Path, prices: Prices, archive: Arc<crate::archive::Archive>) -> Result<Router, String> {
     let db = Connection::open(file).map_err(|e| format!("can't use {}: {e}", file.display()))?;
     let app = Arc::new(Indicators {
         notes: prices.iter().map(|_| Checkpoints::default()).collect(),
         prices,
+        archive,
         db: Mutex::new(db),
     });
     let find = async |State(app): State<Arc<Indicators>>, Query(query): Query<HashMap<String, String>>| -> Reply {
@@ -67,7 +69,14 @@ impl Indicators {
             Some(other) => return Err(wrong(format!("\"candles\" can only be heikin, not \"{other}\"."))),
         };
         let needed = |name| api::needed(query, name).map_err(wrong);
-        let (symbol, minutes) = api::find_symbol(&self.prices, needed("symbol")?).map_err(wrong)?;
+        let name = needed("symbol")?;
+        let source = match query.get("session").and_then(|s| s.parse().ok()) {
+            Some(id) => {
+                self.archive.prices(&self.db.lock().unwrap_or_else(PoisonError::into_inner), id, name).map_err(wrong)?
+            }
+            None => self.prices.clone(),
+        };
+        let (symbol, minutes) = api::find_symbol(&source, name).map_err(wrong)?;
         let tf: Timeframe = needed("tf")?.parse().map_err(wrong)?;
         let [from, until] = ["from", "until"].map(|name| {
             needed(name)?;
@@ -87,7 +96,14 @@ impl Indicators {
         }
         let list: Vec<_> = asked.iter().filter_map(|a| if let Asked::Study(s) = a { Some(*s) } else { None }).collect();
         let which = self.prices.iter().position(|(s, _)| s.id == symbol.id).unwrap_or_default();
-        let (times, values) = self.notes[which].studies(minutes, tf, drawn, &list, from, until);
+        let temporary;
+        let checkpoints = if Arc::ptr_eq(&source, &self.prices) {
+            &self.notes[which]
+        } else {
+            temporary = Checkpoints::default();
+            &temporary
+        };
+        let (times, values) = checkpoints.studies(minutes, tf, drawn, &list, from, until);
         let mut values = values.into_iter();
         let price = |points: i64| symbol.middle(points);
         let results: Vec<Value> = asked

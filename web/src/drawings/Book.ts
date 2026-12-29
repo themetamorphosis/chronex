@@ -8,8 +8,8 @@ export interface Change {
 
 export interface Server {
   load: () => Promise<Drawing[]>;
-  save: (drawings: Drawing[]) => Promise<unknown>;
-  remove: (ids: string[]) => Promise<unknown>;
+  save: (drawings: Drawing[], base: Record<string, Drawing | null>) => Promise<unknown>;
+  remove: (ids: string[], base: Record<string, Drawing | null>) => Promise<unknown>;
 }
 
 const RETRY_MS = 2000;
@@ -103,6 +103,35 @@ export class Book {
    * Sends what is different from what the server has. One request at a time, so an older state can never arrive
    * after a newer one, and after a problem nothing is lost.
    */
+  private base(ids: string[]) {
+    return Object.fromEntries(ids.map((id) => [id, this.saved.get(id) ?? null]));
+  }
+
+  private async resolve(ids: string[]) {
+    const latest = new Map((await this.server.load()).map((d) => [d.id, d]));
+    for (const id of ids) {
+      const remote = latest.get(id);
+      const local = this.drawings.get(id);
+      const old = this.saved.get(id);
+      if (JSON.stringify(remote) === JSON.stringify(old)) continue;
+      if (remote) this.saved.set(id, remote);
+      else this.saved.delete(id);
+      this.unsure.delete(id);
+      if (JSON.stringify(local) !== JSON.stringify(remote)) {
+        const name = local?.style.name || remote?.style.name || old?.tool || id;
+        if (window.confirm(`Another window ${remote ? "changed" : "deleted"} ${name}. OK will ${local ? "save your version over that change" : "delete the updated drawing"}. Cancel keeps the other window’s version and discards your edit.`)) continue;
+      }
+      if (remote) this.drawings.set(id, remote);
+      else this.drawings.delete(id);
+      // Old history must not resurrect the stale version after a conflict.
+      const unaffected = (changes: Change[]) => !changes.some((c) => (c.before ?? c.after)?.id === id);
+      this.done = this.done.filter(unaffected);
+      this.undone = this.undone.filter(unaffected);
+      this.sorted = undefined;
+    }
+    this.changed();
+  }
+
   private async sync() {
     if (this.busy) return;
     this.busy = true;
@@ -122,12 +151,23 @@ export class Book {
         if (!other.length && !gone.length) break;
         if (other.length) {
           for (const { id } of other) this.unsure.add(id);
-          await this.server.save(other);
+          const ids = other.map((d) => d.id);
+          try { await this.server.save(other, this.base(ids)); }
+          catch (e) {
+            if ((e as {status?: number}).status !== 412) throw e;
+            await this.resolve(ids);
+            continue;
+          }
           for (const drawing of other) (this.saved.set(drawing.id, drawing), this.unsure.delete(drawing.id));
         }
         if (gone.length) {
           for (const id of gone) this.unsure.add(id);
-          await this.server.remove(gone);
+          try { await this.server.remove(gone, this.base(gone)); }
+          catch (e) {
+            if ((e as {status?: number}).status !== 412) throw e;
+            await this.resolve(gone);
+            continue;
+          }
           for (const id of gone) (this.saved.delete(id), this.unsure.delete(id));
         }
       }

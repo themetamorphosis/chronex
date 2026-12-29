@@ -37,6 +37,7 @@ const MOST_TIMES: usize = 1000;
 
 pub struct Drawings {
     prices: Prices,
+    archive: Arc<crate::archive::Archive>,
     db: Mutex<Connection>,
     blocks: Mutex<Blocks>,
 }
@@ -75,12 +76,34 @@ pub fn router(drawings: Drawings) -> Router {
         .with_state(Arc::new(drawings))
 }
 
+// Use the full previously read value as a compare-and-swap token. Retrying an
+// already committed request after a lost response is harmless.
+fn check_base(db: &Connection, body: &Map<String, Value>, symbol: &str, id: &str, next: &Value) -> Result<(), Problem> {
+    let base = body.get("base").ok_or_else(|| {
+        Problem(StatusCode::PRECONDITION_REQUIRED, "Reload to update drawings with revision checks.".into())
+    })?;
+    let expected = base.get(id).ok_or_else(|| format!("Missing drawing revision for {id}."))?;
+    let current: Option<String> = db
+        .query_row("SELECT drawing FROM drawings WHERE symbol=?1 AND id=?2", params![symbol, id], |r| r.get(0))
+        .optional()?;
+    let value = current
+        .as_deref()
+        .map(serde_json::from_str::<Value>)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or(Value::Null);
+    if &value != expected && &value != next {
+        return Err(Problem(StatusCode::PRECONDITION_FAILED, format!("Drawing {id} changed in another window.")));
+    }
+    Ok(())
+}
+
 impl Drawings {
-    pub fn open(file: &Path, prices: Prices) -> Result<Drawings, String> {
+    pub fn open(file: &Path, prices: Prices, archive: Arc<crate::archive::Archive>) -> Result<Drawings, String> {
         let db = Connection::open(file)
             .and_then(|db| db.execute_batch(TABLE).map(|()| db))
             .map_err(|e| format!("can't use {}: {e}", file.display()))?;
-        Ok(Drawings { prices, db: Mutex::new(db), blocks: Mutex::default() })
+        Ok(Drawings { prices, archive, db: Mutex::new(db), blocks: Mutex::default() })
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
@@ -101,7 +124,7 @@ impl Drawings {
     /// place of the ones with the same id. All of them or, after a mistake, none.
     fn save(&self, body: Result<Json<Value>, JsonRejection>) -> Result<Value, Problem> {
         let body = object(body)?;
-        api::known_only(body.keys(), &["symbol", "drawings"])?;
+        api::known_only(body.keys(), &["symbol", "drawings", "base"])?;
         let (symbol, _) = api::find_symbol(&self.prices, needed_text(&body, "symbol")?)?;
         let list = body.get("drawings").and_then(Value::as_array);
         let list = list.ok_or("\"drawings\" must be a list.".to_string())?;
@@ -109,6 +132,7 @@ impl Drawings {
         let db = self.db();
         let db = db.unchecked_transaction()?;
         for (id, drawing) in ids.iter().zip(list) {
+            check_base(&db, &body, symbol.id, id, drawing)?;
             let row = params![symbol.id, id, drawing.to_string()];
             db.execute("INSERT OR REPLACE INTO drawings (symbol, id, drawing) VALUES (?1, ?2, ?3)", row)?;
         }
@@ -119,7 +143,7 @@ impl Drawings {
     /// `{symbol, ids: [...]}`. One that is already gone is no mistake.
     fn delete(&self, body: Result<Json<Value>, JsonRejection>) -> Result<Value, Problem> {
         let body = object(body)?;
-        api::known_only(body.keys(), &["symbol", "ids"])?;
+        api::known_only(body.keys(), &["symbol", "ids", "base"])?;
         let (symbol, _) = api::find_symbol(&self.prices, needed_text(&body, "symbol")?)?;
         let ids = body.get("ids").and_then(Value::as_array).map(|ids| ids.iter().map(Value::as_str));
         let ids: Option<Vec<_>> = ids.and_then(Iterator::collect);
@@ -128,6 +152,7 @@ impl Drawings {
         let db = db.unchecked_transaction()?;
         let mut deleted = 0;
         for id in ids {
+            check_base(&db, &body, symbol.id, id, &Value::Null)?;
             deleted += db.execute("DELETE FROM drawings WHERE symbol = ?1 AND id = ?2", [symbol.id, id])?;
         }
         db.commit()?;
@@ -139,7 +164,12 @@ impl Drawings {
     /// of those candles and the one after it start, or null.
     fn places(&self, query: &HashMap<String, String>) -> Result<Value, Problem> {
         api::known_only(query.keys(), &["symbol", "tf", "times", "session", "around"])?;
-        let (symbol, minutes) = api::find_symbol(&self.prices, api::needed(query, "symbol")?)?;
+        let name = api::needed(query, "symbol")?;
+        let source = match query.get("session").and_then(|s| s.parse().ok()) {
+            Some(id) => self.archive.prices(&self.db(), id, name)?,
+            None => self.prices.clone(),
+        };
+        let (symbol, minutes) = api::find_symbol(&source, name)?;
         let tf: Timeframe = api::needed(query, "tf")?.parse()?;
         let times = api::needed(query, "times")?.split(',').map(|t| t.parse::<i64>()).collect::<Result<Vec<_>, _>>();
         let times = times.ok().filter(|times| times.len() <= MOST_TIMES);
@@ -168,7 +198,7 @@ impl Drawings {
     /// Made once for each timeframe: that goes over years of minutes.
     fn blocks(&self, symbol: &Symbol, minutes: &[Minute], tf: Timeframe) -> Arc<Vec<Block>> {
         let mut known = self.blocks.lock().unwrap_or_else(PoisonError::into_inner);
-        known.entry((symbol.id, tf)).or_insert_with(|| Arc::new(blocks(minutes, tf))).clone()
+        known.entry((symbol.id, tf, minutes.as_ptr() as usize)).or_insert_with(|| Arc::new(blocks(minutes, tf))).clone()
     }
 
     fn now(&self, session: &str) -> Result<i64, Problem> {
@@ -179,7 +209,7 @@ impl Drawings {
     }
 }
 
-type Blocks = HashMap<(&'static str, Timeframe), Arc<Vec<Block>>>;
+type Blocks = HashMap<(&'static str, Timeframe, usize), Arc<Vec<Block>>>;
 
 /// A trading day, or for a longer timeframe one candle.
 struct Block {

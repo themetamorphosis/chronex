@@ -3,16 +3,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { until } from "./browser.mjs";
 import { ALT, app, JUNE, open, page, pickAxis, pickZone, press, setInput, SHIFT, shows } from "./looks.mjs";
-import { ask, at, forward, has, legend, memory, ohlc, openSession, session } from "./replay.mjs";
+import { ask, deleteDrawings, at, forward, has, legend, memory, ohlc, openSession, session } from "./replay.mjs";
 
 const CTRL = 2;
 const RED = "#e6474e";
 const saved = async (symbol = "EUR_USD") => (await ask(`/api/drawings?symbol=${symbol}`)).sort((a, b) => a.order - b.order);
 const send = (method, body) =>
   fetch(`${app.url}/api/drawings`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
-const clear = async (symbol = "EUR_USD") => send("DELETE", { symbol, ids: (await saved(symbol)).map((d) => d.id) });
+const clear = async (symbol = "EUR_USD") => send("DELETE", deleteDrawings(symbol, await saved(symbol)));
 const put = (drawings, symbol = "EUR_USD") =>
-  send("PUT", { symbol, drawings: drawings.map((d, i) => ({ locked: false, order: i + 1, style: { color: "auto", width: 1, dash: "solid" }, ...d })) });
+  send("PUT", { symbol, base: Object.fromEntries(drawings.map((d) => [d.id, null])), drawings: drawings.map((d, i) => ({ locked: false, order: i + 1, style: { color: "auto", width: 1, dash: "solid" }, ...d })) });
 const begin = async (more = {}, tf = "4h") => (await clear(), await open({ tf, place: JUNE, ...more }, tf));
 const drawn = (count) => until(`${count} saved drawings`, async () => (await saved()).length === count && saved());
 const button = (title) => press(`[title="${title}"]`);

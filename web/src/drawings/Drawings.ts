@@ -80,8 +80,8 @@ export class Drawings {
       const server = {
         // One made by a newer version of the app stays on the server, untouched.
         load: async () => (await getDrawings(symbol)).filter((drawing) => toolOf(drawing.tool)),
-        save: (list: Drawing[]) => saveDrawings(symbol, list),
-        remove: (ids: string[]) => deleteDrawings(symbol, ids),
+        save: (list: Drawing[], base: Record<string, Drawing | null>) => saveDrawings(symbol, list, base),
+        remove: (ids: string[], base: Record<string, Drawing | null>) => deleteDrawings(symbol, ids, base),
       };
       this.books.set(
         symbol,

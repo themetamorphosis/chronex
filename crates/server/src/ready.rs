@@ -83,7 +83,10 @@ fn at(path: &Path, e: std::io::Error) -> String {
 fn minutes(path: &Path, symbol: Symbol) -> Box<dyn Iterator<Item = Result<Minute, String>>> {
     let stream = File::open(path).map_err(|e| at(path, e)).and_then(|file| tv_core::stream(file, symbol.decimals));
     match stream {
-        Ok(stream) => Box::new(stream),
+        Ok(stream) => {
+            let file = path.display().to_string();
+            Box::new(stream.map(move |row| row.map_err(|e| format!("{} ({file}): {e}", symbol.id))))
+        }
         Err(e) => Box::new(std::iter::once(Err(e))),
     }
 }
@@ -101,7 +104,8 @@ pub fn share(history: &Path, folder: &Path, symbol: Symbol) -> Result<(), String
         let mut this = Year { year, bytes: 0, count: all.len(), first: first.time, last: last.time };
         let path = folder.join(this.file_name(symbol));
         let size = || fs::metadata(&path).map_or(0, |file| file.len());
-        let same = before.iter().find(|old| Year { bytes: 0, ..**old } == this).is_some_and(|old| old.bytes == size());
+        let same = before.iter().find(|old| Year { bytes: 0, ..**old } == this).is_some_and(|old| old.bytes == size())
+            && minutes(&path, symbol).eq(all.iter().copied().map(Ok));
         if !same {
             download::write_safely(&path, || all.iter().map(|m| Ok(*m)), symbol)?;
             println!("{year}: {} minutes", all.len());
@@ -143,6 +147,7 @@ pub fn run(
     from: NaiveDate,
     retry_wait: Duration,
     progress: &Progress,
+    refresh: bool,
 ) -> Result<bool, String> {
     let _lock = download::lock(history)?;
     // Left by an app that was closed in the middle of it.
@@ -153,13 +158,14 @@ pub fn run(
         }
     }
     let mut parts = Vec::new();
-    let ended = get_and_merge(history, symbol, url, from, retry_wait, progress, &mut parts);
+    let ended = get_and_merge(history, symbol, url, from, retry_wait, progress, &mut parts, refresh);
     for part in parts {
         let _ = fs::remove_file(part);
     }
     ended
 }
 
+#[allow(clippy::too_many_arguments)]
 fn get_and_merge(
     history: &Path,
     symbol: Symbol,
@@ -168,6 +174,7 @@ fn get_and_merge(
     retry_wait: Duration,
     progress: &Progress,
     parts: &mut Vec<PathBuf>,
+    refresh: bool,
 ) -> Result<bool, String> {
     let agent: ureq::Agent =
         ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(LONGEST)).build().into();
@@ -179,7 +186,7 @@ fn get_and_merge(
     let path = history.join(symbol.file_name());
     let own = if path.exists() { ends(&path, symbol)? } else { None };
     let from = from.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp().max(0) as u32;
-    let (from, missing) = missing(&list, own, from);
+    let (from, missing) = missing(&list, if refresh { None } else { own }, from);
     if missing.is_empty() {
         return Ok(false);
     }
@@ -204,7 +211,7 @@ fn get_and_merge(
         let found = ends(part, symbol).map_err(|e| {
             // What is wrong can be a whole line of rubbish, which nobody wants to read in the window.
             eprintln!("{}", e.chars().take(300).collect::<String>());
-            format!("The file of {} is damaged.", year.year)
+            format!("The file of {} is damaged. {}", year.year, e.chars().take(220).collect::<String>())
         })?;
         if found != Some((year.first, year.last)) {
             return Err(format!("The file of {} is damaged.", year.year));
@@ -220,7 +227,7 @@ fn get_and_merge(
     }
     // Mostly the new ones only follow after those that are here, or there are none here.
     let last = own.map(|(_, last)| last);
-    if own.is_none_or(|(first, _)| first <= from.saturating_add(CLOSED)) {
+    if !refresh && own.is_none_or(|(first, _)| first <= from.saturating_add(CLOSED)) {
         append(&path, last, parts, from, symbol)?;
         return Ok(true);
     }
@@ -519,7 +526,7 @@ mod tests {
         let symbol = *tv_core::SYMBOLS.iter().find(|symbol| symbol.id == SYMBOL).unwrap();
         let day = NaiveDate::from_ymd_opt(2020, 1, 1).unwrap();
         // Nobody listens there.
-        assert!(run(&folder, symbol, "http://127.0.0.1:1", day, Duration::ZERO, &Progress::default()).is_err());
+        assert!(run(&folder, symbol, "http://127.0.0.1:1", day, Duration::ZERO, &Progress::default(), false).is_err());
         assert!(mine.iter().all(|name| !folder.join(name).exists()));
         assert!(others.iter().all(|name| folder.join(name).exists()));
         fs::remove_dir_all(&folder).unwrap();

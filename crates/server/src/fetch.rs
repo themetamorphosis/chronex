@@ -92,7 +92,7 @@ async fn start(State(fetch): State<Arc<Fetch>>, body: Result<Json<Value>, JsonRe
         .map_err(|_| bad(format!("\"from\" must look like 2003-05-05 and not be later than {until}.")))?;
     if body.get("ready") == Some(&Value::Bool(true)) {
         let symbol = Symbol::find(ready::SYMBOL).expect("the app has it");
-        if !fetch.begin(true, vec![symbol], from, until) {
+        if !fetch.begin(true, vec![symbol], from, until, body.get("refresh") == Some(&Value::Bool(true))) {
             return Err(wrong(StatusCode::CONFLICT, "Prices are already being fetched.".into()));
         }
         return Ok(Json(fetch.tell()));
@@ -110,7 +110,7 @@ async fn start(State(fetch): State<Arc<Fetch>>, body: Result<Json<Value>, JsonRe
             }
         }
     };
-    if !fetch.begin(false, symbols, from, until) {
+    if !fetch.begin(false, symbols, from, until, false) {
         return Err(wrong(StatusCode::CONFLICT, "Prices are already being fetched.".into()));
     }
     Ok(Json(fetch.tell()))
@@ -130,7 +130,14 @@ impl Fetch {
     }
 
     /// Starts it, unless one is running. `ready` gets the ready-made files, and nothing from the other source.
-    fn begin(self: &Arc<Self>, ready: bool, symbols: Vec<Symbol>, from: Option<NaiveDate>, until: NaiveDate) -> bool {
+    fn begin(
+        self: &Arc<Self>,
+        ready: bool,
+        symbols: Vec<Symbol>,
+        from: Option<NaiveDate>,
+        until: NaiveDate,
+        refresh: bool,
+    ) -> bool {
         let source = self.sources.days.clone();
         let settings =
             Settings { source, from, pause: None, wait_out: true, until, retry_wait: self.sources.retry_wait };
@@ -141,7 +148,7 @@ impl Fetch {
         let progress = Arc::new(Progress::default());
         *now = Now { running: Some(progress.clone()), ready, updates: now.updates, ..Now::default() };
         let fetch = self.clone();
-        std::thread::spawn(move || fetch.run(ready, &symbols, &settings, &progress));
+        std::thread::spawn(move || fetch.run(ready, &symbols, &settings, &progress, refresh));
         true
     }
 
@@ -211,12 +218,12 @@ impl Fetch {
         Ok(())
     }
 
-    fn run(&self, ready: bool, symbols: &[Symbol], settings: &Settings, progress: &Progress) {
+    fn run(&self, ready: bool, symbols: &[Symbol], settings: &Settings, progress: &Progress, refresh: bool) {
         let work = || {
             if ready {
                 let from = settings.from.ok_or("no first day")?;
                 let Sources { ready: url, retry_wait, .. } = &self.sources;
-                if ready::run(&self.history, symbols[0], url, from, *retry_wait, progress)? {
+                if ready::run(&self.history, symbols[0], url, from, *retry_wait, progress, refresh)? {
                     self.renew()?;
                 }
                 return Ok(());

@@ -1,4 +1,5 @@
 mod api;
+mod archive;
 mod backup;
 mod download;
 mod drawings;

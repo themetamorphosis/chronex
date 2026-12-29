@@ -59,6 +59,10 @@ impl Drop for Folder {
     }
 }
 
+fn version(file: &Path) -> String {
+    let bytes = fs::read(file).unwrap();
+    ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
 fn real_file(symbol: Symbol) -> PathBuf {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/history");
     data.canonicalize().unwrap().join(symbol.file_name())
@@ -148,6 +152,7 @@ fn no_answer_has_a_minute_after_now() {
     fastrand::seed(6);
     let random_time = |minutes: &[Minute]| fastrand::u32(minutes[0].time + 60..minutes[minutes.len() - 1].time);
 
+    let versions = SYMBOLS.map(|symbol| version(&real_file(symbol)));
     let mut sessions: Vec<Value> = Vec::new();
     for i in 0..6 {
         let (symbol, minutes) = &prices[i % 2];
@@ -199,7 +204,7 @@ fn no_answer_has_a_minute_after_now() {
         assert_eq!([&moved["quotes"]["bid"], &moved["quotes"]["ask"]], [&json!(quotes[0]), &json!(quotes[1])]);
         assert_eq!(moved["quotes"].as_object().unwrap().len(), 3);
         let account = ok(server.get(&format!("{url}/account")));
-        let revision = format!("{now}.0");
+        let revision = format!("{now}.0.{}", versions[pick % 2]);
         let known = json!({
             "now": now, "account": untouched(), "quotes": moved["quotes"], "filled": [], "revision": revision,
         });
@@ -335,7 +340,7 @@ fn moving_past_the_ends() {
     assert_eq!(
         go(json!({ "to": START + 60 })),
         json!({
-            "now": START + 60, "revision": format!("{}.0", START + 60), "candles": null, "account": untouched(), "filled": [], "stopped": null,
+            "now": START + 60, "revision": format!("{}.0.{}", START + 60,version(&folder.0.join("history/EUR_USD_M1.csv.gz"))), "candles": null, "account": untouched(), "filled": [], "stopped": null,
             "quotes": { "bid": 1.07112, "ask": 1.07113, "spread": 0.1 },
         })
     );
@@ -527,6 +532,10 @@ fn no_answer_knows_what_comes_later(seed: u64, moves: usize) -> [usize; 3] {
             write(&short, s, &minutes[..minutes.partition_point(|m| m.time + 60 <= now)]);
         }
         fs::copy(folder.0.join("app.db"), short.0.join("app.db")).unwrap();
+        // Pin the independent control server to the truncated fixture, never the complete file.
+        rusqlite::Connection::open(short.0.join("app.db")).unwrap().execute("DELETE FROM replay_versions", []).unwrap();
+        let full_hash = version(&folder.0.join("history").join(symbol.file_name()));
+        let short_hash = version(&short.0.join("history").join(symbol.file_name()));
         let short = (Server::start(&short), short);
         let zone = ["UTC", "Asia/Tokyo", "America/New_York"][fastrand::usize(..3)];
         let ask = [
@@ -557,7 +566,14 @@ fn no_answer_knows_what_comes_later(seed: u64, moves: usize) -> [usize; 3] {
             format!("/api/drawings/places?{about}&times={times}&around=true"),
         ] {
             let found = ok(server.get(&path));
-            assert!(found == ok(short.0.get(&path)), "seed {seed}: {path} at {now} knows something later: {found}");
+            let mut control = ok(short.0.get(&path));
+            for key in ["revision", "snapshot"] {
+                if let Some(token) = control[key].as_str() {
+                    assert!(token.contains(&short_hash));
+                    control[key] = json!(token.replace(&short_hash, &full_hash));
+                }
+            }
+            assert!(found == control, "seed {seed}: {path} at {now} knows something later: {found}");
             values += found["times"].as_array().map_or(0, Vec::len);
         }
         trades = trades.max(ok(server.get(&format!("{url}/results")))["trades"].as_array().unwrap().len());

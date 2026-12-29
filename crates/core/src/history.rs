@@ -98,6 +98,11 @@ fn lines(mut reader: impl BufRead, decimals: u32) -> Result<impl Iterator<Item =
         number += 1;
         let text = line.trim_end();
         let minute = parse_line(text, decimals).ok_or_else(|| format!("line {number} is damaged: {text:?}"))?;
+        for [open, high, low, close] in [minute.bid, minute.ask] {
+            if low <= 0 || low > open.min(close) || high < open.max(close) {
+                return Err(format!("line {number}: invalid OHLC at {}", minute.time));
+            }
+        }
         follows(previous.replace(minute.time), minute.time)?;
         Ok(Some(minute))
     };
@@ -204,6 +209,15 @@ mod tests {
         }
         for bad in ["", "1.123456", "-1.1", "1.1x", ".5", "1.+5"] {
             assert_eq!(parse_price(bad, 5), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn invalid_prices_fail_in_full_and_streaming_reads() {
+        for bid in [[0; 4], [110000, 109000, 108000, 109000], [110000, 111000, 109000, 108000]] {
+            let file = write(Vec::new(), &[Minute { time: 120, bid, ask: [112000; 4], volume: 1 }], 5).unwrap();
+            assert!(read(&file[..], 5).unwrap_err().contains("invalid OHLC at 120"));
+            assert!(stream(&file[..], 5).unwrap().next().unwrap().is_err());
         }
     }
 

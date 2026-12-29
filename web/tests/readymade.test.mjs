@@ -215,3 +215,19 @@ test("more years are added in front, and a failure leaves the prices as they wer
   assert.equal((await send({ ready: true })).status, 400);
   assert.deepEqual(page.errors, []);
 });
+
+test("explicit refresh applies corrected prices within an already covered year", async () => {
+  const name = NAMES[1];
+  const before = times();
+  const corrected = gunzipSync(github.files[name]).toString().replace("1.10009", "1.10019");
+  github.files[name] = gzipSync(corrected, { level: 0 });
+  github.asked = [];
+  await says("Re-download selected years");
+  await page.run('document.querySelector(".price-data input[type=checkbox]").click()');
+  await press("Everything");
+  await press("Download");
+  await until("year requested", () => askedFor().includes(name), 20_000);
+  await until("refresh finished", async () => !(await state()).running, 30_000);
+  assert.ok(gunzipSync(file(NAME)).toString().includes("1.10019"));
+  assert.deepEqual(times(), before);
+});

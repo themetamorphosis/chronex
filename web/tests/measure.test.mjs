@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { until } from "./browser.mjs";
 import { app, JUNE, open, page, pickAxis, press } from "./looks.mjs";
-import { ask, has, memory } from "./replay.mjs";
+import { ask, deleteDrawings, has, memory } from "./replay.mjs";
 
 const CTRL = 2;
 const saved = async () => (await ask("/api/drawings?symbol=EUR_USD")).sort((a, b) => a.order - b.order);
 const clear = async () =>
-  fetch(`${app.url}/api/drawings`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ symbol: "EUR_USD", ids: (await saved()).map((d) => d.id) }) });
+  fetch(`${app.url}/api/drawings`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify(deleteDrawings("EUR_USD", await saved())) });
 const begin = async (more = {}) => (await clear(), await open({ tf: "4h", place: JUNE, ...more }, "4h"));
 const drawn = (count) => until(`${count} saved drawings`, async () => { const list = await saved(); return list.length === count && list; });
 const button = (title) => press(`.left [aria-label="${title}"]`);

@@ -27,6 +27,8 @@ use crate::{
 };
 
 const TABLES: &str = "
+CREATE TABLE IF NOT EXISTS report_versions(session INTEGER PRIMARY KEY, edits INTEGER NOT NULL) STRICT;
+
 CREATE TABLE IF NOT EXISTS sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -50,7 +52,13 @@ CREATE TABLE IF NOT EXISTS notes (
     note TEXT NOT NULL,
     tags TEXT NOT NULL,
     PRIMARY KEY (session, trade)
-) STRICT;";
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS report_insert AFTER INSERT ON notes BEGIN
+INSERT INTO report_versions VALUES(NEW.session,1) ON CONFLICT(session) DO UPDATE SET edits=edits+1; END;
+CREATE TRIGGER IF NOT EXISTS report_update AFTER UPDATE ON notes BEGIN
+INSERT INTO report_versions VALUES(NEW.session,1) ON CONFLICT(session) DO UPDATE SET edits=edits+1; END;
+CREATE TRIGGER IF NOT EXISTS report_delete AFTER DELETE ON notes BEGIN
+INSERT INTO report_versions VALUES(OLD.session,1) ON CONFLICT(session) DO UPDATE SET edits=edits+1; END;";
 
 /// The furthest a jump to a price looks, ten years.
 const MOST_DAYS: u64 = 3660;
@@ -59,6 +67,7 @@ const MOST_SLIPPAGE: f64 = 1000.0;
 
 pub struct Sessions {
     prices: Prices,
+    archive: Arc<crate::archive::Archive>,
     db: Mutex<Connection>,
     /// What the sessions looked like last, with their revision. Working that out goes over every minute since the first
     /// order, which can be years.
@@ -108,6 +117,7 @@ pub fn router(sessions: Sessions) -> Router {
     let delete = async |State(app): App, UrlPath(id): UrlPath<String>| reply(app.delete(&id));
     let candles =
         async |State(app): App, UrlPath(id): UrlPath<String>, Query(query): Queried| reply(app.candles(&id, &query));
+    let migrate = async |State(app): App, UrlPath(id): UrlPath<String>, body: Body| reply(app.migrate(&id, body));
     let go = async |State(app): App, UrlPath(id): UrlPath<String>, body: Body| reply(app.go(&id, body));
     let account = async |State(app): App, UrlPath(id): UrlPath<String>| reply(app.account(&id));
     let order = async |State(app): App, UrlPath(id): UrlPath<String>, body: Body| reply(app.order(&id, body));
@@ -126,6 +136,7 @@ pub fn router(sessions: Sessions) -> Router {
         .route("/api/sessions/{id}", get(open).patch(rename).delete(delete))
         .route("/api/sessions/{id}/candles", get(candles))
         .route("/api/sessions/{id}/move", post(go))
+        .route("/api/sessions/{id}/migrate", post(migrate))
         .route("/api/sessions/{id}/account", get(account))
         .route("/api/sessions/{id}/orders", post(order))
         .route("/api/sessions/{id}/results", get(results))
@@ -135,11 +146,12 @@ pub fn router(sessions: Sessions) -> Router {
 }
 
 impl Sessions {
-    pub fn open(file: &Path, prices: Prices) -> Result<Sessions, String> {
+    pub fn open(file: &Path, prices: Prices, archive: Arc<crate::archive::Archive>) -> Result<Sessions, String> {
         let db = Connection::open(file)
             .and_then(|db| db.execute_batch(TABLES).map(|()| db))
             .map_err(|e| format!("can't use {}: {e}", file.display()))?;
-        Ok(Sessions { prices, db: Mutex::new(db), accounts: Mutex::default() })
+        archive.initialize(&db)?;
+        Ok(Sessions { prices, archive, db: Mutex::new(db), accounts: Mutex::default() })
     }
 
     /// The account at the session's `now`. Whoever asks holds the database, so it can't change meanwhile.
@@ -150,7 +162,8 @@ impl Sessions {
         {
             return Ok(account.clone());
         }
-        let (symbol, minutes) = self.prices(&session.symbol)?;
+        let source = self.archive.prices(db, session.id, &session.symbol)?;
+        let (symbol, minutes) = api::find_symbol(&source, &session.symbol)?;
         let account = tv_sim::play(&session.terms(symbol), minutes, &actions(db, session.id)?, session.now)?;
         Ok(self.remember(session.id, revision, account))
     }
@@ -212,7 +225,9 @@ impl Sessions {
             commission: amount(&body, "commission", 0.0)?,
             slippage,
         };
+        let version = self.archive.pin(*symbol)?;
         let db = self.db();
+        let db = db.unchecked_transaction()?;
         db.execute(
             "INSERT INTO sessions (name, symbol, start, now, balance, commission, slippage)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -226,7 +241,39 @@ impl Sessions {
                 session.slippage
             ],
         )?;
-        Ok(Session { id: db.last_insert_rowid(), ..session }.json())
+        let id = db.last_insert_rowid();
+        db.execute("INSERT INTO replay_versions VALUES (?1,?2)", params![id, version])?;
+        db.commit()?;
+        Ok(Session { id, ..session }.json())
+    }
+
+    // Replay on the updated prices in a new session. Never overwrite the original.
+    fn migrate(&self, id: &str, body: Result<Json<Value>, JsonRejection>) -> Result<Value, Problem> {
+        let body = object(body)?;
+        api::known_only(body.keys(), &["name", "revision"])?;
+        let name = session_name(&body)?;
+        let db = self.db();
+        let db = db.unchecked_transaction()?;
+        let session = find(&db, id)?;
+        unchanged(&db, &session, body.get("revision"))?;
+        let (symbol, minutes) = self.prices(&session.symbol)?;
+        if self.reach(symbol, minutes, session.now)? != session.now {
+            return Err("The updated data does not cover the replay time.".to_string().into());
+        }
+        tv_sim::play(&session.terms(symbol), minutes, &actions(&db, session.id)?, session.now)?;
+        db.execute(
+            "INSERT INTO sessions(name,symbol,start,now,balance,commission,slippage)
+             SELECT ?1,symbol,start,now,balance,commission,slippage FROM sessions WHERE id=?2",
+            params![name, session.id],
+        )?;
+        let copy = db.last_insert_rowid();
+        db.execute("INSERT INTO replay_versions VALUES(?1,?2)", params![copy, self.archive.pin(*symbol)?])?;
+        db.execute(
+            "INSERT INTO actions(session,time,action) SELECT ?1,time,action FROM actions WHERE session=?2 ORDER BY id",
+            params![copy, session.id],
+        )?;
+        db.commit()?;
+        Ok(Session { id: copy, name: name.to_string(), ..session }.json())
     }
 
     fn show(&self, id: &str) -> Result<Value, Problem> {
@@ -253,6 +300,7 @@ impl Sessions {
     ) -> Result<(Session, Arc<Account>, Notes), Problem> {
         let session = find(db, id)?;
         unchanged(db, &session, query.get("revision").map(|text| json!(text)).as_ref())?;
+        check_snapshot(db, &session, query)?;
         let account = self.known(db, &session)?;
         let notes = notes(db, session.id)?;
         Ok((session, account, notes))
@@ -266,8 +314,14 @@ impl Sessions {
         let db = self.db();
         let (session, account, notes) = self.played(&db, id, query)?;
         let openings = openings(&db, session.id)?;
+        let version = snapshot(&db, &session)?;
+        let revision = revision(&db, session.id, session.now)?;
         drop(db);
-        Ok(results::json(&account, session.start, &notes, &openings, &asked))
+        let mut result = results::json(&account, session.start, &notes, &openings, &asked);
+        result["snapshot"] = json!(version);
+        result["revision"] = json!(revision);
+        result["now"] = json!(session.now);
+        Ok(result)
     }
 
     /// The trade list as a file. Mistakes are answered like everywhere else.
@@ -334,14 +388,13 @@ impl Sessions {
     fn account(&self, id: &str) -> Result<Value, Problem> {
         let db = self.db();
         let session = find(&db, id)?;
-        let (symbol, _) = self.prices(&session.symbol)?;
         let account = self.known(&db, &session)?;
         Ok(json!({
             "now": session.now,
             "revision": revision(&db, session.id, session.now)?,
             "account": orders::account(&account),
             "quotes": orders::quotes(&account),
-            "filled": orders::fills(symbol, &account.fills),
+            "filled": orders::fills(&account.terms.symbol, &account.fills),
         }))
     }
 
@@ -351,6 +404,8 @@ impl Sessions {
         let db = db.unchecked_transaction()?;
         db.execute("DELETE FROM actions WHERE session = ?1", [session.id])?;
         db.execute("DELETE FROM notes WHERE session = ?1", [session.id])?;
+        db.execute("DELETE FROM report_versions WHERE session=?1", [session.id])?;
+        db.execute("DELETE FROM replay_versions WHERE session=?1", [session.id])?;
         db.execute("DELETE FROM sessions WHERE id = ?1", [session.id])?;
         db.commit()?;
         self.accounts().remove(&session.id);
@@ -359,9 +414,14 @@ impl Sessions {
 
     /// With `symbol`, another symbol at the session's `now`, for the watchlist.
     fn candles(&self, id: &str, query: &HashMap<String, String>) -> Result<Value, Problem> {
-        api::known_only(query.keys(), &["symbol", "tf", "before", "limit"])?;
-        let session = find(&self.db(), id)?;
-        let (symbol, minutes) = self.prices(query.get("symbol").unwrap_or(&session.symbol))?;
+        api::known_only(query.keys(), &["symbol", "tf", "before", "limit", "snapshot"])?;
+        let db = self.db();
+        let session = find(&db, id)?;
+        check_snapshot(&db, &session, query)?;
+        let name = query.get("symbol").unwrap_or(&session.symbol);
+        let source = self.archive.prices(&db, session.id, name)?;
+        drop(db);
+        let (symbol, minutes) = api::find_symbol(&source, name)?;
         let tf: Timeframe = api::needed(query, "tf")?.parse()?;
         let page = tv_sim::candles(minutes, session.now, tf, api::time(query, "before")?, api::limit(query)?);
         Ok(json!({
@@ -408,7 +468,8 @@ impl Sessions {
         let db = self.db();
         let session = find(&db, id)?;
         unchanged(&db, &session, body.get("revision"))?;
-        let (symbol, minutes) = self.prices(&session.symbol)?;
+        let source = self.archive.prices(&db, session.id, &session.symbol)?;
+        let (symbol, minutes) = api::find_symbol(&source, &session.symbol)?;
         // A jump that finds nothing still has to look for fills on the way, as far as it searched.
         let (mut now, missed) = if let Some(step) = step {
             (tv_sim::step_forward(minutes, session.now, step), None)
@@ -434,9 +495,26 @@ impl Sessions {
         let mut stopped = None;
         if now < session.now {
             let trades = before.trades_after(now);
-            if trades > 0 && !undo {
-                let trades = if trades == 1 { "1 trade".to_string() } else { format!("{trades} trades") };
-                let text = format!("Going back to {} undoes {trades}.", date(now));
+            let discarded = actions(&db, session.id)?
+                .iter()
+                .filter(|(time, action)| {
+                    *time > now
+                        && matches!(action, Action::Place { .. } | Action::Change { .. } | Action::Cancel { .. })
+                })
+                .count();
+            if !undo && (trades > 0 || discarded > 0) {
+                let mut text = format!("Going back to {}", date(now));
+                if trades > 0 {
+                    let suffix = if trades == 1 { "" } else { "s" };
+                    text += &format!(" undoes {trades} trade{suffix}.");
+                }
+                if discarded > 0 {
+                    if trades > 0 {
+                        text += " This";
+                    }
+                    let suffix = if discarded == 1 { "" } else { "s" };
+                    text += &format!(" discards {discarded} order action{suffix}.");
+                }
                 return Err(Problem(StatusCode::CONFLICT, text));
             }
         }
@@ -505,7 +583,6 @@ impl Sessions {
         let db = self.db();
         let session = find(&db, id)?;
         unchanged(&db, &session, expected)?;
-        let (symbol, _) = self.prices(&session.symbol)?;
         let before = self.known(&db, &session)?;
         let new = before.actions(&ask)?;
         let mut account = Account::clone(&before);
@@ -518,7 +595,7 @@ impl Sessions {
                 "revision": revision,
                 "account": orders::account(&account),
                 "quotes": orders::quotes(&account),
-                "filled": orders::fills(symbol, &account.fills[before.fills.len()..]),
+                "filled": orders::fills(&account.terms.symbol, &account.fills[before.fills.len()..]),
             })
         };
 
@@ -602,7 +679,29 @@ fn actions(db: &Connection, session: i64) -> Result<Vec<(u32, Action)>, Problem>
 fn revision(db: &Connection, session: i64, now: u32) -> Result<String, Problem> {
     let query = "SELECT COALESCE(MAX(id), 0) FROM actions WHERE session = ?1";
     let last: i64 = db.query_row(query, [session], |row| row.get(0))?;
-    Ok(format!("{now}.{last}"))
+    let version: String =
+        db.query_row("SELECT version FROM replay_versions WHERE session=?1", [session], |r| r.get(0))?;
+    Ok(format!("{now}.{last}.{version}"))
+}
+
+fn snapshot(db: &Connection, session: &Session) -> Result<String, Problem> {
+    let edits: i64 = db
+        .query_row("SELECT edits FROM report_versions WHERE session=?1", [session.id], |r| r.get(0))
+        .optional()?
+        .unwrap_or_default();
+    Ok(format!("{}.{edits}", revision(db, session.id, session.now)?))
+}
+
+fn check_snapshot(db: &Connection, session: &Session, query: &HashMap<String, String>) -> Result<(), Problem> {
+    if let Some(expected) = query.get("snapshot")
+        && *expected != snapshot(db, session)?
+    {
+        return Err(Problem(
+            StatusCode::PRECONDITION_FAILED,
+            "The replay or its notes changed. Refresh the report before exporting.".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Refuses if the browser sent the revision it knows and the session has another one by now.

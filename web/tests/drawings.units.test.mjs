@@ -289,3 +289,29 @@ test("the minute of a high or low, damaged options, and a color for each backgro
   assert.deepEqual(optionsOf(damaged), standard);
   assert.deepEqual([inkOf(STANDARD, "#f4f4f4"), inkOf(STANDARD, "#000000"), inkOf({ ...STANDARD, color: "#e6474e" }, "#000000")], ["#464646", "#b8b8b8", "#e6474e"]);
 });
+
+test("a stale edit can keep the other window's rename without undo bringing back the old name", async () => {
+  const original = drawing("shared");
+  const kept = server([original]);
+  const book = new Book(kept, () => {});
+  await rest(kept);
+  const renamed = { ...original, style: { ...original.style, name: "Renamed" } };
+  kept.kept.set(original.id, renamed);
+  let asked = 0;
+  const previous = globalThis.window;
+  globalThis.window = { confirm: () => { asked++; return false; } };
+  try {
+    kept.save = async (_, base) => {
+      assert.deepEqual(base.shared, original);
+      throw Object.assign(new Error("Conflict"), { status: 412 });
+    };
+    book.do([{ before: original, after: { ...original, locked: true } }]);
+    await rest(kept);
+    assert.equal(asked, 1);
+    assert.deepEqual(book.list, [renamed]);
+    assert.equal(book.canUndo, false);
+  } finally {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  }
+});

@@ -358,4 +358,8 @@ fn sharing_makes_a_file_for_every_year_and_later_only_the_new_one() {
         format!("{year} {bytes} {} {} {}\n", m.len(), m[0].time, m[m.len() - 1].time)
     };
     assert_eq!(list, line(2023, old.len(), &minutes[..2]) + &line(2024, new.len(), &minutes[2..]));
+    minutes[3].bid = [109000; 4];
+    minutes[3].ask = [109005; 4];
+    share(&minutes);
+    assert_eq!(tv_core::read(&shared("EUR_USD_2024.csv.gz")[..], 5).unwrap(), minutes[2..]);
 }

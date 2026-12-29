@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { until } from "./browser.mjs";
 import { ALT, app, JUNE, open, page, press, setInput, SHIFT, shows } from "./looks.mjs";
-import { ask, at, has, memory, openSession } from "./replay.mjs";
+import { ask, deleteDrawings, at, has, memory, openSession } from "./replay.mjs";
 
 const CTRL = 2;
 const saved = async () => (await ask("/api/drawings?symbol=EUR_USD")).sort((a, b) => a.order - b.order);
 const send = (method, body) =>
   fetch(`${app.url}/api/drawings`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
-const clear = async () => send("DELETE", { symbol: "EUR_USD", ids: (await saved()).map((d) => d.id) });
+const clear = async () => send("DELETE", deleteDrawings("EUR_USD", await saved()));
 const begin = async (more = {}, tf = "4h") => (await clear(), await open({ tf, place: JUNE, ...more }, tf));
 const drawn = (count) => until(`${count} saved drawings`, async () => { const list = await saved(); return list.length === count && list; });
 const changed = (what, is) => until(what, async () => { const list = await saved(); return is(list.at(-1)) && list.at(-1); });
@@ -495,7 +495,7 @@ test("in a replay, Place order fills in the three prices, for a limit and for a 
     await clear();
     const time = at("2024-06-12T13:30Z");
     const points = [point(time, entry), point(time, target), point(time, stop), point(time + 6 * 3600, entry)];
-    await send("PUT", { symbol: "EUR_USD", drawings: [{ id: "p", tool, points, locked: false, order: 1, style: { color: "auto", width: 1, dash: "solid" } }] });
+    await send("PUT", { symbol: "EUR_USD", base: { p: null }, drawings: [{ id: "p", tool, points, locked: false, order: 1, style: { color: "auto", width: 1, dash: "solid" } }] });
     await page.reload();
     await until("the replay", () => has(".quotes"));
     const inside = await box(STOP);

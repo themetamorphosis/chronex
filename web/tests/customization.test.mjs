@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { until } from "./browser.mjs";
 import { app, JUNE, open, page, press, setInput, shows } from "./looks.mjs";
-import { ask, has } from "./replay.mjs";
+import { ask, deleteDrawings, has } from "./replay.mjs";
 
 const saved = async () => (await ask("/api/drawings?symbol=EUR_USD")).sort((a, b) => a.order - b.order);
 async function begin() {
   await fetch(`${app.url}/api/drawings`, {
     method: "DELETE", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ symbol: "EUR_USD", ids: (await saved()).map((d) => d.id) }),
+    body: JSON.stringify(deleteDrawings("EUR_USD", await saved())),
   });
   await open({ tf: "4h", place: JUNE, drawing: { magnet: false } }, "4h");
 }
@@ -228,4 +228,26 @@ test("two named templates survive reload and can be deleted independently", asyn
   assert.ok(await has('[title="Apply Evening"]'));
   await press('.drawing-dialog [title="Close"]');
   assert.deepEqual(page.errors, []);
+});
+
+test("hover reveals both anchors and the first drag edits only one", async () => {
+  await begin();
+  for (const title of ["Trend line", "Ray", "Fib retracement"]) {
+    if (title === "Fib retracement") await page.shortcut("KeyF", 1);
+    else await choose("Trend lines", title);
+    await page.dragTo([500,700],[900,350]);
+    const [original] = await check("placed", all => all.length === 1);
+    await page.click(380,510);
+    await page.move(500,700);
+    await until(title + " opposite handle", async () => {
+      const ring = (await page.pixels()).find("#2962ff", {left:890,right:910,top:340,bottom:360});
+      return ring && ring.bottom - ring.top >= 7;
+    });
+    assert.equal(await has(".style-bar"), false);
+    await page.dragTo([500,700],[560,620]);
+    const [edited] = await check("moved", ([d]) => d?.points[0].time > original.points[0].time);
+    assert.deepEqual(edited.points[1], original.points[1]);
+    await page.key("Delete");
+    await check("deleted", all => !all.length);
+  }
 });

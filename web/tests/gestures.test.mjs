@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { until } from "./browser.mjs";
 import { ALT, app, JUNE, open, page, press, setInput, SHIFT } from "./looks.mjs";
-import { ask, at, has, openSession } from "./replay.mjs";
+import { ask, deleteDrawings, at, has, openSession } from "./replay.mjs";
 
 const CTRL = 2;
 const saved = async () => (await ask("/api/drawings?symbol=EUR_USD")).sort((a, b) => a.order - b.order);
@@ -16,7 +16,7 @@ async function begin() {
   await fetch(`${app.url}/api/drawings`, {
     method: "DELETE",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ symbol: "EUR_USD", ids: (await saved()).map((d) => d.id) }),
+    body: JSON.stringify(deleteDrawings("EUR_USD", await saved())),
   });
   await open({ tf: "4h", place: JUNE, drawing: { magnet: false } }, "4h");
 }

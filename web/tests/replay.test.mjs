@@ -138,7 +138,8 @@ test("4h grows while stepping 15m, and stepping back undoes it", async () => {
     const seen = [await legend()];
     const pictures = [await page.chart()];
     for (let i = 1; i <= 20; i++) {
-      await forward();
+      if (i === 1) await page.shortcut("Space", 2);
+      else await forward();
       // 13:15 and so on.
       await until(`step ${i}`, async () => (await session()).now === at("2024-06-12T13:00Z") + i * 900);
       const candle = await newest("4h", id);

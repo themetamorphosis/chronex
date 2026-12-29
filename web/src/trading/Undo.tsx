@@ -13,7 +13,7 @@ export function Undo({ text, onYes, onClose }: Props) {
   useDismiss(box, true, onClose);
   return (
     <div ref={box} className="go-to" role="alertdialog" aria-label="Undo trades">
-      <h2>Undo trades?</h2>
+      <h2>{text.includes("order action") ? "Undo trading actions?" : "Undo trades?"}</h2>
       <p>{text}</p>
       <button className="pick" autoFocus onClick={onYes}>
         Go back

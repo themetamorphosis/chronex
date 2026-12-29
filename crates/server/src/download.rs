@@ -101,7 +101,8 @@ struct Seen {
     /// Days of all symbols together.
     total: usize,
     done: usize,
-    waiting: bool,
+    waiting: usize,
+    reset_marks: bool,
     /// How many were done when, of the last `WINDOW`.
     marks: VecDeque<(Instant, usize)>,
 }
@@ -144,7 +145,7 @@ impl Progress {
         let seen = self.seen();
         let left = match seen.marks.front() {
             Some(&(since, before))
-                if seen.stage == Stage::Fetching && !seen.waiting && seen.done >= before + FEWEST =>
+                if seen.stage == Stage::Fetching && seen.waiting == 0 && seen.done >= before + FEWEST =>
             {
                 let took = now - since;
                 let each = took.as_secs_f64() / (seen.done - before) as f64;
@@ -157,7 +158,7 @@ impl Progress {
             Stage::Saving => 1.0,
             Stage::Fetching => seen.done as f64 / seen.total.max(1) as f64,
         };
-        Report { stage: seen.stage, share, left, waiting: seen.waiting }
+        Report { stage: seen.stage, share, left, waiting: seen.waiting > 0 }
     }
 
     fn seen(&self) -> MutexGuard<'_, Seen> {
@@ -172,7 +173,7 @@ impl Progress {
     pub fn day_done(&self, now: Instant) {
         let mut seen = self.seen();
         // The time of a break says nothing about the days that follow.
-        if std::mem::take(&mut seen.waiting) {
+        if std::mem::take(&mut seen.reset_marks) {
             let done = seen.done;
             seen.marks = [(now, done)].into();
         }
@@ -184,9 +185,15 @@ impl Progress {
         }
     }
 
+    fn resumed(&self) {
+        let mut seen = self.seen();
+        seen.waiting -= 1;
+        seen.reset_marks = true;
+    }
+
     /// All requests of a moment are refused together, which counts once.
     fn slow_down(&self, apart: Duration) {
-        self.seen().waiting = true;
+        self.seen().waiting += 1;
         let mut slowed = self.slowed.lock().unwrap_or_else(PoisonError::into_inner);
         if slowed.1.is_none_or(|last| last.elapsed() > apart) {
             *slowed = (slowed.0 + 1, Some(Instant::now()));
@@ -607,6 +614,9 @@ fn with_retries<T>(
             println!("Waiting {:.0} seconds: {}", this_wait.as_secs_f64(), problem.text);
         }
         rest(this_wait, stop);
+        if patient && problem.refused {
+            progress.resumed();
+        }
         if stop() {
             return Err(problem.text);
         }
@@ -823,8 +833,11 @@ mod tests {
         // During a break nobody knows, and afterwards it doesn't count.
         progress.slow_down(Duration::ZERO);
         assert_eq!((progress.report_at(at(200.0)).waiting, left(200.0)), (true, None));
+        progress.day_done(at(201.0));
+        assert!(progress.report_at(at(202.0)).waiting);
+        progress.resumed();
         (0..=10).for_each(|i| progress.day_done(at(300.0 + i as f64)));
-        assert_eq!((progress.report_at(at(310.0)).waiting, left(310.0)), (false, Some(571.0)));
+        assert_eq!((progress.report_at(at(310.0)).waiting, left(310.0)), (false, Some(570.0)));
     }
 
     #[test]

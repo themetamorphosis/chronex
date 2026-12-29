@@ -43,6 +43,10 @@ fn usual(s: &Symbol) -> Vec<Minute> {
 }
 
 impl App {
+    fn version(&self) -> String {
+        let bytes = fs::read(self.folder.join("history/EUR_USD_M1.csv.gz")).unwrap();
+        ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+    }
     fn new() -> App {
         App::with(usual)
     }
@@ -171,7 +175,7 @@ fn a_trade_from_order_to_stop_loss() {
                     "at_target": { "profit": 293.0, "pips": 30.0, "r": 2.93 },
                 }],
             },
-            "now": after(10), "revision": format!("{}.1", after(10)),
+            "now": after(10), "revision": format!("{}.1.{}", after(10), app.version()),
             "quotes": { "bid": 1.1, "ask": 1.1001, "spread": 1.0 },
             "filled": [{
                 "time": after(10), "id": 1, "what": "market", "side": "buy", "price": 1.1001, "units": 100000,
@@ -327,7 +331,7 @@ fn a_preview_tells_everything_and_changes_nothing() {
     let mut placed = app.order(limit);
     assert_eq!(
         (&preview["revision"], &placed["revision"]),
-        (&json!(format!("{}.0", after(10))), &session()["revision"])
+        (&json!(format!("{}.0.{}", after(10), app.version())), &session()["revision"])
     );
     assert_ne!(placed["revision"], preview["revision"]);
     placed["revision"] = preview["revision"].clone();
@@ -475,6 +479,16 @@ fn results_notes_and_the_file_survive_a_restart() {
         1,EUR/USD,Long,1,2024-02-14 19:40,1.10010,1.09910,2024-02-14 20:31,1.09910,Stop loss,7.00,-107.00,-10.0,-1.07,,,\r\n\
         2,EUR/USD,Short,1,2024-02-14 19:40,1.10000,,2024-02-14 20:31,1.09810,You,7.00,183.00,19.0,,,news; A+,\"Late, \"\"again\"\"\"\r\n";
     assert_eq!((status, file.as_str()), (200, expected));
+
+    let snapshot = results["snapshot"].as_str().unwrap();
+    let chart = format!("/api/sessions/1/candles?tf=1m&snapshot={snapshot}");
+    assert_eq!(app.try_get(&chart).0, 200);
+    let formula = json!({"note":"=1+1", "tags":["@cmd"]});
+    assert_eq!(app.change("PUT", "/api/sessions/1/notes/2", formula).0, 200);
+    assert_eq!(app.try_get(&chart).0, 412);
+    assert_eq!(app.try_get(&format!("/api/sessions/1/trades.csv?snapshot={snapshot}")).0, 412);
+    let (_, safe) = app.try_get("/api/sessions/1/trades.csv");
+    assert!(safe.contains(",183.00,19.0,,,'@cmd,'=1+1"), "{safe}");
 
     // Undone, and the next trade with that number starts without a note.
     app.go(json!({ "to": after(5), "undo": true }));
@@ -811,4 +825,47 @@ fn the_file_has_every_part_of_a_cent() {
     let sum: f64 = rows.iter().map(|row| row[11].parse::<f64>().unwrap()).sum();
     let net = app.get("/api/sessions/1/results")["statistics"]["net"].as_f64().unwrap();
     assert!((sum - net).abs() < 1e-7, "{sum} {net}");
+}
+
+#[test]
+fn pending_order_without_a_fill_needs_rewind_confirmation() {
+    let app = App::new();
+    app.session("EUR_USD", 0.0);
+    let placed = app.order(json!({"place":"limit","side":"buy","lots":1,"price":1.05}));
+    let (status, answer) = app.try_post("/api/sessions/1/move", json!({"to":after(9),"revision":placed["revision"]}));
+    assert_eq!(status, 409);
+    assert!(answer["error"].as_str().unwrap().contains("1 order action"));
+    assert_eq!(app.get("/api/sessions/1/account")["revision"], placed["revision"]);
+}
+
+#[test]
+fn backfill_keeps_the_original_replay_and_migration_is_explicit() {
+    let mut app = App::with(|s| usual(s).into_iter().filter(|m| m.time != START + 15 * 60).collect());
+    app.session("EUR_USD", 0.0);
+    app.order(json!({"place":"market","side":"buy","lots":1,"stop_loss":{"pips":10}}));
+    app.go(json!({"to":after(20)}));
+    app.order(json!({"close":1}));
+    let original = app.get("/api/sessions/1/account");
+    app.stop();
+    let s = Symbol::find("EUR_USD").unwrap();
+    let mut data = usual(&s);
+    data[15].bid[2] -= 500;
+    tv_core::write(File::create(app.folder.join("history").join(s.file_name())).unwrap(), &data, s.decimals).unwrap();
+    app.start();
+    assert_eq!(app.get("/api/sessions/1/account"), original);
+    assert_eq!(app.try_post("/api/sessions/1/migrate", json!({"name":"Updated"})).0, 400);
+    assert_eq!(app.get("/api/sessions/1/account"), original);
+}
+
+#[test]
+fn compatible_migration_copies_actions_without_changing_the_source() {
+    let app = App::new();
+    app.session("EUR_USD", 0.0);
+    app.order(json!({"place":"market","side":"buy","lots":1}));
+    let original = app.get("/api/sessions/1/account");
+    let copy = app.post("/api/sessions/1/migrate", json!({"name":"Copy","revision":original["revision"]}));
+    assert_eq!(copy["id"], 2);
+    let updated = app.get("/api/sessions/2/account");
+    assert_eq!(updated["account"], original["account"]);
+    assert_eq!(app.get("/api/sessions/1/account"), original);
 }
