@@ -210,7 +210,7 @@ impl Checkpoints {
             }
             prices += (bar.high + bar.low + bar.close) / 3.0 * c.volume as f64;
             volume += c.volume as f64;
-            (c.time, vec![(volume > 0.0).then(|| prices / volume)])
+            (c.time, vec![(volume > 0.0).then_some(prices / volume)])
         });
         values.filter(|(time, _)| *time >= first.time).map(|(_, values)| values).collect()
     }
@@ -373,7 +373,7 @@ impl Smooth {
         } else {
             self.sum += value;
             self.count += 1;
-            self.last = (self.count == self.length).then(|| self.sum / self.length as f64);
+            self.last = (self.count == self.length).then_some(self.sum / self.length as f64);
         }
         self.last
     }
