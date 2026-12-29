@@ -97,7 +97,10 @@ export class History {
       events.onMove();
     });
     box.addEventListener("mousedown", this.press, true);
+    box.addEventListener("contextmenu", this.contextMenu, true);
+    window.addEventListener("mousemove", this.pan);
     window.addEventListener("mouseup", this.release);
+    window.addEventListener("blur", this.cancelPan);
   }
 
   dispose() {
@@ -105,11 +108,57 @@ export class History {
     this.stopPaging();
     if (this.moving !== undefined) cancelAnimationFrame(this.moving);
     this.box.removeEventListener("mousedown", this.press, true);
+    this.box.removeEventListener("contextmenu", this.contextMenu, true);
+    window.removeEventListener("mousemove", this.pan);
     window.removeEventListener("mouseup", this.release);
+    window.removeEventListener("blur", this.cancelPan);
   }
 
-  private press = () => void (this.pressed = true);
-  private release = () => void (this.pressed = false);
+  private rightDrag?: { x: number; position: number; spacing: number; menu?: MouseEvent };
+  private panned = false;
+
+  private press = (e: MouseEvent) => {
+    this.pressed = true;
+    this.panned = false;
+    if (e.button !== 2) return;
+    const { left, top } = this.box.getBoundingClientRect();
+    const { width, height } = this.chart.paneSize();
+    if (e.clientX - left >= width || e.clientY - top >= height) return;
+    const { position, spacing } = this.position();
+    this.rightDrag = { x: e.clientX, position, spacing };
+  };
+
+  private pan = (e: MouseEvent) => {
+    const drag = this.rightDrag;
+    if (!drag) return;
+    if (!(e.buttons & 2)) return this.cancelPan();
+    const dx = e.clientX - drag.x;
+    if (!this.panned && Math.abs(dx) < 4) return;
+    this.panned = true;
+    this.chart.timeScale().scrollToPosition(drag.position - dx / drag.spacing, false);
+  };
+
+  // Some browsers request the menu on press, others on release. Only a click should open it.
+  private contextMenu = (e: MouseEvent) => {
+    if (e.button !== 2 || (!this.rightDrag && !this.panned)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (this.rightDrag) this.rightDrag.menu = e;
+  };
+
+  private release = (e: MouseEvent) => {
+    this.pressed = false;
+    if (e.button !== 2) return;
+    const menu = this.rightDrag?.menu;
+    this.rightDrag = undefined;
+    if (menu && !this.panned) this.box.dispatchEvent(new MouseEvent("contextmenu", menu));
+  };
+
+  private cancelPan = () => {
+    this.pressed = false;
+    this.rightDrag = undefined;
+    this.panned = false;
+  };
 
   /** Shows the same candles in another way, without moving. */
   restyle(appearance: Appearance) {

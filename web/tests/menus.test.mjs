@@ -98,3 +98,20 @@ test("it stays inside the chart in every corner", async () => {
   }
   assert.deepEqual(page.errors, []);
 });
+
+test("right drag pans immediately on an auto-scaled chart and a right click still opens the menu", async () => {
+  await open({ place: JUNE });
+  const center = async () => {
+    await page.move(900, 400);
+    return page.text(".legend");
+  };
+  const before = await center();
+  await page.dragTo([900, 400], [1200, 400], { button: "right" });
+  assert.equal(await has(".candle-menu"), false);
+  assert.notEqual(await center(), before);
+  await page.dragTo([1200, 400], [900, 400], { button: "right" });
+  assert.equal(await center(), before);
+  await openAt(900, 400);
+  await page.key("Escape");
+  assert.deepEqual(page.errors, []);
+});

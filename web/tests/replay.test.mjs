@@ -260,3 +260,24 @@ test("at the end of the data playing stops", async () => {
   await until("the end again", async () => (await session()).now === last + 60);
   assert.deepEqual(page.errors, []);
 });
+
+test("Ctrl+Space steps on tap, plays while held and stops on either key release or blur", async () => {
+  const { now } = await openSession("EUR_USD", NOW, { tf: "1m", speed: 10 }, open);
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  await page.shortcut("Space", 2);
+  await until("first step", async () => (await session()).now === now + 60);
+  await wait(450);
+  assert.equal((await session()).now, now + 60);
+  for (const key of ["Space", "ControlLeft", "blur"]) {
+    const start = (await session()).now;
+    await page.run('document.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", ctrlKey: true, bubbles: true }))');
+    await until("continued playback", async () => (await session()).now >= start + 180);
+    if (key === "blur") await page.run('window.dispatchEvent(new Event("blur"))');
+    else await page.run(`document.dispatchEvent(new KeyboardEvent("keyup", { code: "${key}", ctrlKey: ${key === "Space"}, bubbles: true }))`);
+    await until("paused", () => has('[title^="Play"]'));
+    await wait(150);
+    const paused = (await session()).now;
+    await wait(350);
+    assert.equal((await session()).now, paused, key);
+  }
+});

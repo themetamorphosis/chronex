@@ -35,7 +35,7 @@ export function useReplay(
   /** Going back that would undo trades, waiting for a yes. */
   const [undoing, setUndoing] = useState<{ text: string; how: Move; room?: number; revision: string }>();
   const [offer, setOffer] = useState<Session>();
-  const [playing, setPlaying] = useState(false);
+  const [playing, setPlaying] = useState<boolean | "held">(false);
   const [speed, setSpeed] = useState(() => recall().speed ?? 1);
   const [ownStep, setOwnStep] = useState(() => recall().step);
 
@@ -171,6 +171,26 @@ export function useReplay(
     return go({ back: size });
   };
 
+  // A tap steps immediately. Only temporary playback ends when the shortcut is released.
+  const holdForward = () => {
+    if (!clock) return;
+    void forward();
+    if (!playing) setPlaying("held");
+  };
+  useEffect(() => {
+    if (!clock) return;
+    const release = () => setPlaying((mode) => mode === "held" ? false : mode);
+    const keyUp = (event: KeyboardEvent) => {
+      if (event.code === "Space" || event.key === "Control" || !event.ctrlKey) release();
+    };
+    window.addEventListener("keyup", keyUp, true);
+    window.addEventListener("blur", release);
+    return () => {
+      window.removeEventListener("keyup", keyUp, true);
+      window.removeEventListener("blur", release);
+    };
+  }, [clock]);
+
   const next = useRef(forward);
   useEffect(() => void (next.current = forward));
   useEffect(() => {
@@ -178,7 +198,7 @@ export function useReplay(
     const period = 1000 / speed;
     let timer: number | undefined;
     let stopped = false;
-    let due = performance.now() + period;
+    let due = performance.now() + (playing === "held" ? Math.max(300, period) : period);
     const wait = () => (timer = window.setTimeout(tick, due - performance.now()));
     const tick = async () => {
       const moved = await next.current();
@@ -244,7 +264,8 @@ export function useReplay(
     selecting,
     asking,
     offer,
-    playing,
+    playing: !!playing,
+    holdForward,
     speed,
     step,
     resume,

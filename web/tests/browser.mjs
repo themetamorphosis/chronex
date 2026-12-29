@@ -281,12 +281,12 @@ async function connect(address) {
       await settle();
     },
     /** Presses, moves in a straight line and lets go, with Ctrl (2) or Shift (8) held. Few steps make it a fast one. */
-    async dragTo([x1, y1], [x2, y2], { steps = 10, modifiers = 0, during } = {}) {
+    async dragTo([x1, y1], [x2, y2], { steps = 10, modifiers = 0, button = "left", during } = {}) {
       await mouse("mouseMoved", x1, y1, { modifiers });
-      await mouse("mousePressed", x1, y1, { button: "left", buttons: 1, clickCount: 1, modifiers });
-      for (let i = 1; i <= steps; i++) await mouse("mouseMoved", x1 + ((x2 - x1) * i) / steps, y1 + ((y2 - y1) * i) / steps, { button: "left", buttons: 1, modifiers });
+      await mouse("mousePressed", x1, y1, { button, buttons: button === "right" ? 2 : 1, clickCount: 1, modifiers });
+      for (let i = 1; i <= steps; i++) await mouse("mouseMoved", x1 + ((x2 - x1) * i) / steps, y1 + ((y2 - y1) * i) / steps, { button, buttons: button === "right" ? 2 : 1, modifiers });
       await during?.();
-      await mouse("mouseReleased", x2, y2, { button: "left", clickCount: 1, modifiers });
+      await mouse("mouseReleased", x2, y2, { button, clickCount: 1, modifiers });
       await settle();
     },
     async rightClick(x, y) {

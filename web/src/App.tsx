@@ -121,7 +121,7 @@ export function App({ onGone }: { onGone: (left: string[]) => void }) {
 
   useLayoutEffect(() => void (document.documentElement.dataset.theme = theme), [theme]);
   useKeys({ "Shift+F": toggleFullScreen, "Alt+G": () => setGoingTo(true) });
-  useKeys({ "Shift+ArrowDown": replay.togglePlay, "Shift+ArrowRight": replay.forward, "Ctrl+Space": replay.forward, "Shift+ArrowLeft": replay.back });
+  useKeys({ "Shift+ArrowDown": replay.togglePlay, "Shift+ArrowRight": replay.forward, "Ctrl+Space": replay.holdForward, "Shift+ArrowLeft": replay.back });
 
   const pickSymbol = (symbol: SymbolInfo) => {
     remember({ symbol: symbol.symbol });
