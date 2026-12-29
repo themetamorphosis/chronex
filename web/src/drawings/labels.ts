@@ -11,12 +11,41 @@ const HIGH = 16;
 export const fontOf = ({ size, bold, italic }: Label) => `${italic ? "italic " : ""}${bold ? "bold " : ""}${size}px ${FONT}`;
 let ruler: CanvasRenderingContext2D | undefined;
 
+/** Wrap at word boundaries, falling back to characters for words wider than the box. */
+export function wrapLabel(label: Label) {
+  const max = label.wrap;
+  if (!max) return label;
+  ruler ??= document.createElement("canvas").getContext("2d")!;
+  ruler.font = fontOf(label);
+  const fits = (s: string) => ruler!.measureText(s).width <= max;
+  const lines: string[] = [];
+  for (const paragraph of label.lines) {
+    let current = "";
+    for (const word of paragraph.split(/(\s+)/)) {
+      if (current && !fits(current + word)) {
+        lines.push(current.trimEnd());
+        current = "";
+        if (!word.trim()) continue;
+      }
+      for (const char of word) {
+        if (current && !fits(current + char)) {
+          lines.push(current);
+          current = "";
+        }
+        current += char;
+      }
+    }
+    lines.push(current);
+  }
+  return { ...label, lines };
+}
+
 /** The rectangle a text takes. */
 export function boxOf(label: Label) {
   ruler ??= document.createElement("canvas").getContext("2d")!;
   ruler.font = fontOf(label);
-  const pad = label.plate ? PAD : 0;
-  const width = Math.ceil(Math.max(...label.lines.map((line) => ruler!.measureText(line).width))) + 2 * pad;
+  const pad = label.plate || label.border || label.background ? PAD : 0;
+  const width = (label.wrap ?? Math.ceil(Math.max(...label.lines.map((line) => ruler!.measureText(line).width)))) + 2 * pad;
   const height = label.lines.length * Math.round(label.size * 1.3) + 2 * pad;
   const { x, y } = label.at;
   const left = label.align === "left" ? x : label.align === "right" ? x - width : x - width / 2;
@@ -31,11 +60,18 @@ export function onLabel({ x, y }: Pixel, label: Label) {
 
 export function drawLabel(context: CanvasRenderingContext2D, label: Label) {
   const { left, top, width, height, pad } = boxOf(label);
-  if (label.plate) {
+  if (label.plate || label.background || label.border) {
     context.beginPath();
     context.roundRect(left, top, width, height, 4);
-    context.fillStyle = label.color;
-    context.fill();
+    if (label.plate || label.background) {
+      context.fillStyle = label.background ?? label.color;
+      context.fill();
+    }
+    if (label.border) {
+      context.lineWidth = 1;
+      context.strokeStyle = label.border;
+      context.stroke();
+    }
   }
   context.font = fontOf(label);
   context.textAlign = label.lineAlign ?? "left";

@@ -11,6 +11,7 @@ export const infoLine: Tool = {
   name: "info-line",
   title: "Info line",
   icon: INFO_LINE,
+  text: "optional",
   points: 2,
   always: true,
   lines: ([from, to]) => [[from, to]],

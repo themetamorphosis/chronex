@@ -1,3 +1,4 @@
+import { wrapLabel } from "../labels";
 import type { Label, Tool } from "../model";
 import { NOTE, TEXT } from "../../icons";
 
@@ -18,7 +19,8 @@ export const textTool: Tool = {
   text: true,
   style: { size: 14, text: "" },
   shapes: ([at], { style }, view) => ({
-    texts: [{ at, align: "left", valign: "top", lines: linesOf(style.text), color: view.ink, size: style.size! } satisfies Label],
+    texts: [wrapLabel({ at, align: "left", valign: "top", lines: linesOf(style.text), color: view.ink, size: style.size!,
+      lineAlign: style.align, bold: style.bold, italic: style.italic, wrap: style.wrap, background: style.textBackground, border: style.textBorder })],
   }),
 };
 
@@ -33,7 +35,7 @@ export const noteTool: Tool = {
   shapes: ([at], { style }, view) => ({
     pin: { at, color: view.ink },
     texts: view.open
-      ? [{ at: { x: at.x, y: at.y - ABOVE }, align: "center", valign: "bottom", lines: linesOf(style.text), color: view.ink, size: style.size!, plate: true } satisfies Label]
+      ? [{ at: { x: at.x, y: at.y - ABOVE }, align: "center", valign: "bottom", lines: linesOf(style.text), color: view.ink, size: style.size!, lineAlign: style.align, bold: style.bold, italic: style.italic, plate: true } satisfies Label]
       : [],
   }),
 };

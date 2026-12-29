@@ -3,8 +3,13 @@ import { deleteDrawings, getDrawings, saveDrawings } from "../api";
 import { recall, remember } from "../memory";
 import { Book, type Change } from "./Book";
 import { type Drawing, type Point, type Style } from "./model";
-import { optionsOf, type Options } from "./options";
+import { optionsOf, type Options, type Template } from "./options";
 import { groupOf, standardOf, toolOf } from "./tools";
+
+/** Templates never change content, ownership, or timeframe filters. */
+function appearance({ text, hiddenUnits, hidden, group, interval, name, ...look }: Style) {
+  return look;
+}
 
 export type Cursor = "Cross" | "Dot" | "Arrow" | "Eraser";
 
@@ -35,7 +40,13 @@ export class Drawings {
   passed?: Drawing;
   /** Set by the chart. */
   onZoom?: (points: readonly Point[]) => void;
-  onEditText?: () => void;
+  onEditText?: (drawing: Drawing) => void;
+  onSettings?: (drawing: Drawing) => void;
+  treeOpen = false;
+  toggleTree() {
+    this.treeOpen = !this.treeOpen;
+    this.tell();
+  }
   /** Before undo and redo, let go of what the mouse is dragging. */
   onTravel?: () => void;
   options: Options = optionsOf(recall().drawing);
@@ -170,7 +181,13 @@ export class Drawings {
 
   copies(list: Drawing[]) {
     const front = this.front();
-    return list.map((d, i) => ({ ...d, id: crypto.randomUUID(), order: front + i, locked: false }));
+    const groups = new Map<string, string>();
+    return list.map((d, i) => {
+      const group = d.style.group;
+      if (group && !groups.has(group.id)) groups.set(group.id, crypto.randomUUID());
+      const style = group ? { ...d.style, group: { ...group, id: groups.get(group.id)! } } : d.style;
+      return { ...d, style, id: crypto.randomUUID(), order: front + i, locked: false };
+    });
   }
 
   sketchMany(drafts: Drawing[]) {
@@ -231,14 +248,113 @@ export class Drawings {
     if (!before) return;
     this.do([{ before, after: { ...before, ...part, style: { ...before.style, ...part.style } } }]);
   }
-  bringToFront(id: string) {
-    const before = this.book?.get(id);
-    if (before && this.list.at(-1) !== before) this.do([{ before, after: { ...before, order: this.front() } }]);
+  /** Groups are stored alongside the drawing so each edit is undoable with it. */
+  members(drawing: Drawing) {
+    const id = drawing.style.group?.id;
+    return id ? this.list.filter((d) => d.style.group?.id === id) : [drawing];
   }
+
+  selectObject(drawing: Drawing, toggle = false) {
+    const ids = this.members(drawing).map((d) => d.id);
+    const next = new Set(toggle ? this.selection : []);
+    const remove = toggle && ids.every((id) => next.has(id));
+    for (const id of ids) remove ? next.delete(id) : next.add(id);
+    this.selectMany(next);
+  }
+
+  update(list: readonly Drawing[], edit: (d: Drawing) => Drawing) {
+    const changes = list.map((before) => ({ before, after: edit(before) }))
+      .filter(({ before, after }) => JSON.stringify(before) !== JSON.stringify(after));
+    if (changes.length) this.do(changes);
+  }
+
+  styleMany(list: readonly Drawing[], part: Partial<Style>) {
+    this.update(list, (d) => ({ ...d, style: { ...d.style, ...part } }));
+  }
+
+  /** Treat folders as layers, except when moving a child among its siblings. */
+  private layers(within?: string) {
+    const blocks = new Map<string, Drawing[]>();
+    for (const d of this.list) {
+      const group = d.style.group?.id;
+      const key = group && group !== within ? group : d.id;
+      if (!blocks.has(key)) blocks.set(key, []);
+      blocks.get(key)!.push(d);
+    }
+    return [...blocks.values()];
+  }
+
+  private setLayers(layers: Drawing[]) {
+    const ordered = new Map(layers.map((d, i) => [d.id, { ...d, order: i + 1 }]));
+    this.update(this.list, (d) => ordered.get(d.id)!);
+  }
+
+  group(list: readonly Drawing[], name?: string) {
+    const ids = new Set(list.map((d) => d.id));
+    if (!name) {
+      const groups = new Set(list.map((d) => d.style.group?.id).filter(Boolean));
+      this.styleMany(this.list.filter((d) => d.style.group && groups.has(d.style.group.id)), { group: undefined });
+      return;
+    }
+    if (ids.size < 2) return;
+    const group = { id: crypto.randomUUID(), name };
+    // Keep the new folder at the depth of the frontmost selected layer.
+    const layers: Drawing[] = [];
+    const children: Drawing[] = [];
+    let at = 0;
+    for (const block of this.layers()) {
+      layers.push(...block.filter((d) => !ids.has(d.id)));
+      for (const d of block) if (ids.has(d.id)) {
+        at = layers.length;
+        children.push({ ...d, style: { ...d.style, group } });
+      }
+    }
+    layers.splice(at, 0, ...children);
+    this.setLayers(layers);
+  }
+
+  reorder(list: readonly Drawing[], direction: "front" | "back" | "forward" | "backward", relativeTo?: string) {
+    if (!list.length) return;
+    const ids = new Set(list.map((d) => d.id));
+    const parent = list[0].style.group?.id;
+    const within = parent && list.every((d) => d.style.group?.id === parent) &&
+      list.length < this.members(list[0]).length ? parent : undefined;
+    const blocks = this.layers(within);
+    const siblings = blocks.filter(([d]) => !within || d.style.group?.id === within);
+    const picked = (block: Drawing[]) => block.some((d) => ids.has(d.id));
+    const moving = siblings.filter(picked);
+    if (!moving.length) return;
+    const rest = siblings.filter((block) => !picked(block));
+    let at = direction === "front" ? rest.length : 0;
+    if (relativeTo) {
+      const target = rest.findIndex((block) => block.some((d) => d.id === relativeTo));
+      if (target < 0) return;
+      at = target + (direction === "front" ? 1 : 0);
+    } else if (direction === "forward") {
+      at = siblings.indexOf(moving.at(-1)!) - moving.length + 2;
+    } else if (direction === "backward") {
+      at = Math.max(0, siblings.indexOf(moving[0]) - 1);
+    }
+    rest.splice(at, 0, ...moving);
+    if (rest.every((block, i) => siblings[i] === block)) return;
+    blocks.splice(blocks.indexOf(siblings[0]), siblings.length, ...rest);
+    this.setLayers(blocks.flat());
+  }
+
   saveAsDefault({ tool, style }: Drawing) {
-    // The look of it, not what it says.
-    const { text: _, hiddenUnits: _visibility, ...look } = style;
-    this.set({ styles: { ...this.options.styles, [tool]: look } });
+    this.set({ styles: { ...this.options.styles, [tool]: appearance(style) } });
+  }
+  saveTemplate(name: string, drawing: Drawing) {
+    const { tool, style } = drawing;
+    const rest = this.options.templates.filter((t) => t.name !== name || t.tool !== tool);
+    this.set({ templates: [...rest, { name, tool, style: appearance(style) }] });
+  }
+  applyTemplate(list: readonly Drawing[], template: Template) {
+    this.update(list, (d) => {
+      if (d.tool !== template.tool || this.isLocked(d)) return d;
+      const { text, hidden, hiddenUnits, interval, group, name } = d.style;
+      return { ...d, style: { ...template.style, text, hidden, hiddenUnits, interval, group, name } };
+    });
   }
   remove(list: readonly Drawing[]) {
     this.draft = this.selected = undefined;

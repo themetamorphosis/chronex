@@ -1,0 +1,65 @@
+dialog.drawing-dialog { width: min(402px, 96vw); max-height: 92dvh; }
+.drawing-dialog .rect-panel { font-size: 14px; padding: 18px 22px 20px; }
+.drawing-dialog button:disabled, .drawing-tree button:disabled { opacity: .38; cursor: default; }
+.drawing-dialog .rect-panel .draw-details { padding: 0; }
+.drawing-dialog .rect-panel .draw-details fieldset { min-height: 0; gap: 14px; }
+.drawing-dialog .rect-panel footer { margin-top: 22px; }
+.drawing-dialog .rect-panel footer .pick { width: auto; padding: 0 16px; }
+.drawing-dialog .rect-panel textarea { width: 100%; height: 86px; margin: 0; resize: vertical; }
+.drawing-dialog .rect-panel :is(.rect-row,.rect-type) select { min-width: 82px; width: auto; }
+.drawing-dialog .rect-panel .rect-row > label:first-child { margin: 0 auto 0 0; }
+.drawing-dialog .rect-panel .rect-row input[type="checkbox"] { flex: none; }
+.drawing-dialog .rect-panel input[type="color"] { width: 34px; height: 34px; flex: none; padding: 4px; }
+.drawing-dialog .rect-panel input[type="range"] { width: 126px; padding: 0; border: none; }
+.drawing-dialog .rect-panel .rect-type i { font: italic 18px Georgia, serif; }
+.draw-point { display: grid; gap: 6px; }
+.draw-point > div { display: flex; gap: 8px; }
+.draw-point > div input { flex: 1 1 0; }
+.draw-point > div input[type="datetime-local"] { flex: 2 1 0; }
+.draw-presets, .draw-units { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0,1fr)); }
+.draw-presets { margin: 18px 0; gap: 8px; }
+.draw-presets button, .draw-save button { border: 1px solid var(--stroke); padding: 0 12px; }
+.draw-units { border-top: 1px solid var(--stroke); padding: 16px 0 4px; accent-color: var(--text); }
+.draw-units label { min-height: 20px; }
+.draw-muted { color: var(--faint); font-size: 13px; line-height: 1.5; }
+.draw-save, .draw-saved > div { display: flex; align-items: center; gap: 8px; }
+.draw-save input { flex: 1; }
+.draw-saved { margin-top: 14px; }
+.draw-saved > div > button:first-child { flex: 1; justify-content: flex-start; gap: 12px; padding-left: 10px; overflow-wrap: anywhere; height: auto; min-height: 36px; }
+.draw-saved i { display: block; width: 13px; height: 13px; border-radius: 3px; flex: none; }
+.draw-saved svg, .drawing-tree svg { width: 23px; height: 23px; flex: none; stroke-width: 1.45; stroke-linecap: round; stroke-linejoin: round; }
+.fib-controls .rect-row { margin: 14px 0 0; }
+.style-popup .level-settings { min-width: 284px; max-height: calc(100dvh - 178px); overflow-y: auto; }
+.style-popup .level-settings ul { max-height: min(40dvh, 360px); }
+.style-popup .level-settings .fib-controls { margin-bottom: 12px; }
+.level-settings .draw-units { border: none; padding: 6px 0; gap: 8px; }
+.level-settings .draw-units label { display: flex; gap: 6px; align-items: center; font-size: 13px; }
+.level-settings .draw-units input { margin: 0; }
+.level-settings .rect-row select { background: var(--bar); color: inherit; font: inherit; padding: 4px; border: 1px solid var(--edge); border-radius: 6px; }
+.drawing-tree {
+  position: absolute; z-index: 7; top: 48px; left: 12px; width: min(318px, 94%);
+  max-height: calc(100% - 108px); display: flex; flex-direction: column;
+  background: var(--bar); color: var(--text); border-radius: 14px;
+  box-shadow: var(--float); font-size: 14px; border: 1px solid var(--edge);
+}
+.drawing-tree header, .tree-actions, .tree-row, .drawing-tree button { display: flex; align-items: center; }
+.drawing-tree header { padding: 12px 10px 6px 16px; font-size: 17px; font-weight: 600; justify-content: space-between; }
+.drawing-tree button { width: 30px; height: 30px; justify-content: center; border-radius: 6px; cursor: pointer; }
+.drawing-tree button:hover:not(:disabled) { background: var(--gap); }
+.tree-actions { padding: 6px 10px 10px; border-bottom: 1px solid var(--edge); justify-content: space-between; }
+.tree-rows { min-height: 0; padding: 6px; overflow-y: auto; }
+.tree-row { padding: 3px; border-radius: 7px; }
+.tree-row:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.tree-row.selected { background: #2962ff1c; }
+.tree-row.selected .tree-name svg { color: #2962ff; }
+.tree-row.child { margin-left: 17px; padding-left: 8px; border-left: 1px solid var(--edge); border-radius: 0 6px 6px 0; }
+.tree-row .tree-name, .tree-row input { flex: 1; min-width: 0; }
+.tree-row .tree-name { gap: 6px; justify-content: flex-start; cursor: grab; }
+.tree-name span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tree-row input { font: inherit; background: var(--bar); color: var(--text); border-radius: 4px; padding: 4px; border: 1px solid #2962ff; }
+.drawing-tree p { margin: 0; color: var(--faint); padding: 10px 14px; border-top: 1px solid var(--edge); font-size: 12px; }
+@media (max-height: 745px) {
+  .left .draw-tool { height: clamp(26px, 5.2dvh, 37px); }
+  .left .draw-tool > span { height: 100%; }
+  .left .draw-arrow { height: 100%; }
+}

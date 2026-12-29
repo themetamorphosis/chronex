@@ -1,0 +1,68 @@
+dialog.position-dialog {
+  width: min(414px, 96vw);
+  max-height: 94dvh;
+  /* Keep the tabs under the pointer as the content changes height. */
+  margin-top: max(3dvh, (100dvh - 592px) / 2);
+}
+@media (min-width: 1000px) {
+  .position-dialog[data-side="right"] { margin-right: 10vw; }
+  .position-dialog[data-side="left"] { margin-left: 10vw; }
+}
+.position-dialog .position-panel {
+  padding: 18px 22px;
+  font-size: 14px;
+}
+.position-panel.rect-panel nav { gap: clamp(12px, 5vw, 26px); margin-bottom: 18px; }
+.position-panel.rect-panel fieldset { min-height: 0; gap: 14px; margin: 0; }
+.position-panel .pos-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+.pos-grid:not(.pos-stats) label { display: grid; gap: 5px; }
+.position-panel :is(input[type="number"], select) {
+  font-variant-numeric: tabular-nums;
+  width: 100%;
+}
+.position-panel .pos-precision select { width: calc(50% - 8px); }
+.position-panel :is(.pos-precision, .pos-time) { justify-content: space-between; }
+.pos-levels, .pos-stroke {
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  grid-template-columns: 1fr 1.4fr 1.2fr;
+}
+.pos-level { display: contents; }
+.pos-levels small { color: var(--faint); font-size: 12px; }
+.pos-levels, .pos-stats, .pos-font {
+  border-top: 1px solid var(--stroke);
+  padding-top: 14px;
+}
+.pos-stroke { grid-template-columns: minmax(72px, 1fr) 34px minmax(72px, .75fr) minmax(88px, .95fr); }
+.pos-font span { margin-right: auto; }
+.pos-font select { max-width: 82px; }
+.pos-font i { font: italic 18px Georgia, serif; }
+.pos-stats label { min-height: 22px; }
+.pos-summary {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 18px;
+  border-radius: 9px;
+  background: var(--gap);
+  color: var(--faint);
+  padding: 10px 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.pos-summary b { color: var(--text); margin-left: 3px; font-weight: 600; }
+.position-panel.rect-panel .refused { max-width: none; margin: 16px 0 0; }
+.position-panel.rect-panel footer { margin-top: 18px; }
+.position-panel.rect-panel footer span { font-size: 12px; color: var(--faint); }
+.position-panel.rect-panel footer .pick { width: auto; padding: 0 16px; }
+@media (max-width: 410px) {
+  .position-dialog .position-panel { padding: 14px; }
+  .position-panel.rect-panel nav { gap: 14px; font-size: 14px; }
+  .position-panel .pos-stroke { gap: 4px; font-size: 13px; }
+}

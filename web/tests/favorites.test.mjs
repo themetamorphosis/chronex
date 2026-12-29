@@ -168,6 +168,110 @@ test("long and short position cursors distinguish width, target, stop and moving
   assert.deepEqual(page.errors, []);
 });
 
+test("hovering either half of a buy or sell box shows all three statistics without selecting it", async () => {
+  await begin({ drawing: { magnet: false } });
+  const color = "#712290";
+  for (const title of ["Long position", "Short position"]) {
+    await favorite(title);
+    await page.click(800, 500);
+    await drawn(1);
+    await inStyleBar("Drawing settings");
+    await positionTab("Style");
+    // Thick strokes leave solid pixels of the chosen color even with font antialiasing.
+    await positionSelect("Label size", "16");
+    await press('.position-panel [title="Bold"]');
+    await setInput("Label color", color);
+    await press(".position-panel .pick");
+    await changed("label color", (d) => d.style.textColor === color);
+    await page.click(600, 500);
+    const before = await saved();
+    assert.equal((await page.pixels()).count(color), 0);
+    for (const y of [450, 550]) {
+      await page.move(870, y);
+      const pixels = await page.pixels();
+      for (const [top, bottom] of [[375, 420], [420, 580], [580, 625]]) {
+        assert.ok(pixels.find(color, { left: 650, right: 1090, top, bottom }), `${title} label at ${top}`);
+      }
+      assert.equal(await has(".style-bar"), false);
+    }
+    await page.move(600, 500);
+    assert.equal((await page.pixels()).count(color), 0);
+    assert.deepEqual(await saved(), before);
+    await page.click(870, 550);
+    await page.move(600, 500);
+    assert.ok((await page.pixels()).count(color) > 50, "selection keeps the statistics visible");
+    await page.key("Delete");
+    await drawn(0);
+  }
+  assert.deepEqual(page.errors, []);
+});
+
+test("unselected rectangles and both position tools resize directly along edges and corners", async () => {
+  await begin({ drawing: { magnet: false } });
+  for (const title of ["Rectangle", "Long position", "Short position"]) {
+    await favorite(title);
+    const rectangle = title === "Rectangle";
+    if (rectangle) await page.dragTo([940, 580], [800, 420]);
+    else await page.click(800, 500);
+    const [original] = await drawn(1);
+    const top = title === "Short position" ? 2 : 1;
+    const deselect = async () => {
+      await page.click(600, 500);
+      assert.equal(await has(".style-bar"), false);
+    };
+    await deselect();
+    await cursorAt(800, 420, "nwse-resize");
+    await cursorAt(940, 420, "nesw-resize");
+    await cursorAt(800, 580, "nesw-resize");
+    await cursorAt(940, 580, "nwse-resize");
+    await cursorAt(835, 580, "ns-resize");
+    await cursorAt(940, 465, "ew-resize");
+    await cursorAt(800, 500, "ew-resize");
+    await cursorAt(800, 540, "ew-resize");
+    await cursorAt(905, 418, "ns-resize");
+    assert.equal(await has(".style-bar"), false);
+    const handles = (await page.pixels()).find("#2962ff", { left: 780, top: 400, right: 960, bottom: 600 });
+    assert.ok(handles && handles.right - handles.left > 135 && handles.bottom - handles.top > 155);
+    await page.dragTo([905, 418], [880, 375]);
+    const taller = await changed("only top resized", (d) => d.points[top].price > original.points[top].price);
+    assert.deepEqual(taller.points.map((p, i) => i === top ? p.time : p), original.points.map((p, i) => i === top ? p.time : p));
+    await undo();
+    await changed("restored top", (d) => d.points[top].price === original.points[top].price);
+    await deselect();
+    const left = rectangle ? 1 : 0;
+    await page.dragTo([800, 540], [750, 560]);
+    const wider = await changed("start earlier", (d) => d.points[left].time < original.points[left].time);
+    assert.deepEqual(prices(wider), prices(original));
+    assert.deepEqual(wider.points[rectangle ? 0 : 3], original.points[rectangle ? 0 : 3]);
+    await deselect();
+    await page.dragTo([940, 420], [1000, 390]);
+    await changed("diagonal on first drag", (d) =>
+      d.points[rectangle ? 0 : 3].time > original.points[rectangle ? 0 : 3].time && d.points[top].price > original.points[top].price);
+    await page.key("Delete");
+    await drawn(0);
+  }
+  assert.deepEqual(page.errors, []);
+});
+
+test("hover respects the front drawing and locked boxes do not offer resize controls", async () => {
+  await begin({ drawing: { magnet: false } });
+  await favorite("Rectangle");
+  await page.dragTo([800, 420], [940, 580]);
+  await favorite("Rectangle");
+  await page.dragTo([720, 380], [1040, 620]);
+  await drawn(2);
+  await page.click(600, 500);
+  await cursorAt(800, 420, "pointer");
+  await cursorAt(720, 420, "ew-resize");
+  await page.click(750, 450);
+  await inStyleBar("Lock");
+  await changed("locked", (d) => d.locked);
+  await page.click(600, 500);
+  await cursorAt(720, 420, "none");
+  await cursorAt(1040, 620, "none");
+  assert.deepEqual(page.errors, []);
+});
+
 test("all four position corners resize time and price together for buys and sells", async () => {
   await begin({ drawing: { magnet: false } });
   for (const title of ["Long position", "Short position"]) {
@@ -415,5 +519,90 @@ test("in a replay, Place order fills in the three prices, for a limit and for a 
   await press(".place");
   const order = await until("the order", async () => (await ask(`/api/sessions/${(await memory()).replay}/account`)).account.orders[0]);
   assert.deepEqual([order.side, order.kind, order.price, order.target, order.stop_loss], ["sell", "limit", ...points.slice(0, 3).map((p) => p.price)]);
+  assert.deepEqual(page.errors, []);
+});
+
+const positionTab = (name) => press(".position-panel nav button", name);
+const positionValue = (name) => page.run(`document.querySelector('.position-panel [aria-label="${name}"]').value`);
+const positionSelect = (name, value) => page.run(`(() => {
+  const item = document.querySelector('.position-panel select[aria-label="${name}"]');
+  item.value = "${value}";
+  item.dispatchEvent(new Event("change", { bubbles: true }));
+})()`);
+
+test("position prices and ticks stay linked for both directions, including edits to entry and one-step undo", async () => {
+  for (const [title, sign] of [["Long position", 1], ["Short position", -1]]) {
+    await begin({ drawing: { magnet: false } });
+    await favorite(title);
+    await page.click(700, 490);
+    const [first] = await drawn(1);
+    await inStyleBar("Drawing settings");
+    await setInput("Price 1", "1.1");
+    await setInput("Target ticks", "250");
+    await setInput("Stop loss ticks", "0");
+    await press(".position-panel .pick");
+    assert.match(await page.text(".position-panel .refused"), /ticks above zero/);
+    assert.deepEqual(await saved(), [first]);
+    await setInput("Stop loss ticks", "100");
+    await setInput("Price 1", "1.11");
+    const target = Number((1.11 + sign * 0.0025).toFixed(5));
+    const stop = Number((1.11 - sign * 0.0015).toFixed(5));
+    assert.equal(Number(await positionValue("Price 2")), target);
+    assert.equal(Number(await positionValue("Price 3")), Number((1.11 - sign * 0.001).toFixed(5)));
+    await setInput("Price 3", String(stop));
+    assert.equal(await positionValue("Stop loss ticks"), "150");
+    await setInput("Lot size", "100000");
+    await setInput("Leverage", "2");
+    await positionSelect("Quantity precision", "2");
+    assert.match(await page.text(".pos-summary"), /Lots 0.18.*Risk \$27.00/);
+    await press(".position-panel .pick");
+    const exact = await changed("new size", (d) => d.style.position?.precision === 2);
+    assert.deepEqual(prices(exact), [1.11, target, stop, 1.11]);
+    assert.equal(exact.style.position.lotSize, 100000);
+    assert.equal(exact.style.position.leverage, 2);
+    await undo();
+    assert.deepEqual(await changed("old size", (d) => !d.style.position), first);
+    assert.deepEqual(page.errors, []);
+  }
+});
+
+test("position settings preview, cancel, then persist compact labels and independent strokes after deselection", async () => {
+  await begin({ drawing: { magnet: false } });
+  await favorite("Long position");
+  await page.click(700, 490);
+  const [original] = await drawn(1);
+  await inStyleBar("Drawing settings");
+  await positionTab("Style");
+  await setInput("Entry line color", "#012345");
+  await page.key("Escape");
+  await until("settings closed", async () => !(await has("dialog[open]")));
+  assert.deepEqual(await saved(), [original]);
+  await inStyleBar("Drawing settings");
+  await positionTab("Style");
+  await setInput("Entry line color", "#012345");
+  await positionSelect("Entry line width", "3");
+  await positionSelect("Target line style", "dashed");
+  await positionSelect("Stop line width", "2");
+  await setInput("Label color", "#712290");
+  await positionSelect("Label size", "16");
+  await press('.position-panel [title="Bold"]');
+  await press(".position-panel label", "Price labels");
+  await positionTab("Statistics");
+  for (const name of ["Compact", "Always", "Percentage", "Ticks"]) await press(".position-panel label", name);
+  await press(".position-panel .pick");
+  const { style } = await changed("saved appearance", (d) => d.style.position?.always);
+  assert.equal(style.position.compact, true);
+  assert.equal(style.position.priceLabels, false);
+  assert.deepEqual(style.position.hidden, ["percent"]);
+  assert.deepEqual([style.size, style.bold, style.textColor], [16, true, "#712290"]);
+  assert.equal(style.position.target.dash, "dashed");
+  assert.equal(style.position.stop.width, 2);
+  await page.reload();
+  await shows();
+  await page.move(500, 30);
+  await until("statistics without selection", async () => (await page.pixels()).count("#712290") > 50);
+  const line = (await page.pixels()).find("#012345", { left: 650, right: 900, top: 475, bottom: 505 });
+  assert.ok(line && line.right - line.left > 130);
+  assert.ok(!(await has(".style-bar")));
   assert.deepEqual(page.errors, []);
 });

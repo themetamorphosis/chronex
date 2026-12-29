@@ -16,6 +16,7 @@ export const arrow: Tool = {
   name: "arrow",
   title: "Arrow",
   icon: ARROW,
+  text: "optional",
   points: 2,
   lines: ([from, to]) => [[from, to]],
   head: ([from, to]) => arrowHead(from, to),

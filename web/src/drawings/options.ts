@@ -5,7 +5,10 @@ import { toolOf } from "./tools";
 export const FAVORITES = ["rectangle", "long-position", "horizontal-ray", "brush", "trend-line", "short-position"];
 
 /** What the left bar has switched on, and how new drawings look. */
+export interface Template { name: string; tool: string; style: Style }
+
 export interface Options {
+  templates: Template[];
   magnet: boolean;
   /** `weak` snaps only when the mouse is close to a price. */
   strength: "weak" | "strong";
@@ -32,6 +35,7 @@ export function optionsOf(saved: Partial<Options> | undefined): Options {
     keep: saved?.keep === true,
     lockAll: saved?.lockAll === true,
     hideAll: saved?.hideAll === true,
+    templates: Array.isArray(saved?.templates) ? saved.templates.filter((t) => typeof t?.name === "string" && toolOf(t.tool) && isStyle(t.style)) : [],
     styles: Object.fromEntries(Object.entries(saved?.styles ?? {}).filter(([tool, style]) => toolOf(tool) && isStyle(style))),
     favorites: Array.isArray(saved?.favorites) ? [...new Set(saved.favorites)].filter((name) => toolOf(name)) : FAVORITES,
     bar: saved?.bar !== false,

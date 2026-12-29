@@ -1,3 +1,4 @@
+import { TREE } from "./DrawingManager";
 import { Star } from "../toolbar/Star";
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { useDismiss } from "../toolbar/useDismiss";
@@ -154,6 +155,7 @@ export function LeftBar({ drawings, onTool }: { drawings: Drawings; onTool: () =
       </Group>
       <Button title="Keep drawing" icon={KEEP} on={options.keep} onClick={() => drawings.set({ keep: !options.keep })} />
       <Button title="Lock all drawings" icon={options.lockAll ? LOCKED : UNLOCKED} on={options.lockAll} onClick={() => drawings.set({ lockAll: !options.lockAll })} />
+      <Button title="Object tree" icon={TREE} on={drawings.treeOpen} onClick={() => drawings.toggleTree()} />
       <Button title="Hide all drawings" icon={options.hideAll ? DRAWINGS_HIDDEN : DRAWINGS_SHOWN} on={options.hideAll} onClick={() => drawings.set({ hideAll: !options.hideAll })} />
       <hr />
       <Group title="Remove drawings" button={(toggle) => <Button title="Remove drawings" icon={TRASH} disabled={!list.length} onClick={toggle} />}>

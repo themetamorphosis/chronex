@@ -157,3 +157,44 @@ test("the minutes from a moment to the end of its candle, never from after the r
   assert.equal(times().at(-1), 58);
   assert.deepEqual(finer.since(start + 5 * 3600), [], "after the candle");
 });
+
+test("lot size, risk and available leverage set the drawing quantity and balances", () => {
+  const style = { ...standardOf("long-position"), position: { lotSize: 100000, precision: 2 } };
+  const long = points(1.1, 1.12, 1.09);
+  const risk = figures({ points: long, style });
+  assert.equal(risk.quantity, 0.1);
+  near(risk.units, 10000);
+  near(risk.atTarget, 10200);
+  near(risk.atStop, 9900);
+  const short = { ...style, position: { lotSize: 100, leverage: 2, precision: 2 } };
+  const capped = figures({ points: points(2300, 2290, 2304), style: short });
+  assert.equal(capped.capped, true);
+  assert.equal(capped.quantity, 0.08);
+  near(capped.units, 8);
+  near(capped.atTarget, 10080);
+  near(capped.atStop, 9968);
+  const gold = { ...short, position: { lotSize: 100, leverage: 2, precision: 0 } };
+  assert.equal(figures({ points: points(2300, 2290, 2304), style: gold }).quantity, 0);
+});
+
+test("position labels, lines and statistics can be configured independently", () => {
+  const position = {
+    lotSize: 100, precision: 2, compact: true, always: true, priceLabels: false,
+    hidden: ["amount", "distance", "pnl", "pips", "percent"],
+    entry: { color: "#112233", width: 2, dash: "dashed" },
+    target: { color: "#228844", width: 3, dash: "solid" },
+  };
+  const style = { ...standardOf("short-position"), position, size: 14, textColor: "#880000" };
+  const drawing = { points: points(2300, 2290, 2304), style };
+  const pixels = [{ x: 0, y: 100 }, { x: 0, y: 95 }, { x: 0, y: 105 }, { x: 100, y: 100 }];
+  const notes = shortPosition.notes(pixels, drawing, { decimals: 3 });
+  assert.deepEqual(notes.map((n) => n.lines), [["TP: 10000 ticks"], ["Lots: 0.25 · R/R: 2.5"], ["SL: 4000 ticks"]]);
+  assert.ok(notes[1].at.y < notes[0].at.y, "tight levels leave the three handles clear on an inverted axis");
+  assert.equal(notes[1].font.textColor, "#880000");
+  assert.deepEqual(shortPosition.labels(drawing.points, style), []);
+  assert.deepEqual(shortPosition.shapes(pixels, drawing).lines.map((line) => line.slice(2)), [["#112233", "dashed", 2], ["#228844", "solid", 3]]);
+  const saved = (position) => optionsOf({styles: {"short-position": { ...style, position }}}).styles;
+  assert.deepEqual(saved(position)["short-position"], style);
+  for (const bad of [{ leverage: 0 }, { precision: 1.5 }, { lotSize: -1 }, { hidden: ["invalid"] }, { target: { ...position.target, width: -1 } }])
+    assert.deepEqual(saved(bad), {});
+});

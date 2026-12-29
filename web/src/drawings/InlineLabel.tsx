@@ -33,7 +33,12 @@ export function InlineLabel({ drawing, drawings, painter, initial, close }: Prop
         const dy = valign === "middle" ? "-50%" : valign === "bottom" ? "-100%" : "0";
         Object.assign(field.style, {
           left: at.x + "px", top: at.y + "px", transform: `translate(${dx}, ${dy})`,
-          font: fontOf(label), lineHeight: Math.round(size * 1.3) + "px", textAlign: align, color,
+          font: fontOf(label), lineHeight: Math.round(size * 1.3) + "px", textAlign: label.lineAlign ?? align, color,
+          whiteSpace: label.wrap ? "pre-wrap" : "pre", overflowWrap: "anywhere",
+          width: label.wrap ? label.wrap + "px" : "auto", boxSizing: "content-box",
+          padding: label.border || label.background ? "6px" : "0",
+          backgroundColor: label.background ?? "transparent", borderRadius: "4px",
+          boxShadow: label.border ? "inset 0 0 0 1px " + label.border : "none",
         });
       },
     };
@@ -56,10 +61,10 @@ export function InlineLabel({ drawing, drawings, painter, initial, close }: Prop
     <textarea
       ref={input}
       className="inline-label"
-      aria-label="Rectangle text"
+      aria-label={drawing.tool === "rectangle" ? "Rectangle text" : "Words"}
       defaultValue={initial}
       rows={1}
-      wrap="off"
+      wrap={drawing.style.wrap ? "soft" : "off"}
       maxLength={MOST_TEXT}
       spellCheck={false}
       onBlur={() => finish(true)}

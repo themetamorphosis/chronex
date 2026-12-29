@@ -108,6 +108,7 @@ export class Hand {
 
   private leave = () => {
     this.snapped = false;
+    this.painter.under();
     this.box.style.removeProperty("--plot-cursor");
   };
 
@@ -128,13 +129,20 @@ export class Hand {
       this.preview(this.at);
       this.hover(this.at);
     } else {
+      this.painter.under();
       this.box.style.removeProperty("--plot-cursor");
       if (!this.drawings.draft) this.snap(this.at);
     }
   }
 
   private press = (e: MouseEvent) => {
-    if (e.button !== 0 || this.resting || this.grip) return;
+    if (this.resting || this.grip) return;
+    if (e.button === 1 && (e.ctrlKey || e.metaKey) && !this.drawings.tool && this.isInside(this.where(e))) {
+      this.take(e);
+      this.painter.removeLevel(this.where(e));
+      return;
+    }
+    if (e.button !== 0) return;
     const at = this.where(e);
     if (!this.isInside(at)) return;
     this.at = at;
@@ -160,7 +168,7 @@ export class Hand {
         drop: () => {
           this.painter.selectArea();
           const inside = this.painter.inside(at, this.at!);
-          drawings.selectMany([...drawings.selection, ...inside.map((d) => d.id)]);
+          drawings.selectMany([...drawings.selection, ...inside.flatMap((d) => drawings.members(d).map((m) => m.id))]);
         },
         click: () => drawings.select(),
       };
@@ -181,9 +189,14 @@ export class Hand {
     const { drawing, handle } = found;
     const still = { from: at, moved: false, move: () => {}, drop: () => {} };
     const selected = drawings.selection.has(drawing.id);
-    if (!multi && !selected) drawings.select(drawing.id);
+    if (!multi && e.detail === 2) {
+      drawings.select(drawing.id);
+      this.grip = { ...still, click: () => drawings.onSettings?.(drawing) };
+      return;
+    }
+    if (!multi && !selected) drawings.selectObject(drawing);
     if (drawings.isLocked(drawing)) {
-      this.grip = { ...still, click: () => multi ? drawings.toggle(drawing.id) : drawings.select(drawing.id) };
+      this.grip = { ...still, click: () => drawings.selectObject(drawing, multi) };
       return;
     }
 
@@ -193,7 +206,7 @@ export class Hand {
       this.box.style.setProperty("--plot-cursor", plotCursor(found.cursor));
       this.grip = {
         ...still,
-        click: () => { if (multi) drawings.toggle(drawing.id); },
+        click: () => { if (multi) drawings.selectObject(drawing, true); },
         move: (to) => {
           const moved = this.point(to, drag ? across?.(points, handle) : points[handle ? handle - 1 : 1], drag !== undefined);
           if (!moved) return;
@@ -206,16 +219,18 @@ export class Hand {
     }
 
     const place = this.painter.placeAt(at.x) ?? 0;
-    const source = selected ? drawings.chosen.filter((d) => this.painter.isVisible(d)) : [drawing];
+    const source = (selected ? drawings.chosen : drawings.members(drawing)).filter((d) => this.painter.isVisible(d));
     const targets = multi ? drawings.copies(source) : source;
-    const editText = found.cursor === "text" || (drawing.tool === "rectangle" && e.detail === 2);
+    const editText = found.cursor === "text";
     this.box.style.setProperty("--plot-cursor", multi ? "copy" : plotCursor("grabbing"));
     this.grip = {
       ...still,
       click: () => {
-        if (multi) return drawings.toggle(drawing.id);
-        drawings.select(drawing.id);
-        if (editText) drawings.onEditText?.();
+        if (multi) return drawings.selectObject(drawing, true);
+        if (editText) {
+          drawings.select(drawing.id);
+          drawings.onEditText?.(drawing);
+        } else drawings.selectObject(drawing);
       },
       move: (to) => {
         if (source.some(drawings.isLocked)) return;
@@ -348,10 +363,7 @@ export class Hand {
     } else {
       this.snapped = false;
       if (!this.resting && this.isInside(at)) this.hover(at);
-      else {
-        this.leave();
-        this.painter.under();
-      }
+      else this.leave();
     }
   }
 
@@ -394,7 +406,9 @@ export class Hand {
   private finish() {
     const { draft, symbol } = this.drawings;
     this.quickMeasure = false;
+    const isNewText = this.drawings.tool === "text";
     this.drawings.finish();
+    if (isNewText && draft) this.drawings.onEditText?.(draft);
     if (!draft || !symbol) return;
     for (const point of new Set(draft.points)) {
       const snap = this.painter.snaps.get(point);
@@ -415,7 +429,7 @@ export class Hand {
     const found = this.painter.hit(at);
     if (!found) return;
     this.take(e);
-    if (!this.drawings.selection.has(found.drawing.id)) this.drawings.select(found.drawing.id);
+    if (!this.drawings.selection.has(found.drawing.id)) this.drawings.selectObject(found.drawing);
     this.onMenu(at, found.drawing.id);
   };
 }

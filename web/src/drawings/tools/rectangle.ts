@@ -5,6 +5,19 @@ import { RECTANGLE } from "../../icons";
 /** For each handle the point it takes its time from and the one it takes its price from. The last four are edges. */
 const HANDLES: [time?: number, price?: number][] = [[0, 0], [1, 1], [1, 0], [0, 1], [0], [1], [undefined, 0], [undefined, 1]];
 
+/** The last four handles also control the full length of their visible edge. */
+const resizeEdges: NonNullable<Tool["resizeEdges"]> = ([a, b], style, width) => {
+  const left = Math.min(a.x, b.x, style.extendLeft ? 0 : Infinity);
+  const right = Math.max(a.x, b.x, style.extendRight ? width : -Infinity);
+  const edges: [Pixel, Pixel, number][] = [
+    [{ x: left, y: a.y }, { x: right, y: a.y }, 6],
+    [{ x: left, y: b.y }, { x: right, y: b.y }, 7],
+  ];
+  if (!style.extendLeft) edges.push([edges[0][0], edges[1][0], a.x <= b.x ? 4 : 5]);
+  if (!style.extendRight) edges.push([edges[0][1], edges[1][1], a.x <= b.x ? 5 : 4]);
+  return edges;
+};
+
 /** The original corners can cross while resizing, and the price axis can be inverted. */
 function resizeCursor(points: Pixel[], time?: number, price?: number) {
   if (time === undefined) return "ns-resize";
@@ -15,8 +28,16 @@ function resizeCursor(points: Pixel[], time?: number, price?: number) {
 }
 
 /** Both the editable field and the painted label use the same anchor. */
-export function rectangleLabel([a, b]: Pixel[], style: Style, ink: string): Label {
+export function rectangleLabel([a, b]: Pixel[], style: Style, ink: string, width = Infinity): Label {
   const { align = "center", placement = "inside", size = 14, bold, italic } = style;
+  if (placement === "inside" && (Math.abs(a.x - b.x) < 70 || Math.abs(a.y - b.y) < 28)) {
+    const above = Math.min(a.y, b.y) > 36;
+    const center = (a.x + b.x) / 2;
+    const x = center < 0 || center > width ? center : Math.max(32, Math.min(width - 32, center));
+    const y = above ? Math.min(a.y, b.y) - 12 : Math.max(a.y, b.y) + 12;
+    return { at: { x, y }, align: "center", valign: above ? "bottom" : "top", lineAlign: align,
+      lines: (style.text ?? "").split("\n"), size, bold, italic, color: style.textColor ?? ink };
+  }
   const x = align === "center" ? (a.x + b.x) / 2 : align === "left" ? Math.min(a.x, b.x) + 8 : Math.max(a.x, b.x) - 8;
   const y = placement === "inside" ? (a.y + b.y) / 2 : placement === "above" ? Math.min(a.y, b.y) - 6 : Math.max(a.y, b.y) + 6;
   const valign = placement === "inside" ? "middle" : placement === "above" ? "bottom" : "top";
@@ -33,29 +54,21 @@ export const rectangle: Tool = {
   // The outline, fill and middle line share the projected edges. Handles stay on the anchors.
   style: { width: 0, textColor: "#ab47bc", fill: { color: "#90b8f4", opacity: 20 } },
   lines: () => [],
+  resizeEdges,
   shapes: (pixels, { style, points }, view) => {
-    const [a, b] = pixels;
-    const left = Math.min(a.x, b.x, style.extendLeft ? 0 : Infinity);
-    const right = Math.max(a.x, b.x, style.extendRight ? view.width : -Infinity);
-    const from = { x: left, y: a.y }, to = { x: right, y: b.y };
-    const c = { x: right, y: a.y }, d = { x: left, y: b.y };
+    const edges = resizeEdges(pixels, style, view.width);
+    const [[from], [, to]] = edges;
     const lines: NonNullable<Shapes["lines"]> = [];
-    if (style.width) {
-      lines.push([from, c], [d, to]);
-      if (!style.extendLeft) lines.push([from, d]);
-      if (!style.extendRight) lines.push([c, to]);
-    }
+    if (style.width) for (const [a, b] of edges) lines.push([a, b]);
     if (style.middle) {
       const y = view.y((points[0].price + points[1].price) / 2);
       const { color, width, dash } = style.middle;
-      if (y !== null) lines.push([{ x: left, y }, { x: right, y }, color, dash, width]);
+      if (y !== null) lines.push([{ x: from.x, y }, { x: to.x, y }, color, dash, width]);
     }
     const shapes: Shapes = { lines, boxes: [{ from, to, fill: style.fill! }] };
-    const label = rectangleLabel(pixels, style, view.ink);
+    const label = rectangleLabel(pixels, style, view.ink, view.width);
     if (style.text?.trim()) shapes.texts = [label];
-    else if (view.open && Math.abs(a.x - b.x) >= 70 && Math.abs(a.y - b.y) >= 28) {
-      shapes.texts = [{ ...label, lines: [EMPTY], color: "#888888", size: 13 }];
-    }
+    else if (view.open) shapes.texts = [{ ...label, lines: [EMPTY], color: "#888888", size: 13 }];
     return shapes;
   },
   handles: (points) =>

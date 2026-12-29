@@ -33,6 +33,13 @@ test("extension levels worked out by hand: the first move, from the third point"
   near(levelPrice([2400, 2350, 2380], 0.618), 2349.1);
 });
 
+test("reversal flips the retracement anchors and projects extensions in the opposite direction", () => {
+  near(levelPrice([100, 400], 0.25, { reverse: true }), 175);
+  near(levelPrice([100, 400, 500], 0.5, { reverse: true }), 350);
+  near(levelPrice([100, 400], 0.5, { fibLog: true }), 200);
+  near(levelPrice([100, 400, 500], 0.5, { reverse: true, fibLog: true }), 250);
+});
+
 test("what is drawn: a line, a price and a shade for each level that is on", () => {
   const drawn = shapes(fibRetracement, [1.08, 1.09]);
   assert.deepEqual(

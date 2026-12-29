@@ -6,6 +6,7 @@ export const horizontalLine: Tool = {
   title: "Horizontal line",
   key: "Alt+H",
   icon: HORIZONTAL_LINE,
+  text: "optional",
   points: 1,
   rows: [{ name: "Price", price: true }],
   labels: ([{ price }]) => [{ price }],

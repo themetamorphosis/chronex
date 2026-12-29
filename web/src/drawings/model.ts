@@ -20,7 +20,45 @@ export interface Fill {
   opacity: number;
 }
 
+export const STATISTICS = {
+  distance: "Price distance", percent: "Percentage", pips: "Pips", ticks: "Ticks",
+  amount: "Account balance", pnl: "Open / closed P&L", quantity: "Quantity", ratio: "Risk/reward ratio",
+};
+export type Statistic = keyof typeof STATISTICS;
+export type PositionLine = { color: string; width: number; dash: Dash };
+export interface PositionOptions {
+  compact?: boolean;
+  always?: boolean;
+  hidden?: Statistic[];
+  priceLabels?: boolean;
+  entry?: PositionLine;
+  target?: PositionLine;
+  stop?: PositionLine;
+  lotSize?: number;
+  leverage?: number;
+  precision?: number;
+}
+
+export const TREND_DETAILS = {
+  midpoint: "Midpoint", angle: "Angle", pips: "Pips", percent: "Percentage", bars: "Candle count",
+  duration: "Elapsed time", labels: "Price labels", startArrow: "Start arrow", endArrow: "End arrow",
+};
+export type TrendDetail = keyof typeof TREND_DETAILS;
+
 export interface Style {
+  name?: string;
+  hidden?: boolean;
+  group?: { id: string; name: string };
+  interval?: { tf: string; range: "only" | "above" | "below" };
+  trend?: Partial<Record<TrendDetail, boolean>>;
+  channelLine?: "first" | "middle" | "second";
+  reverse?: boolean;
+  fibLog?: boolean;
+  fibAlign?: "left" | "center" | "right";
+  fibVertical?: "above" | "middle" | "below";
+  wrap?: number;
+  textBackground?: string;
+  textBorder?: string;
   /** #rrggbb, or `auto`: the standard color of drawn lines, light on a dark background. */
   color: string;
   /** 0 is no line at all, which only something with a fill can have. */
@@ -33,6 +71,7 @@ export interface Style {
   /** Of a position: the money there is, and how much of it may be lost, in %. */
   account?: number;
   risk?: number;
+  position?: PositionOptions;
   /** Of a Fibonacci. */
   levels?: Level[];
   /** Label formatting is independent of a rectangle’s border. */
@@ -88,6 +127,8 @@ export interface Note {
   above: boolean;
   lines: string[];
   color: string;
+  font?: Pick<Style, "size" | "bold" | "italic" | "textColor">;
+  compact?: boolean;
 }
 
 /** Words drawn on the chart. */
@@ -101,6 +142,10 @@ export interface Label {
   size: number;
   /** On a plate of its color. */
   plate?: boolean;
+  background?: string;
+  border?: string;
+  wrap?: number;
+  levelIndex?: number;
   bold?: boolean;
   italic?: boolean;
   lineAlign?: Label["align"];
@@ -197,6 +242,8 @@ export interface Tool {
   notes?: (points: Pixel[], drawing: Pick<Drawing, "points" | "style">, market: Market) => Note[];
   /** Where it can be taken hold of, if that isn't at its points. */
   handles?: (points: Pixel[]) => Handle[];
+  /** Axis-aligned edges that can be dragged anywhere along their length. */
+  resizeEdges?: (points: Pixel[], style: Style, width: number) => [from: Pixel, to: Pixel, handle: number][];
   /** All points after a handle was dragged, if that changes more than the point with its number. */
   drag?: (points: readonly Point[], handle: number, to: Point, decimals: number) => Point[];
   /** The corner across from a handle: Shift then makes a square. */
@@ -228,15 +275,33 @@ export const isLevels = (levels: unknown) =>
   levels.length >= 1 &&
   levels.length <= MOST_LEVELS &&
   levels.every((it: Partial<Level>) => typeof it?.value === "number" && Math.abs(it.value) <= 100 && isColor(it.color) && it.color !== "auto" && typeof it.on === "boolean");
+const isPosition = (p: PositionOptions) =>
+  p !== null && typeof p === "object" && !Array.isArray(p) &&
+  [p.compact, p.always, p.priceLabels].every((v) => v === undefined || typeof v === "boolean") &&
+  (p.hidden === undefined || (Array.isArray(p.hidden) && p.hidden.every((v) => Object.hasOwn(STATISTICS, v)))) &&
+  (p.lotSize === undefined || isAccount(p.lotSize)) &&
+  (p.leverage === undefined || isAccount(p.leverage)) &&
+  (p.precision === undefined || (Number.isInteger(p.precision) && p.precision >= 0 && p.precision <= 8)) &&
+  [p.entry, p.target, p.stop].every((line) => line === undefined ||
+    (isColor(line?.color) && line.color !== "auto" && (line.width === 0 || WIDTHS.includes(line.width)) && DASHES.includes(line.dash)));
+
 export const isStyle = (style: Partial<Style> | undefined): style is Style =>
   isColor(style?.color) &&
   (WIDTHS.includes(style!.width!) || WIDE.includes(style!.width!) || (style!.width === 0 && style!.fill !== undefined)) &&
   DASHES.includes(style!.dash!) &&
   isFill(style!.fill) &&
   isFill(style!.stop) &&
+  (style!.position === undefined || isPosition(style!.position)) &&
   (style!.account === undefined || isAccount(style!.account)) &&
   (style!.risk === undefined || isRisk(style!.risk)) &&
   (style!.levels === undefined || isLevels(style!.levels)) &&
+  [style!.hidden, style!.reverse, style!.fibLog].every((v) => v === undefined || typeof v === "boolean") &&
+  (style!.trend === undefined || (!!style!.trend && typeof style!.trend === "object" && Object.entries(style!.trend).every(([k, v]) => Object.hasOwn(TREND_DETAILS, k) && typeof v === "boolean"))) &&
+  (style!.wrap === undefined || (Number.isInteger(style!.wrap) && style!.wrap >= 40 && style!.wrap <= 1200)) &&
+  [style!.textBackground, style!.textBorder].every((c) => c === undefined || (c !== "auto" && isColor(c))) &&
+  (style!.channelLine === undefined || ["first", "middle", "second"].includes(style!.channelLine)) &&
+  (style!.fibAlign === undefined || ["left", "center", "right"].includes(style!.fibAlign)) &&
+  (style!.fibVertical === undefined || ["above", "middle", "below"].includes(style!.fibVertical)) &&
   (style!.extendLeft === undefined || typeof style!.extendLeft === "boolean") &&
   (style!.extendRight === undefined || typeof style!.extendRight === "boolean") &&
   (style!.middle === undefined || (isColor(style!.middle?.color) && WIDTHS.includes(style!.middle.width) && DASHES.includes(style!.middle.dash))) &&

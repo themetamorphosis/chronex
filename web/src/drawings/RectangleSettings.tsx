@@ -1,3 +1,4 @@
+import { label as intervalLabel } from "../intervals";
 import { useEffect, useRef, useState } from "react";
 import { fromWall, shifted } from "../zones";
 import { Chevron } from "../Icon";
@@ -144,8 +145,12 @@ export function RectangleSettings({ drawing, drawings, painter, initial, backgro
             </div>
           ))}
           {error && <span role="alert">{error}</span>}
+          {tab === "Visibility" && style.interval && <div className="rect-row">
+            {intervalLabel(style.interval.tf)} {style.interval.range === "only" ? "only" : "and " + style.interval.range}
+            <button onClick={() => change({ interval: undefined, hiddenUnits: [] })}>All intervals</button>
+          </div>}
           {tab === "Visibility" && Object.entries(units).map(([key, title]) => (
-            <label key={key}><input type="checkbox" checked={!hidden.includes(key)} onChange={(e) => change({ hiddenUnits: e.target.checked ? hidden.filter((u) => u !== key) : [...hidden, key] })} />{title}</label>
+            <label key={key}><input type="checkbox" checked={!hidden.includes(key)} onChange={(e) => change({ interval: undefined, hiddenUnits: e.target.checked ? hidden.filter((u) => u !== key) : [...hidden, key] })} />{title}</label>
           ))}
         </fieldset>
         <footer>

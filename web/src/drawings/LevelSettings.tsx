@@ -1,25 +1,29 @@
 import { useState } from "react";
-import { isLevels, MOST_LEVELS, type Level } from "./model";
+import { isLevels, MOST_LEVELS, type Level, type Style } from "./model";
+
+import { FibControls } from "./Details";
 
 interface Props {
+  style: Style;
   levels: Level[];
   standard: Level[];
   /** Locked: only to read. */
   fixed: boolean;
   /** Without anything nothing changed. */
-  onDone: (levels?: Level[]) => void;
+  onDone: (patch: Partial<Style>) => void;
 }
 
 /** Which levels of a Fibonacci there are, where and in which color. */
-export function LevelSettings({ levels, standard, fixed, onDone }: Props) {
+export function LevelSettings({ style, levels, standard, fixed, onDone }: Props) {
   const written = (list: Level[]) => list.map((level) => ({ ...level, value: String(level.value) }));
   const [rows, setRows] = useState(() => written(levels));
+  const [patch, setPatch] = useState<Partial<Style>>({});
   const [refused, setRefused] = useState(false);
   const edit = (i: number, part: Partial<(typeof rows)[number]>) => setRows(rows.map((row, at) => (at === i ? { ...row, ...part } : row)));
   const submit = () => {
     const next = rows.map(({ value, color, on }) => ({ value: value.trim() ? Number(value) : NaN, color, on }));
     if (!isLevels(next)) return setRefused(true);
-    onDone(JSON.stringify(next) === JSON.stringify(levels) ? undefined : next);
+    onDone({ ...patch, ...(JSON.stringify(next) === JSON.stringify(levels) ? {} : { levels: next }) });
   };
   return (
     <form
@@ -32,6 +36,7 @@ export function LevelSettings({ levels, standard, fixed, onDone }: Props) {
       }}
     >
       <fieldset disabled={fixed}>
+        <FibControls style={{ ...style, ...patch }} change={(part) => setPatch({ ...patch, ...part })}/>
         <ul>
           {rows.map((row, i) => (
             <li key={i}>

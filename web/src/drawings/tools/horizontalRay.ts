@@ -6,6 +6,7 @@ export const horizontalRay: Tool = {
   title: "Horizontal ray",
   key: "Alt+J",
   icon: HORIZONTAL_RAY,
+  text: "optional",
   points: 1,
   labels: ([{ price }]) => [{ price }],
   lines: ([from], { width }) => [[from, { x: Math.max(from.x, width), y: from.y }]],

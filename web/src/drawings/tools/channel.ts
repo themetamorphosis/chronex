@@ -20,6 +20,7 @@ export const parallelChannel: Tool = {
   name: "parallel-channel",
   title: "Parallel channel",
   icon: CHANNEL,
+  text: "optional",
   points: 3,
   style: { fill: { color: "#90b8f4", opacity: 20 } },
   lines: (points) => {

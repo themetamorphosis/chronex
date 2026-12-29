@@ -6,6 +6,7 @@ export const extendedLine: Tool = {
   name: "extended-line",
   title: "Extended line",
   icon: EXTENDED_LINE,
+  text: "optional",
   points: 2,
   lines: ([from, to], area) => [[beyond(to, from, area), beyond(from, to, area)]],
 };

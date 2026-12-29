@@ -222,6 +222,20 @@ async function connect(address) {
       for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode });
       await settle();
     },
+    async doubleClick(x, y) {
+      await mouse("mouseMoved", x, y);
+      for (const clickCount of [1, 2]) {
+        await mouse("mousePressed", x, y, { button: "left", buttons: 1, clickCount });
+        await mouse("mouseReleased", x, y, { button: "left", clickCount });
+      }
+      await settle();
+    },
+    async middleClick(x, y, modifiers = 0) {
+      await mouse("mouseMoved", x, y, { modifiers });
+      await mouse("mousePressed", x, y, { button: "middle", buttons: 4, clickCount: 1, modifiers });
+      await mouse("mouseReleased", x, y, { button: "middle", clickCount: 1, modifiers });
+      await settle();
+    },
     async click(x, y) {
       await mouse("mouseMoved", x, y);
       await mouse("mousePressed", x, y, { button: "left", buttons: 1, clickCount: 1 });

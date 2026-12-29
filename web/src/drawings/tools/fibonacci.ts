@@ -1,4 +1,4 @@
-import type { Level, Shapes, Tool } from "../model";
+import type { Level, Shapes, Style, Tool } from "../model";
 import { FIB_EXTENSION, FIB_RETRACEMENT } from "../../icons";
 
 /** As TradingView starts them. The hidden ones are there to be switched on. */
@@ -24,25 +24,35 @@ const SHADE = 0.15;
 
 /**
  * The price of a level. Of a retracement it lies between the second point (0) and the first (1). Of an extension it is
- * that far, in moves from the first to the second point, from the third. In prices, so a logarithmic axis changes nothing.
+ * that far, in moves from the first to the second point, from the third. Interpolation uses prices unless logarithmic levels are explicitly enabled.
  */
-export const levelPrice = (prices: readonly number[], value: number) =>
-  prices.length > 2 ? prices[2] + (prices[1] - prices[0]) * value : prices[1] + (prices[0] - prices[1]) * value;
+export function levelPrice(prices: readonly number[], value: number, style: Pick<Style, "reverse" | "fibLog"> = {}) {
+  const [a, b, c] = style.fibLog ? prices.map((p) => Math.log(p)) : prices;
+  const price = c === undefined ? b + (a - b) * (style.reverse ? 1 - value : value) : c + (b - a) * (style.reverse ? -value : value);
+  return style.fibLog ? Math.exp(price) : price;
+}
 
 const shapes: NonNullable<Tool["shapes"]> = (pixels, { points, style }, view) => {
   const prices = points.map((p) => p.price);
   const xs = pixels.map((p) => p.x);
-  const [left, right] = [Math.min(...xs), Math.max(...xs)];
+  const left = style.extendLeft ? Math.min(0, ...xs) : Math.min(...xs);
+  const right = style.extendRight ? Math.max(view.width, ...xs) : Math.max(...xs);
+  const align = style.fibAlign ?? "left";
+  const vertical = style.fibVertical ?? "middle";
+  const outside = !style.fibAlign && !style.extendLeft && left >= 80;
+  const x = outside ? left - 6 : align === "left" ? Math.max(0, left) + 6 : align === "right" ? Math.min(view.width, right) - 6 : (Math.max(0, left) + Math.min(view.width, right)) / 2;
+  const valign = vertical === "above" ? "bottom" : vertical === "below" ? "top" : "middle";
   const out: Required<Pick<Shapes, "lines" | "boxes" | "texts">> = { lines: [], boxes: [], texts: [] };
   pixels.slice(1).forEach((to, i) => out.lines.push([pixels[i], to, TREND, "dashed"]));
   let before: number | undefined;
-  for (const { value, color } of style.levels!.filter((it) => it.on).sort((a, b) => a.value - b.value)) {
-    const price = levelPrice(prices, value);
+  for (const [levelIndex, { value, color }] of [...style.levels!.entries()].filter(([, it]) => it.on).sort((a, b) => a[1].value - b[1].value)) {
+    const price = levelPrice(prices, value, style);
+    if (!Number.isFinite(price)) continue;
     const y = view.y(price);
     if (y === null) continue;
     out.lines.push([{ x: left, y }, { x: right, y }, color]);
     if (before !== undefined) out.boxes.push({ from: { x: left, y: before }, to: { x: right, y }, fill: { color, opacity: SHADE * 100 } });
-    out.texts.push({ at: { x: left - 6, y }, align: "right", valign: "middle", lines: [`${value}(${view.text(price)})`], color, size: 12 });
+    out.texts.push({ levelIndex, at: { x, y: y + (vertical === "above" ? -3 : vertical === "below" ? 3 : 0) }, align: outside ? "right" : align, valign, lines: [`${value}(${view.text(price)})`], color, size: 12 });
     before = y;
   }
   return out;
