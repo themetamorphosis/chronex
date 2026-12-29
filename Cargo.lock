@@ -1114,7 +1114,7 @@ dependencies = [
 
 [[package]]
 name = "tv-server"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "axum",
  "chrono",
