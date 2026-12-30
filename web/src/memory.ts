@@ -48,6 +48,8 @@ export interface Memory {
   zone?: string;
   axis?: Axis;
   watchlist?: boolean;
+  /** Whether zooming and scrolling slow down softly. Without it they do. */
+  smooth?: boolean;
   /** The replay session that is open. */
   replay?: number;
   speed?: number;
@@ -93,7 +95,7 @@ export function recall(): Memory {
   } catch {
     return {};
   }
-  const { symbol, tf, favorites, place, prices, type, theme, changes, zone, axis, watchlist, replay, speed, step, starts, size, panel } = saved;
+  const { symbol, tf, favorites, place, prices, type, theme, changes, zone, axis, watchlist, replay, speed, step, starts, size, panel, smooth } = saved;
   const isInterval = (text: unknown) => typeof text === "string" && parse(text) === text;
   const goodPlace =
     place && (place.time === null || Number.isFinite(place.time)) && Number.isFinite(place.offset) && place.spacing > 0;
@@ -111,6 +113,7 @@ export function recall(): Memory {
     zone: isZone(zone) ? zone : undefined,
     axis: goodAxis ? axis : undefined,
     watchlist: watchlist === true,
+    smooth: smooth === false ? false : undefined,
     replay: Number.isInteger(replay) ? replay : undefined,
     speed: SPEEDS.includes(speed!) ? speed : undefined,
     step: isInterval(step) ? step : undefined,

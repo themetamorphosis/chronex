@@ -12,6 +12,8 @@ const GROUPS: [title: string, keys: [key: string, does: string][]][] = [
       ["0–9, then Enter", "Change interval"],
       ["Alt+G", "Go to date"],
       ["Alt+R", "Reset chart view"],
+      ["Ctrl + wheel", "Zoom at the mouse"],
+      ["Shift + wheel", "Move sideways"],
       ["Alt+I", "Invert scale"],
       ["Alt+L", "Logarithmic scale"],
       ["Alt+P", "Percent scale"],

@@ -255,8 +255,9 @@ async function connect(address) {
       await mouse("mouseReleased", to, y, { button: "left", clickCount: 1 });
       await settle();
     },
-    async wheel(x, y, deltaY) {
-      await mouse("mouseWheel", x, y, { deltaX: 0, deltaY });
+    async wheel(x, y, deltaY, modifiers = 0) {
+      await mouse("mouseWheel", x, y, { deltaX: 0, deltaY, modifiers });
+      await sleep(400); // Until the zoom has come to rest.
       await settle();
     },
     /** The fingerprint of a picture of the chart with its axes, to see whether anything on it changed. */
@@ -280,12 +281,14 @@ async function connect(address) {
       await mouse("mouseReleased", x, to, { button: "left", clickCount: 1 });
       await settle();
     },
-    /** Presses, moves in a straight line and lets go, with Ctrl (2) or Shift (8) held. Few steps make it a fast one. */
-    async dragTo([x1, y1], [x2, y2], { steps = 10, modifiers = 0, button = "left", during } = {}) {
+    /** Presses, moves in a straight line and lets go, with Ctrl (2) or Shift (8) held. Few steps make it a fast one.
+     * Like `drag` it holds still before letting go, so the chart doesn't glide on. A `flick` lets go at once. */
+    async dragTo([x1, y1], [x2, y2], { steps = 10, modifiers = 0, button = "left", flick = false, during } = {}) {
       await mouse("mouseMoved", x1, y1, { modifiers });
       await mouse("mousePressed", x1, y1, { button, buttons: button === "right" ? 2 : 1, clickCount: 1, modifiers });
       for (let i = 1; i <= steps; i++) await mouse("mouseMoved", x1 + ((x2 - x1) * i) / steps, y1 + ((y2 - y1) * i) / steps, { button, buttons: button === "right" ? 2 : 1, modifiers });
       await during?.();
+      if (!flick) await sleep(200);
       await mouse("mouseReleased", x2, y2, { button, clickCount: 1, modifiers });
       await settle();
     },

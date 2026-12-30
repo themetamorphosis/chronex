@@ -3,6 +3,7 @@ import {
   HistogramSeries,
   MismatchDirection,
   PriceScaleMode,
+  type AutoscaleInfo,
   type IChartApi,
   type ISeriesApi,
   type ISeriesPrimitive,
@@ -22,6 +23,7 @@ import { CutLine } from "./CutLine";
 import type { View } from "./History";
 import { LastPrice } from "./LastPrice";
 import { colors, THEMES, type Look, type ThemeName } from "./look";
+import { SoftPrices } from "./Motion";
 import type { TimeScale } from "./timeScale";
 import { heikinAshi, styleOf, type ChartType } from "./types";
 
@@ -56,6 +58,7 @@ export class Prices {
     (time) => this.indexOf(time),
     (price) => this.priceText(price),
   );
+  readonly soft = new SoftPrices(() => this.series?.applyOptions({}));
   private readonly lastPrice = new LastPrice();
   private readonly middle = { updateAllViews: () => this.centerBaseline() };
   private series?: ISeriesApi<SeriesType>;
@@ -86,6 +89,7 @@ export class Prices {
   dispose() {
     if (this.centering !== undefined) cancelAnimationFrame(this.centering);
     this.lastPrice.dispose();
+    this.soft.dispose();
   }
 
   /** The candles as this chart type shows them. */
@@ -99,6 +103,7 @@ export class Prices {
   }
 
   private restyle() {
+    this.soft.on = false;
     const { chart, lastPrice } = this;
     const { type, theme, look } = this.appearance;
     chart.applyOptions(colors(theme, look));
@@ -131,8 +136,13 @@ export class Prices {
     // The new one is filled before the old one goes: without any candles the chart would lose its position.
     const old = this.series;
     this.series = chart.addSeries(kind, { ...options, priceLineVisible: false, lastValueVisible: false });
-    // Columns start at 0, which would leave the prices themselves as one flat edge.
-    if (type === "columns") this.series.applyOptions({ autoscaleInfoProvider: () => this.closesOnScreen() });
+    this.series.applyOptions({
+      autoscaleInfoProvider: (usual: () => AutoscaleInfo | null) => {
+        // Columns start at 0, which would leave the prices themselves as one flat edge.
+        const fit = type === "columns" ? this.closesOnScreen() : usual();
+        return fit?.priceRange ? { ...fit, priceRange: this.soft.next(fit.priceRange) } : fit;
+      },
+    });
     this.drawnType = type;
     this.formatPrices();
     this.redraw();
@@ -191,7 +201,7 @@ export class Prices {
    * The same range as the axis counts it, which in percent is from the first candle on screen. That is candle
    * number `first`, which the chart may only know in its next frame.
    */
-  onAxis({ from, to }: { from: number; to: number }, first: number) {
+  onAxis({ from, to }: { from: number; to: number }, first?: number) {
     const base = this.percentBase(first);
     const value = (price: number) => (base ? (price / base - 1) * 100 : price);
     return { from: value(from), to: value(to) };
@@ -215,6 +225,7 @@ export class Prices {
 
   /** Changes symbol or interval. Without a newest candle there is no last price. */
   show(view: View, newest?: Candle) {
+    this.soft.on = false;
     this.view = view;
     const dated = isDated(view.tf);
     this.chart.applyOptions({
@@ -254,6 +265,7 @@ export class Prices {
    * With `follow` the newest candle stays where it is on screen, otherwise the older ones do.
    */
   update(candles: Candle[], first: number, old: number, follow: boolean) {
+    this.soft.on = false;
     this.candles = candles;
     this.setLast(candles.at(-1)!);
     const removed = Math.max(old - candles.length, 0);

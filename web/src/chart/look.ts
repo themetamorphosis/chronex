@@ -96,6 +96,9 @@ export const START = { time: null, offset: 20, spacing: 3.83 };
 /** What never changes. The colors come from `colors`. */
 export const CHART: DeepPartial<ChartOptions> = {
   autoSize: true,
+  // Motion.ts does what the wheel does.
+  handleScroll: { mouseWheel: false },
+  handleScale: { mouseWheel: false },
   localization: { locale: "en-US", dateFormat: "dd MMM 'yy" },
   // The library's logo is off (CLAUDE.md). Its notice is in THIRD-PARTY.md and Settings names it.
   layout: { fontFamily: FONT, fontSize: 12, attributionLogo: false },

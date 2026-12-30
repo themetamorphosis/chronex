@@ -155,3 +155,14 @@ verify replay-speed: report
 report: build
 	node web/tests/report.units.test.mjs
 	node web/tests/report.test.mjs
+
+# Step 21: gliding and zooming. What measures time waits until nothing else keeps the computer busy.
+.PHONY: motion motion-speed
+verify replay-speed: motion
+motion: build
+	node web/tests/motion.units.test.mjs
+	node web/tests/motion.test.mjs
+
+verify: motion-speed
+motion-speed: replay-speed
+	node web/tests/motion.speed.test.mjs

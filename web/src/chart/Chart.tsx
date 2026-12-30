@@ -44,6 +44,8 @@ export interface ChartHandle {
 interface Props {
   view: View;
   appearance: Appearance;
+  /** Whether moving it ends softly. */
+  smooth: boolean;
   /** Whether a click chooses where the replay starts. */
   selecting: boolean;
   onStart: (start: Start) => void;
@@ -59,7 +61,7 @@ interface Props {
   ref: Ref<ChartHandle>;
 }
 
-export function Chart({ view, appearance, selecting, onStart, trading, onOrder, drawings, indicators, onSettings, children, ref }: Props) {
+export function Chart({ view, appearance, smooth, selecting, onStart, trading, onOrder, drawings, indicators, onSettings, children, ref }: Props) {
   const main = useRef<HTMLElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi>(null);
@@ -111,6 +113,9 @@ export function Chart({ view, appearance, selecting, onStart, trading, onOrder, 
   }, []);
 
   useEffect(() => history.current?.restyle(appearance), [appearance]);
+  useEffect(() => {
+    if (history.current) history.current.motion.smooth = smooth;
+  }, [smooth]);
   useEffect(() => {
     // Its candle may not be there any more.
     setCandleMenu(undefined);

@@ -1,5 +1,6 @@
 import { THEMES, type Look, type ThemeName } from "../chart/look";
 import { isStart, SESSIONS, type Starts } from "../sessions";
+import { isCalm } from "../chart/Motion";
 import { Icon } from "../Icon";
 import * as icons from "../icons";
 import { Uninstall } from "./Uninstall";
@@ -40,6 +41,8 @@ interface Props {
   theme: ThemeName;
   look: Look;
   changed: boolean;
+  smooth: boolean;
+  onSmooth: (smooth: boolean) => void;
   starts: Starts;
   onStarts: (starts: Starts) => void;
   onTheme: (theme: ThemeName) => void;
@@ -51,7 +54,7 @@ interface Props {
 }
 
 /** Everything changes at once, so the chart shows what a color does. Each theme keeps its own changes. */
-export function Settings({ theme, look, changed, starts, onStarts, onTheme, onChange, onReset, onClose, onGone }: Props) {
+export function Settings({ theme, look, changed, smooth, onSmooth, starts, onStarts, onTheme, onChange, onReset, onClose, onGone }: Props) {
   return (
     <div className="settings" role="dialog" aria-label="Settings">
       <header>
@@ -102,6 +105,15 @@ export function Settings({ theme, look, changed, starts, onStarts, onTheme, onCh
           Back to the colors of {THEMES[theme].title}
         </button>
       )}
+      <section>
+        <h3>Moving the chart</h3>
+        <div className="row">
+          <label title={isCalm() ? "Your computer is set to less movement" : undefined}>
+            <input type="checkbox" checked={smooth && !isCalm()} disabled={isCalm()} onChange={(e) => onSmooth(e.target.checked)} />
+            Smooth zoom and scroll
+          </label>
+        </div>
+      </section>
       <section>
         <h3>Session starts, on each city's clock</h3>
         {SESSIONS.map(({ id, name, city }) => (

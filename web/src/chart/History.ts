@@ -6,6 +6,7 @@ import { countIn, type Range } from "../ranges";
 import type { Clock } from "../replay/Clock";
 import { endOf } from "../zones";
 import { START } from "./look";
+import { Motion, speedOf, type Sample } from "./Motion";
 import type { Appearance, Prices } from "./Prices";
 
 export interface View {
@@ -45,6 +46,11 @@ const RETRY_MS = 2000;
 /** Pixels right of the newest candle after picking a date range, so the symbol name doesn't cover candles. */
 const RANGE_ROOM = 80;
 
+/** From this many pixels on it's a drag and not a click. */
+const DRAG = 4;
+/** Of the mouse, enough to tell how fast it is. */
+const SAMPLES = 100;
+
 /** Keeps the candles around the visible part loaded, and the visible part where the user left it. */
 export class History {
   private view?: View;
@@ -75,6 +81,7 @@ export class History {
   private mouseX?: number;
   private pointed?: Pointed;
   private pressed = false;
+  readonly motion: Motion;
 
   constructor(
     private readonly chart: IChartApi,
@@ -86,6 +93,7 @@ export class History {
     private startPrices?: PriceRange,
   ) {
     this.place = start;
+    this.motion = new Motion(chart, box, () => this.moving !== undefined, this.movePrices, this.soften);
     chart.subscribeCrosshairMove((at) => {
       this.mouseX = at.point?.x;
       this.point();
@@ -97,8 +105,9 @@ export class History {
       events.onMove();
     });
     box.addEventListener("mousedown", this.press, true);
+    box.addEventListener("mousedown", this.grab);
     box.addEventListener("contextmenu", this.contextMenu, true);
-    window.addEventListener("mousemove", this.pan);
+    window.addEventListener("mousemove", this.drag);
     window.addEventListener("mouseup", this.release);
     window.addEventListener("blur", this.cancelPan);
   }
@@ -107,35 +116,68 @@ export class History {
     this.opening?.abort();
     this.stopPaging();
     if (this.moving !== undefined) cancelAnimationFrame(this.moving);
+    this.motion.dispose();
     this.box.removeEventListener("mousedown", this.press, true);
+    this.box.removeEventListener("mousedown", this.grab);
     this.box.removeEventListener("contextmenu", this.contextMenu, true);
-    window.removeEventListener("mousemove", this.pan);
+    window.removeEventListener("mousemove", this.drag);
     window.removeEventListener("mouseup", this.release);
     window.removeEventListener("blur", this.cancelPan);
   }
 
-  private rightDrag?: { x: number; position: number; spacing: number; menu?: MouseEvent };
+  /** The right button is down. The chart has followed the mouse up to here. */
+  private rightDrag?: { x: number; y: number; menu?: MouseEvent };
+  /** The left button is down on the chart itself, not on something that lies on it. The library moves the chart then. */
+  private leftDrag?: { position: number };
   private panned = false;
+  private samples: Sample[] = [];
 
+  /** Before anything on the chart can take the mouse for itself. */
   private press = (e: MouseEvent) => {
+    this.motion.stop();
     this.pressed = true;
     this.panned = false;
+    this.samples = [];
+    this.leftDrag = undefined;
     if (e.button !== 2) return;
     const { left, top } = this.box.getBoundingClientRect();
     const { width, height } = this.chart.paneSize();
     if (e.clientX - left >= width || e.clientY - top >= height) return;
-    const { position, spacing } = this.position();
-    this.rightDrag = { x: e.clientX, position, spacing };
+    this.rightDrag = { x: e.clientX, y: e.clientY };
   };
 
-  private pan = (e: MouseEvent) => {
-    const drag = this.rightDrag;
-    if (!drag) return;
+  /** Only when nothing took it. */
+  private grab = (e: MouseEvent) => {
+    if (e.button !== 0) return;
+    this.leftDrag = { position: this.position().position };
+    this.soften();
+  };
+
+  private drag = (e: MouseEvent) => {
+    if (!this.pressed) return;
+    this.samples.push({ x: e.clientX, time: e.timeStamp });
+    if (this.samples.length > SAMPLES) this.samples.shift();
+    const { rightDrag } = this;
+    if (!rightDrag) return;
     if (!(e.buttons & 2)) return this.cancelPan();
-    const dx = e.clientX - drag.x;
-    if (!this.panned && Math.abs(dx) < 4) return;
+    const [x, y] = [e.clientX - rightDrag.x, e.clientY - rightDrag.y];
+    const upToo = !this.chart.priceScale("right").options().autoScale;
+    if (!this.panned && Math.hypot(x, upToo ? y : 0) < DRAG) return;
     this.panned = true;
-    this.chart.timeScale().scrollToPosition(drag.position - dx / drag.spacing, false);
+    this.soften();
+    this.motion.pan(x, upToo ? y : 0);
+    this.rightDrag = { ...rightDrag, x: e.clientX, y: e.clientY };
+  };
+
+  /** Only while the user moves the chart. */
+  private soften = () => void (this.prices.soft.on = this.motion.isSmooth);
+
+  /** Moves the prices up or down with the mouse. */
+  private movePrices = (pixels: number) => {
+    const prices = this.prices.pricesBetween(-pixels, this.chart.paneSize().height - pixels);
+    if (!prices || this.chart.priceScale("right").options().autoScale) return;
+    this.startPrices = this.prices.onAxis(prices);
+    this.restorePrices();
   };
 
   // Some browsers request the menu on press, others on release. Only a click should open it.
@@ -148,6 +190,10 @@ export class History {
 
   private release = (e: MouseEvent) => {
     this.pressed = false;
+    // Dragging an axis or something on the chart doesn't move the candles sideways, and then nothing glides.
+    const slid = this.leftDrag ? Math.abs(this.position().position - this.leftDrag.position) > 1e-6 : this.rightDrag && this.panned;
+    this.leftDrag = undefined;
+    if (slid) this.motion.glide(speedOf(this.samples, e.timeStamp));
     if (e.button !== 2) return;
     const menu = this.rightDrag?.menu;
     this.rightDrag = undefined;
@@ -156,7 +202,7 @@ export class History {
 
   private cancelPan = () => {
     this.pressed = false;
-    this.rightDrag = undefined;
+    this.rightDrag = this.leftDrag = undefined;
     this.panned = false;
   };
 
@@ -229,6 +275,7 @@ export class History {
   async open(view: View, start?: Place) {
     this.opening?.abort();
     this.wanted = view;
+    this.motion.stop();
     if (view.clock !== this.view?.clock) this.stopPaging();
     if (view.clock) this.hideAfter(view.clock.now);
     this.prices.replay(view.clock);
@@ -306,6 +353,7 @@ export class History {
 
   /** With `bars`, that many candles fill the width. */
   private show(place: Place & { bars?: number }, middle: number) {
+    this.motion.stop();
     this.prices.show(this.view!, this.newest.at(-1));
     this.draw();
     this.chart.priceScale("right").setAutoScale(true);
@@ -433,6 +481,7 @@ export class History {
     const { symbol, tf, clock } = this.view!;
     const range = side === "older" ? { before: this.candles[0][0] } : { after: this.candles.at(-1)![0] };
     const page = await getCandles(symbol.symbol, tf, { ...range, limit: PAGE }, signal, clock?.id);
+    await this.motion.drawn();
     if (signal.aborted) return;
     if (clock && page.now !== clock.now) {
       await clock.read();
@@ -449,6 +498,7 @@ export class History {
    * it is the revision that was asked about. If that isn't the session's any more, it throws too.
    */
   async move(clock: Clock, how: Move, room?: number, undo?: string) {
+    this.motion.stopGlide();
     try {
       let complete = true;
       let stopped: string | null = null;
@@ -456,6 +506,7 @@ export class History {
         const jump = room !== undefined;
         const more = { ...(!jump && { tf: this.view!.tf }), ...(undo ? { undo: true, revision: undo } : { revision }) };
         const { candles, stopped: why, ...rest } = await moveSession(clock.id, { ...how, ...more });
+        await this.motion.drawn();
         stopped = why;
         const before = clock.now;
         clock.set(rest);

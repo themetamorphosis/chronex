@@ -57,6 +57,7 @@ export function App({ onGone }: { onGone: (left: string[]) => void }) {
   const [theme, setTheme] = useState<ThemeName>(() => recall().theme ?? "setup");
   const [changes, setChanges] = useState(() => recall().changes ?? {});
   const [starts, setStarts] = useState(() => startsOf(recall().starts));
+  const [smooth, setSmooth] = useState(() => recall().smooth ?? true);
   const [settings, setSettings] = useState(false);
   const [listingSessions, setListingSessions] = useState(false);
   const [gettingPrices, setGettingPrices] = useState(false);
@@ -173,6 +174,11 @@ export function App({ onGone }: { onGone: (left: string[]) => void }) {
     remember({ theme });
     setTheme(theme);
   };
+  const changeSmooth = (smooth: boolean) => {
+    remember({ smooth });
+    setSmooth(smooth);
+  };
+
   const changeStarts = (starts: Starts) => {
     remember({ starts });
     setStarts(starts);
@@ -205,6 +211,8 @@ export function App({ onGone }: { onGone: (left: string[]) => void }) {
                     theme={theme}
                     look={look}
                     changed={Object.keys(changes[theme] ?? {}).length > 0}
+                    smooth={smooth}
+                    onSmooth={changeSmooth}
                     starts={starts}
                     onStarts={changeStarts}
                     onTheme={pickTheme}
@@ -231,6 +239,7 @@ export function App({ onGone }: { onGone: (left: string[]) => void }) {
           ref={chart}
           view={view}
           appearance={appearance}
+          smooth={smooth}
           selecting={replay.selecting}
           onStart={replay.onStart}
           trading={trading}

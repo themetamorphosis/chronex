@@ -45,6 +45,13 @@ Each step depends on the ones before it. Don't skip ahead.
 | 15 | Indicators and session timings | Sonnet, medium | |
 | 16 | One-click start and backup | Sonnet, low | |
 | 17 | Fetch prices inside the app | **Opus 5.6**, medium | |
+| **F. The feel of TradingView** | | | |
+| 21 | Glide after letting go, smooth zoom | **Opus 5.6**, medium | |
+| 22 | Changing interval as in TradingView | **Opus 5.6**, medium | |
+| 23 | Keys and buttons for moving the chart | Sonnet, medium | |
+| 24 | Keys for drawings, orders and pictures | Sonnet, medium | |
+| 25 | Axes, legend and lines | Sonnet, medium | |
+| 26 | How a replay starts, steps and plays | **Opus 5.6**, medium | |
 
 **Good places to pause if credit runs low:** after 5 (a usable chart), after 11 (full manual backtesting), after 13 (with your own drawing tools).
 If you need drawings before trades, do 12 and 13 right after 8.
@@ -422,6 +429,156 @@ Read SPEC.md section 2.1.
 
 **You check**
 - [ ] Install it on a MacBook with the command in the README and start it with the icon
+
+---
+
+# F. The feel of TradingView
+
+Compared on 30 December 2026: TradingView's public chart page and this app side by side, with the same drags, wheel turns, keys and interval changes,
+reading scroll position and zoom in every frame. Then again in your own TradingView, with 19 slides of your own hand. **(measured)** numbers come from that.
+
+**What was found**
+
+| | TradingView | Here |
+|---|---|---|
+| Letting go of a moving chart | glides on sideways, up to 145 pixels, and stands still after 0.3 to 0.4 s | stops dead, with either button |
+| Wheel zoom | eases into the new zoom | jumps |
+| `Ctrl` + wheel | zooms at the mouse | same as without `Ctrl` |
+| `Shift` + wheel | moves the chart sideways | nothing |
+| Arrow keys without a selected drawing | move and zoom the chart | nothing |
+| Changing interval, scrolled back | same zoom, same number of candles from the newest | the date in the middle stays. From 4h to D that left 71 candles of empty space |
+| Changing interval, prices scaled by hand | the prices stay | thrown away, fitted again |
+| Changing interval, what you see | new candles after about 0.24 s; zoom, distance and hand-scaled prices never move | for one frame the new prices at the old place, then a jump |
+| Buttons at the bottom of the chart | zoom, scroll, reset and "to the newest candle", on hover | none |
+| Moving with the right button, prices scaled by hand | not known, see below | sideways only. The left button moves up and down too |
+| Label of the last price | takes the candle's color: dark box and dotted line after a falling candle. After a rising one it has the color of the background and only looks like plain text | always plain text |
+| Starting a replay | the chosen candle stays put, then slides to the right edge in 1 s, 10 candles from it | stays where it was clicked |
+| Stepping with much room at the right | the new candle goes into the room, the chart stands still until 10 candles are left | the chart moves with every step |
+
+**Not known**
+- The right button in TradingView: the browser reported all your slides as the left button. Here both buttons get the same glide.
+- TradingView's trading lines: there were none on your chart, and no order was placed to see them.
+- Replay on intervals below a day: your plan doesn't include it. Replay was checked on D and W.
+
+---
+
+## Step 21: Smooth motion
+
+**Read:** the table above, SPEC 7 (traps)
+
+**Build:** one small file, `web/src/chart/Motion.ts`, that alone moves the chart over time.
+- **Glide** after letting go, with the left and the right button. The speed falls by a factor of 0.987 every millisecond and starts at 1.9 pixels per millisecond
+  at most, so the fastest flick goes about 145 pixels further (measured on your slides). Sideways only: up and down stops at once (measured).
+  Holding the mouse still before letting go: no glide (measured with a simulated drag).
+  Don't switch on the library's own `kineticScroll.mouse`: it slows down with 0.997, so the same flick would go about four times as far.
+- **Wheel zoom**: each notch x 1.10, eased over about 0.25 s, quick notches add up (measured). The right edge stays, as now. With `Ctrl` the candle under the mouse stays.
+- `Shift` + wheel: 80 pixels sideways per notch, at once (measured).
+- The right button moves the chart up and down too when the prices were scaled by hand.
+- The fitted price axis eases too. TradingView says that it does; the curve wasn't measured, so this comes last and is left out if it stutters.
+- Settings: **Smooth zoom and scroll**, on by default as in TradingView. Off when the computer is set to less movement.
+
+**Must pass**
+- A press, wheel turn, key, interval change or replay step stops a glide at once
+- Older candles that load during a glide don't make it jump, and in a replay nothing after `now` is asked for
+- A right click without moving still opens the menu. Drawing or dragging a drawing never glides
+- 60 frames per second on 1m with 20,000 candles loaded
+
+**You check**
+- [ ] Flick the chart in both programs, slow and fast: the same feel
+
+---
+
+## Step 22: Changing interval
+
+**Read:** SPEC 4.3, 7 (traps)
+
+**Changes an earlier decision.** Step 3 says "Changing interval keeps the same date in view", and a test in `web/tests/intervals.test.mjs` checks that.
+Accepting this step means: that sentence and that test are rewritten for the new rule.
+
+**Build**
+- The zoom and the number of candles between the newest one and the right edge stay the same (measured, also in your account and during a replay). So at the newest candle you stay there, on every interval.
+- Prices scaled by hand stay until Auto, reset or another symbol (measured for intervals).
+- Candles, place and prices change in one frame. Never the new prices at the old place.
+- Settings: **Keep the left edge when changing interval**, off by default as in TradingView, and off in yours. With it the date at the left edge stays, for studying one day on several intervals.
+- Too few candles for that place, such as from 1m far back to 1M: the oldest candles, never an empty chart. (Our choice, not measured.)
+- Go to date, the date ranges and starting a replay stay as they are.
+
+**Must pass**
+- 4h, 1h, 15m, D and back to 4h, at the newest candle, scrolled back, and with prices scaled by hand: zoom and distance the same every time, and the start is reached again exactly
+- The same during a replay: the last price is equal on every interval, and nothing after `now` is loaded
+- Every frame of a change shows either the old chart or the new one
+
+**You check**
+- [ ] Do the same changes in both programs, scrolled back and not
+
+---
+
+## Step 23: Keys and buttons for moving
+
+**Build**
+- `Left`/`Right` one candle, at once. `Ctrl+Left`/`Ctrl+Right` about 400 pixels, eased over 0.75 s. `Ctrl+Up`/`Ctrl+Down` zoom by 1.23, eased over 0.2 s (all measured).
+  A selected drawing still takes the plain arrows.
+- `Alt+Shift+Right` to the newest candle, eased over 1 s (measured), `Alt+Shift+Left` to the first one. In a replay the newest is the one at `now`.
+- Near the bottom of the chart on hover: zoom out, zoom in, left, right, and reset once something was moved. A button at the right to the newest candle while it is out of view.
+- `,` opens the interval box, `/` Indicators, any letter the symbol menu (not during a replay). All of them in the list of keys.
+
+**Must pass**
+- No key acts while typing, in a window or on a selected text drawing. `Shift` with arrows still steps the replay
+
+---
+
+## Step 24: Keys for drawings, orders and pictures
+
+**Build**
+- `Ctrl+C`, `Ctrl+V` for drawings. Pressing the wheel on a drawing deletes it, `Ctrl+Alt+H` hides all.
+- While replaying: `Shift+T` order window, `Shift+B` and `Shift+S` open it as buy or sell. (Our choice: TradingView sends the order at once. Here you still confirm.)
+- `Ctrl+Alt+S` saves the picture, `Ctrl+Shift+S` copies it.
+
+**Must pass**
+- Paste and delete are one undo each. Locked drawings stay. A pasted drawing never lies exactly on the old one
+
+---
+
+## Step 25: Axes, legend and lines
+
+**Build**
+- **The last price takes the color of its candle** (measured): name and price in a box of the falling candle's color with white text, and a dotted line across the
+  chart. After a rising candle the box has the background's color, so My setup looks as now. This corrects "plain text" and "price line: none" in SPEC 1.1.
+- Round prices in bold on the price axis, as in your screenshot (1.08000, 1.09000).
+- **A** and **L** on the price axis on hover: fit the prices, logarithmic.
+- Hold the mouse still on a candle: a small box with date, open, high, low, close and change.
+- Click on the name in the legend for the symbol menu, on the interval for the interval box.
+- Double click on an indicator's pane makes it large and small again.
+- Settings, all off by default as in TradingView: previous day's close, highest and lowest price on screen, bid and ask lines (while replaying), day separators, fixed
+  price-to-time ratio. Margins top and bottom, TradingView's standard is 10% and 8%.
+
+**Must pass**
+- In a replay every one of these lines uses only candles up to `now`
+
+**You check**
+- [ ] Put both programs next to each other for ten minutes and write down what still feels different
+
+---
+
+## Step 26: How a replay moves
+
+**Read:** SPEC 4.2 to 4.5
+
+**Build**
+- **Start:** the chosen candle first stays where it is, then the chart slides until it is 10 candles from the right edge. 1 s, very soft at both ends:
+  ease-in-out with the fifth power (measured).
+- **Step:** with more than 10 candles of room at the right the chart stands still and the new candle goes into the room. From 10 on the chart moves by one candle,
+  at once. Scrolled back, the view stays where it is. (Measured with 60 and with 10 candles of room. That it changes at exactly 10, its standard margin, is assumed.)
+- **Speeds:** 3x is an update every 300 ms, 0.3x every 3 s (measured). Now it is 333 ms and 3.33 s. The others are right.
+- **Step menu:** also 5 and 10 candles at once, to the end of the session, and an own number.
+- **Bar:** in a row of its own under the chart, so it covers no candles. While choosing a start, its time is on the time axis in a blue label.
+
+**Must pass**
+- Steps of several candles still check trades minute by minute and stop where an order fills
+- 10 updates per second for one minute on 1m: no stutter, also while sliding the chart
+
+**You check**
+- [ ] Start a replay on D in both programs, step twenty times, with little and with much room at the right
 
 ---
 
