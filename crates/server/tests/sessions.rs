@@ -564,6 +564,7 @@ fn no_answer_knows_what_comes_later(seed: u64, moves: usize) -> [usize; 3] {
             format!("/api/indicators?{about}&from={from}&until={until}&ask={ask}&candles=heikin"),
             format!("/api/drawings/places?{about}&times={times}"),
             format!("/api/drawings/places?{about}&times={times}&around=true"),
+            format!("/api/drawings/places?{about}&times={times}&back={}", fastrand::u32(..5000)),
         ] {
             let found = ok(server.get(&path));
             let mut control = ok(short.0.get(&path));

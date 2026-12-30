@@ -75,6 +75,9 @@ export const checkUpdate = () => get<{ version: string | null }>("/api/update");
 export const installUpdate = (version: string) => post<{ restarting: true }>("/api/update", { version });
 export const runningVersion = () => ask<{ version: string }>("/api/version", { cache: "no-store", signal: AbortSignal.timeout(3000) });
 
+/** Year 2100, as in the server. */
+const FAR_FUTURE = 4_102_444_800;
+
 export interface CandlePage {
   /** Oldest first. */
   candles: Candle[];
@@ -334,6 +337,17 @@ export const getPlaces = async (symbol: string, tf: string, times: number[], ses
   const query = new URLSearchParams({ symbol, tf, times: times.join(","), around: "true", ...(session !== undefined && { session: String(session) }) });
   return get<{ places: number[]; around: [number | null, number | null][] }>(`/api/drawings/places?${query}`);
 };
+/** How many candles are newer than the one at `time`. */
+export async function countNewer(symbol: string, tf: string, time: number, signal: AbortSignal, session?: number) {
+  const query = new URLSearchParams({ symbol, tf, times: `${time},${FAR_FUTURE}`, ...(session !== undefined && { session: String(session) }) });
+  const [upTo, all] = (await get<{ places: number[] }>(`/api/drawings/places?${query}`, signal)).places;
+  return all - upTo;
+}
+/** The start of the candle with `back` newer ones, or of the oldest if there are fewer, and how many newer ones it has. */
+export async function candleBack(symbol: string, tf: string, back: number, signal: AbortSignal, session?: number) {
+  const query = new URLSearchParams({ symbol, tf, times: "0", back: String(back), ...(session !== undefined && { session: String(session) }) });
+  return (await get<{ back: [time: number, newer: number] | null }>(`/api/drawings/places?${query}`, signal)).back;
+}
 
 /** A session of one day: its real beginning, the starts of its first and last candle, and its highest and lowest price. */
 export type HoursBox = [start: number, first: number, last: number, high: number, low: number];

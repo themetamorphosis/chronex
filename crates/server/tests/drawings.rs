@@ -202,7 +202,18 @@ fn places_count_candles_and_tell_nothing_after_now() {
     let id = &session["id"];
     let expected = (200, json!({ "places": [0, 1, 1, 2, 2, 2] }));
     assert_eq!(places(&format!("&tf=5m&times={asked}&session={id}")), expected, "cut off at now");
-    for wrong in ["&tf=5m&times=", "&tf=5m&times=a", "&tf=5x&times=1", "&tf=5m", "&tf=5m&times=1&session=99"] {
+    let expected = (200, json!({ "places": [0], "back": [START + 300, 0] }));
+    assert_eq!(places(&format!("&tf=5m&times=0&back=0&session={id}")), expected, "the newest one at now");
+    let expected = (200, json!({ "places": [0], "back": [START, 1] }));
+    assert_eq!(places(&format!("&tf=5m&times=0&back=9&session={id}")), expected, "the oldest, when there are fewer");
+    for wrong in [
+        "&tf=5m&times=1&back=-1",
+        "&tf=5m&times=",
+        "&tf=5m&times=a",
+        "&tf=5x&times=1",
+        "&tf=5m",
+        "&tf=5m&times=1&session=99",
+    ] {
         assert_eq!(places(wrong).0, 400, "{wrong}");
     }
 }

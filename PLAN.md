@@ -112,7 +112,7 @@ If you need drawings before trades, do 12 and 13 right after 8.
 - Favorite intervals 1m 3m 5m 15m 1h 4h D W in the top bar, and the menu with all of them (`4-interval-menu.jpg`), where a star adds or removes a favorite.
 - Typing a number on the chart opens the interval box: `7` Enter, `2h`, `1D`. Small `m` is minutes, capital `M` is months.
 - Older candles load while scrolling left, newer ones while scrolling right, without a jump.
-- Changing interval keeps the same date in view. Symbol, interval and position are remembered.
+- Changing interval keeps the zoom and the distance from the newest candle (since Step 22, before that the date in view). Symbol, interval and position are remembered.
 
 **Must pass**
 - Every interval on both symbols; scroll back two years on 15m with no gap, repeat or jump
@@ -493,7 +493,7 @@ reading scroll position and zoom in every frame. Then again in your own TradingV
 **Read:** SPEC 4.3, 7 (traps)
 
 **Changes an earlier decision.** Step 3 says "Changing interval keeps the same date in view", and a test in `web/tests/intervals.test.mjs` checks that.
-Accepting this step means: that sentence and that test are rewritten for the new rule.
+That sentence and that test were rewritten for the new rule.
 
 **Build**
 - The zoom and the number of candles between the newest one and the right edge stay the same (measured, also in your account and during a replay). So at the newest candle you stay there, on every interval.

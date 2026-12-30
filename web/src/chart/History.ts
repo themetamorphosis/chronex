@@ -1,5 +1,5 @@
 import { PriceScaleMode, type IChartApi, type Logical } from "lightweight-charts";
-import { getCandles, moveSession, Refusal, type Candle, type CandlePage, type Move, type SymbolInfo } from "../api";
+import { candleBack, countNewer, getCandles, moveSession, Refusal, type Candle, type CandlePage, type Move, type SymbolInfo } from "../api";
 import type { Pixel } from "../drawings/model";
 import type { Place, PriceRange } from "../memory";
 import { countIn, type Range } from "../ranges";
@@ -12,7 +12,7 @@ import type { Appearance, Prices } from "./Prices";
 export interface View {
   symbol: SymbolInfo;
   tf: string;
-  /** Where to go: `newest` is how many pixels to leave beside the newest candle. Without it the same date stays in view. */
+  /** Where to go: `newest` is how many pixels to leave beside the newest candle. Without it the same date stays in view, or for another interval see `Kept`. */
   goto?: { range: Range } | { time: number } | { newest: number };
   /** Only while replaying: then nothing after its time is ever loaded. */
   clock?: Clock;
@@ -23,6 +23,22 @@ export interface Start {
   time: number;
   room: number;
 }
+
+/**
+ * What stays the same when the interval changes: the zoom, and how many candles there are from the newest one to the
+ * right edge, or the date at the left edge. Until the user moves the chart it is what the first of several changes
+ * began with, so going through all intervals ends exactly there, also when one had too few candles.
+ */
+interface Kept {
+  /** The interval it began with. */
+  tf: string;
+  spacing: number;
+  distance: number;
+  left?: { time: number; offset: number };
+}
+
+/** Where the chart goes, which can depend on its width: its place counted from the last loaded candle. */
+type Spot = (width: number) => { position: number; spacing: number; place: Place };
 
 /** The candle the legend describes, and the one before it. */
 export interface Pointed extends View {
@@ -71,6 +87,12 @@ export class History {
   private placed?: { position: number; spacing: number; width: number };
   /** The frame in which the chart moves to where it was put. Until then it still reports its old position. */
   private moving?: number;
+  private goal?: { position: number; spacing: number };
+
+  /** What the last change of interval kept, while the chart is still at the place where that put it. */
+  private kept?: { what: Kept; place: Place };
+  /** Whether that is the date at the left edge. */
+  keepLeft = false;
 
   /** Where it was before the width of the axis changed. */
   private held?: { place: Place; position: number; spacing: number; width: number };
@@ -290,11 +312,30 @@ export class History {
     const ask = (range: { before?: number; after?: number; limit: number }) =>
       getCandles(view.symbol.symbol, view.tf, range, signal, view.clock?.id);
     const goto = start ? undefined : view.goto;
+    const { view: old } = this;
+    /** The same prices, so a part of them that the user chose stays on screen. */
+    const same = !start && !goto && old?.symbol.symbol === view.symbol.symbol && old.clock === view.clock;
     let place: Place & { bars?: number } = start ?? this.whereAmI();
     if (goto && "time" in goto) place = { time: goto.time, offset: 0, spacing: place.spacing };
     if (goto && "range" in goto) place = { time: null, offset: 0, spacing: place.spacing };
     if (goto && "newest" in goto) place = { time: null, offset: goto.newest / place.spacing, spacing: place.spacing };
     try {
+      const kept = same && old.tf !== view.tf ? await this.whatToKeep(old, signal) : undefined;
+      if (signal.aborted) return;
+      /** How many candles are newer than the last one in `older`. */
+      let behind = 0;
+      if (kept?.left) {
+        place = { time: kept.left.time, offset: 0, spacing: kept.spacing };
+      } else if (kept) {
+        place = { time: null, offset: 0, spacing: kept.spacing };
+        const { width } = this.position();
+        if (width / kept.spacing - kept.distance > PAGE) {
+          // Too far back for the newest candles.
+          const found = await candleBack(view.symbol.symbol, view.tf, Math.floor(-kept.distance), signal, view.clock?.id);
+          if (signal.aborted) return;
+          if (found) [place.time, behind] = found;
+        }
+      }
       let newest: CandlePage, older: CandlePage, newer: CandlePage | undefined;
       if (place.time === null) {
         newest = older = await ask({ limit: PAGE });
@@ -323,7 +364,9 @@ export class History {
       this.moreBefore = older.more_before;
       this.moreAfter = newer?.more_after ?? false;
       this.until = clock?.now ?? Infinity;
-      this.show(place, Math.max(older.candles.length - 1, 0));
+      const middle = Math.max(older.candles.length - 1, 0);
+      this.show(kept ? this.keeping(kept, middle, behind) : this.around(place, middle), !same);
+      this.kept = kept && { what: kept, place: this.place };
       this.events.onProblem(undefined);
     } catch (e) {
       if (!signal.aborted) this.events.onProblem((e as Error).message);
@@ -334,6 +377,7 @@ export class History {
   private hideAfter(now: number) {
     if (!this.view || this.until <= now) return;
     this.until = now;
+    this.kept = undefined;
     const { tf } = this.view;
     const seen = (list: Candle[]) => list.slice(0, list.findLastIndex(([time]) => endOf(time, tf) <= now) + 1);
     const place = this.whereAmI();
@@ -351,22 +395,19 @@ export class History {
     this.point();
   }
 
-  /** With `bars`, that many candles fill the width. */
-  private show(place: Place & { bars?: number }, middle: number) {
+  /** Shows the loaded candles there. With `fit` the prices fill the height, otherwise the user's choice stays. */
+  private show(spot: Spot, fit: boolean) {
     this.motion.stop();
     this.prices.show(this.view!, this.newest.at(-1));
     this.draw();
-    this.chart.priceScale("right").setAutoScale(true);
+    if (fit) this.chart.priceScale("right").setAutoScale(true);
 
-    const { bars } = place;
-    this.place = place;
     const put = () => {
       const width = this.chart.timeScale().width();
-      const spacing = bars ? (width - RANGE_ROOM) / bars : place.spacing;
-      const offset = bars ? RANGE_ROOM / spacing : place.offset;
-      this.place = { time: place.time, offset, spacing };
-      const half = (width / spacing - 1) / 2;
-      const position = place.time === null ? offset : middle + offset + half - (this.candles.length - 1);
+      const { position, spacing, place } = spot(width);
+      // Still the same place, however wide the chart is.
+      if (this.kept?.place === this.place) this.kept.place = place;
+      this.place = place;
       this.moveTo(position, spacing, () => {
         // Other prices can make the price axis wider or narrower, which moves the middle.
         if (this.restorePrices() || this.chart.timeScale().width() !== width) put();
@@ -375,14 +416,56 @@ export class History {
     put();
   }
 
+  /** Around the candle number `middle`, or at the newest. With `bars`, that many candles fill the width. */
+  private around(place: Place & { bars?: number }, middle: number): Spot {
+    const { bars } = place;
+    return (width) => {
+      const spacing = bars ? (width - RANGE_ROOM) / bars : place.spacing;
+      const offset = bars ? RANGE_ROOM / spacing : place.offset;
+      const half = (width / spacing - 1) / 2;
+      const position = place.time === null ? offset : middle + offset + half - (this.candles.length - 1);
+      return { position, spacing, place: { time: place.time, offset, spacing } };
+    };
+  }
+
+  /** The zoom and distance from before the interval changed. Candle number `index` has `behind` newer ones. */
+  private keeping({ tf, spacing, distance, left }: Kept, index: number, behind: number): Spot {
+    const last = this.candles.length - 1;
+    return (width) => {
+      const screen = width / spacing - 1;
+      let right = left ? index + left.offset + screen : index + behind + distance;
+      // With too few candles for that, the oldest. But where the user began is always right.
+      if (!left && !this.moreBefore && tf !== this.view!.tf) right = Math.max(right, Math.min(screen, last));
+      return { position: right - last, spacing, place: this.placeAt(right - last, right - screen / 2, spacing) };
+    };
+  }
+
+  private async whatToKeep(view: View, signal: AbortSignal): Promise<Kept> {
+    const { kept } = this;
+    if (kept && this.whereAmI() === kept.place && !kept.what.left === !this.keepLeft) return kept.what;
+    const { position, spacing, width } = this.goal ? { ...this.position(), ...this.goal } : this.position();
+    const last = this.candles.length - 1;
+    const what = { tf: view.tf, spacing, distance: position };
+    if (last < 0) return what;
+    if (this.keepLeft) {
+      const edge = last + position - (width / spacing - 1);
+      const index = Math.min(Math.max(Math.round(edge), 0), last);
+      return { ...what, left: { time: this.candles[index][0], offset: edge - index } };
+    }
+    if (!this.moreAfter) return what;
+    const newer = await countNewer(view.symbol.symbol, view.tf, this.candles[last][0], signal, view.clock?.id);
+    return { ...what, distance: position - newer };
+  }
+
   /** Moves the chart in the next frame, together with everything else that changed. */
   private moveTo(position: number, spacing: number, then?: () => void) {
     const scale = this.chart.timeScale();
+    this.goal = { position, spacing };
     scale.applyOptions({ barSpacing: spacing });
     scale.scrollToPosition(position, false);
     if (this.moving !== undefined) cancelAnimationFrame(this.moving);
     this.moving = requestAnimationFrame(() => {
-      this.moving = undefined;
+      this.moving = this.goal = undefined;
       this.placed = this.position();
       then?.();
       if (this.moving !== undefined) return;
@@ -441,15 +524,16 @@ export class History {
     const same = (a: number, b: number) => Math.abs(a - b) < 1e-6;
     if (same(position, this.placed.position) && same(spacing, this.placed.spacing) && width === this.placed.width) return this.place;
 
-    if (!this.moreAfter && position >= 0) {
-      this.place = { time: null, offset: position, spacing };
-    } else {
-      const middle = (range.from + range.to) / 2;
-      const index = Math.min(Math.max(Math.round(middle), 0), this.candles.length - 1);
-      this.place = { time: this.candles[index][0], offset: middle - index, spacing };
-    }
+    this.place = this.placeAt(position, (range.from + range.to) / 2, spacing);
     this.placed = { position, spacing, width };
     return this.place;
+  }
+
+  /** That part, with candle number `middle` in the middle. */
+  private placeAt(position: number, middle: number, spacing: number): Place {
+    if (!this.candles.length || (!this.moreAfter && position >= 0)) return { time: null, offset: position, spacing };
+    const index = Math.min(Math.max(Math.round(middle), 0), this.candles.length - 1);
+    return { time: this.candles[index][0], offset: middle - index, spacing };
   }
 
   /** Loads more candles until there are enough on both sides of the visible part. */
@@ -541,6 +625,7 @@ export class History {
       const end = list.findLastIndex(([time]) => time < from) + 1;
       return end === list.length && from > list.at(-1)![0] ? undefined : end;
     };
+    this.kept = undefined;
     if (!this.newest.length || !this.candles.length) return false;
     const [end, newestEnd] = [upTo(this.candles), upTo(this.newest)];
     // The newest candles aren't loaded while the user looks at much older ones.

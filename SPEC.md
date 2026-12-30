@@ -334,7 +334,7 @@ It is made to be looked at and sent, so it is larger and freer than the bars of 
 | `GET /api/sessions/{id}/trades.csv?zone&revision` | The trade list as a file |
 | `PUT/PATCH /api/sessions/{id}/notes/{trade}` | `PUT {note, tags}` of one trade. `PATCH {opening, note, tags}` changes only what is given, and only if the trade is still the one with that `opening` in the results |
 | `GET/PUT/DELETE /api/drawings` | Per symbol. `PUT {symbol, drawings}` adds or replaces by id, `DELETE {symbol, ids}` removes |
-| `GET /api/drawings/places?symbol&tf&times&session&around` | How many candles start at or before each time, cut off at the session's `now`. Keeps a line in place while one end isn't loaded. With `around=true` also when the candles before and after it start, for times in a weekend |
+| `GET /api/drawings/places?symbol&tf&times&session&around` | How many candles start at or before each time, cut off at the session's `now`. Keeps a line in place while one end isn't loaded. With `around=true` also when the candles before and after it start, for times in a weekend. With `back=100` also `back`: the start of the candle that has 100 newer ones, or of the oldest, and how many it has. That is how the chart keeps its distance from the newest candle when the interval changes |
 | `GET /api/indicators?symbol&tf&from&until&ask&session&candles` | Values, boxes and times for the candles in that range, cut off at the session's `now`. `ask` is a list, see `read` in `indicators.rs`. `candles=heikin` when those are on the chart |
 
 `revision` stands for the session exactly as it is. The browser sends the one it shows with every move, order and question about results. If the session has changed since, for

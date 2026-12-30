@@ -166,3 +166,9 @@ motion: build
 verify: motion-speed
 motion-speed: replay-speed
 	node web/tests/motion.speed.test.mjs
+
+# Step 22: what stays when the interval changes.
+.PHONY: keeping
+verify replay-speed: keeping
+keeping: build
+	node web/tests/keeping.test.mjs

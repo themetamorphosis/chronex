@@ -43,6 +43,8 @@ interface Props {
   changed: boolean;
   smooth: boolean;
   onSmooth: (smooth: boolean) => void;
+  keepLeft: boolean;
+  onKeepLeft: (keepLeft: boolean) => void;
   starts: Starts;
   onStarts: (starts: Starts) => void;
   onTheme: (theme: ThemeName) => void;
@@ -54,7 +56,7 @@ interface Props {
 }
 
 /** Everything changes at once, so the chart shows what a color does. Each theme keeps its own changes. */
-export function Settings({ theme, look, changed, smooth, onSmooth, starts, onStarts, onTheme, onChange, onReset, onClose, onGone }: Props) {
+export function Settings({ theme, look, changed, smooth, onSmooth, keepLeft, onKeepLeft, starts, onStarts, onTheme, onChange, onReset, onClose, onGone }: Props) {
   return (
     <div className="settings" role="dialog" aria-label="Settings">
       <header>
@@ -111,6 +113,12 @@ export function Settings({ theme, look, changed, smooth, onSmooth, starts, onSta
           <label title={isCalm() ? "Your computer is set to less movement" : undefined}>
             <input type="checkbox" checked={smooth && !isCalm()} disabled={isCalm()} onChange={(e) => onSmooth(e.target.checked)} />
             Smooth zoom and scroll
+          </label>
+        </div>
+        <div className="row">
+          <label title="Otherwise the zoom and the distance from the newest candle stay the same">
+            <input type="checkbox" checked={keepLeft} onChange={(e) => onKeepLeft(e.target.checked)} />
+            Keep the left edge when changing interval
           </label>
         </div>
       </section>

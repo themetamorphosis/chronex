@@ -161,9 +161,10 @@ impl Drawings {
 
     /// `?symbol&tf&times=1,2,3`: for each time how many candles start at or before it. With `session`, times after
     /// its `now` count as `now`, so nothing can be learned about later candles. With `around=true` also when the last
-    /// of those candles and the one after it start, or null.
+    /// of those candles and the one after it start, or null. With `back=100` also the start of the candle that has 100
+    /// newer ones, or of the oldest if there are fewer, and how many it really has.
     fn places(&self, query: &HashMap<String, String>) -> Result<Value, Problem> {
-        api::known_only(query.keys(), &["symbol", "tf", "times", "session", "around"])?;
+        api::known_only(query.keys(), &["symbol", "tf", "times", "session", "around", "back"])?;
         let name = api::needed(query, "symbol")?;
         let source = match query.get("session").and_then(|s| s.parse().ok()) {
             Some(id) => self.archive.prices(&self.db(), id, name)?,
@@ -171,6 +172,8 @@ impl Drawings {
         };
         let (symbol, minutes) = api::find_symbol(&source, name)?;
         let tf: Timeframe = api::needed(query, "tf")?.parse()?;
+        let back = query.get("back").map(|n| n.parse::<usize>()).transpose();
+        let back = back.map_err(|_| "\"back\" must be a whole number of candles.".to_string())?;
         let times = api::needed(query, "times")?.split(',').map(|t| t.parse::<i64>()).collect::<Result<Vec<_>, _>>();
         let times = times.ok().filter(|times| times.len() <= MOST_TIMES);
         let times =
@@ -185,14 +188,19 @@ impl Drawings {
         let blocks = self.blocks(symbol, minutes, tf);
         let found: Vec<_> = times.iter().map(|t| place(seen, &blocks, tf, *t)).collect();
         let places: Vec<_> = found.iter().map(|(count, ..)| count).collect();
+        let mut answer = json!({ "places": places });
         match query.get("around").map(String::as_str) {
-            None => Ok(json!({ "places": places })),
+            None => {}
             Some("true") => {
                 let around: Vec<_> = found.iter().map(|(_, last, next)| (last, next)).collect();
-                Ok(json!({ "places": places, "around": around }))
+                answer["around"] = json!(around);
             }
-            Some(_) => Err("\"around\" can only be true.".to_string().into()),
+            Some(_) => return Err("\"around\" can only be true.".to_string().into()),
         }
+        if let Some(back) = back {
+            answer["back"] = json!(back_from_newest(seen, &blocks, tf, back));
+        }
+        Ok(answer)
     }
 
     /// Made once for each timeframe: that goes over years of minutes.
@@ -249,6 +257,16 @@ fn starts(minutes: &[Minute], begin: u32, tf: Timeframe) -> impl Iterator<Item =
         };
         (last.replace(start) != Some(start)).then_some(start)
     })
+}
+
+/// When the candle with `back` newer ones starts, or the oldest if there are fewer, and how many newer ones it has.
+fn back_from_newest(minutes: &[Minute], blocks: &[Block], tf: Timeframe, back: usize) -> Option<(u32, usize)> {
+    let all = place(minutes, blocks, tf, minutes.last()?.time).0;
+    let before = (all - 1).saturating_sub(back);
+    let own = blocks.partition_point(|b| b.candles <= before).checked_sub(1)?;
+    let to = blocks.get(own + 1).map_or(minutes.len(), |next| next.minutes.min(minutes.len()));
+    let start = starts(&minutes[blocks[own].minutes..to], blocks[own].begin, tf).nth(before - blocks[own].candles)?;
+    Some((start, all - 1 - before))
 }
 
 /// How many of the candles start at or before `time`, and when the last of those and the next one start.
@@ -366,6 +384,15 @@ mod tests {
                 let seen = &minutes[..cut];
                 let starts = all(seen, tf);
                 let end = seen.last().map_or(minutes[0].time, |m| m.time);
+                for back in [0, 1, 7, 100, starts.len().saturating_sub(1), starts.len(), 1_000_000] {
+                    let newer = back.min(starts.len().saturating_sub(1));
+                    let expected = starts.iter().rev().nth(newer).map(|start| (*start, newer));
+                    assert_eq!(
+                        back_from_newest(seen, &blocks, tf, back),
+                        expected,
+                        "{tf:?}, {cut} minutes, {back} back"
+                    );
+                }
                 for time in (minutes[0].time - 90_000..=end).step_by(23 * 3600 + 420).chain([end]) {
                     let count = starts.partition_point(|start| *start <= time);
                     let last = count.checked_sub(1).map(|i| starts[i]);

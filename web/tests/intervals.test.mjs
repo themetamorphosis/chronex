@@ -113,7 +113,8 @@ test("a star adds and removes a favorite, also after a reload", async () => {
   assert.deepEqual(await topBar(), expected);
 });
 
-test("changing interval or symbol keeps the date in view", async () => {
+// What stays when the interval changes is in keeping.test.mjs.
+test("changing symbol keeps the date in view", async () => {
   /** The candle in the middle is the one 12 June 2024, 14:07 UTC belongs to. */
   const inTheMiddle = async (symbol, tf) => {
     const { candles } = await ask(`symbol=${symbol}&tf=${tf}&before=${JUNE + 1}&limit=1`);
@@ -124,12 +125,6 @@ test("changing interval or symbol keeps the date in view", async () => {
   };
   await open({ tf: "15m", place: { time: JUNE, offset: 0, spacing: 6 } });
   await inTheMiddle("EUR_USD", "15m");
-  for (const tf of ["1m", "W", "4h", "1M", "D", "15m"]) {
-    await openMenu();
-    await press(choice(tf, ".pick"));
-    await shows("EUR_USD", tf);
-    await inTheMiddle("EUR_USD", tf);
-  }
   await page.click(110, 19);
   await page.click(110, 92);
   await shows("XAU_USD", "15m");
